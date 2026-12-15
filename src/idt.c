@@ -24,8 +24,26 @@ void idt_init(void){
   for(int i=0;i<32;i++) set_gate(i,isr_table[i]);
   tss_init();
   set_gate(0x20,(u64)irq0_stub); set_gate(0x21,(u64)irq1_stub); set_gate(0x2C,(u64)irq12_stub);
+  /* Spurious interrupts: a real 8259 delivers IRQ 7 (or 15 from the second chip) when a request goes away before it is
+     acknowledged, which happens on real hardware even with the line masked; the local APIC has its own spurious vector. Without
+     a gate they would be an empty IDT entry: a crash. */
+  extern void irq_spurious_stub(void), irq_spurious15_stub(void);
+  set_gate(0x27,(u64)irq_spurious_stub); set_gate(0x2F,(u64)irq_spurious15_stub); set_gate(0xFF,(u64)irq_spurious_stub);
   struct { u16 lim; u64 base; } __attribute__((packed)) d={sizeof idt-1,(u64)idt};
   __asm__ volatile("lidt %0"::"m"(d));
+}
+/* Willows uses the old 8259 interrupt controllers. Their requests reach the CPU through the local APIC's LINT0 input in
+   "virtual wire" mode, which BIOS firmware sets up; UEFI firmware does not have to (its own drivers use the APIC timer), and
+   then no timer or keyboard interrupt would ever arrive. So: APIC on, LINT0 = ExtINT (the 8259), LINT1 = NMI, as BIOSes leave it. */
+void lapic_virtual_wire(void){
+  u32 lo, hi; __asm__ volatile("rdmsr":"=a"(lo),"=d"(hi):"c"(0x1B));
+  if(!(lo&0x800)) return;                                                /* APIC globally off: the 8259 is wired to the CPU directly */
+  u64 base=((u64)hi<<32|lo)&0xFFFFFF000ull; if(base>=0x100000000ull) return;
+  volatile u32 *apic=(volatile u32*)base;
+  apic[0xF0/4]=0x1FF;                                                    /* enabled, spurious vector 0xFF */
+  apic[0x350/4]=0x700;                                                   /* LINT0: ExtINT, unmasked */
+  apic[0x360/4]=0x400;                                                   /* LINT1: NMI */
+  apic[0x80/4]=0;                                                        /* task priority: accept everything */
 }
 void timer_init(void){
   outb(0x20,0x11); outb(0xA0,0x11); outb(0x21,0x20); outb(0xA1,0x28);   /* remap PICs */
@@ -37,6 +55,8 @@ void timer_init(void){
 static void sput(const char *s){ for(;*s;s++){ while(!(inb(0x3FD)&0x20)); outb(0x3F8,*s); } }
 void timer_tick(void){
   ticks++;
+  usb_poll();                                                           /* USB keyboards and mice: their reports, key repeat */
+  audio_tick();                                                         /* keep the sound card's ring filled */
   if(ticks%3000==0 && cur && cur!=&procs[0] && cur->img.is32){                  /* debugging aid: a 32-bit program that is still running -> its latest Windows calls go to the serial log */
     extern u32 wow_ring[32], wow_pos; extern const char *wow_name(u32);
     sput("[wow] last calls, oldest first:"); for(int i=0;i<32;i++){ sput(" "); sput(wow_name(wow_ring[(wow_pos+i)&31])); } sput("\n");
@@ -48,7 +68,7 @@ static const char *names[]={"divide error","debug","NMI","breakpoint","overflow"
 /* exception reports go to the program's console (or the terminal that captures it) AND always to the serial log */
 static void WINAPI xprintf(const char *f, ...){
   char b[512]; margs ap; __builtin_ms_va_start(ap,f); kvsnprintf(b,sizeof b,f,ap); __builtin_ms_va_end(ap);
-  kprintf("%s",b); if(cur && cur->cap_on) kdbg("%s",b);
+  kprintf("%s",b); if(cur && (cur->cap_on || cur->out_h)) kdbg("%s",b);     /* (captured or piped: the serial log gets it too) */
 }
 /* crash reports: may this address be read without faulting again? */
 static int readable(u64 a){
@@ -150,6 +170,11 @@ void exception_handler(struct regs *r){
   } else
   if(cur!=&procs[0] && cur->imagebase){                                   /* poor man's backtrace: stack words that point into the program or one of its DLLs */
     char nm[64]; if(dll_addr_name(r->rip,nm,sizeof nm)) xprintf("    at %s%s\n",nm,cur_thr? " (in a thread)" : "");
+    if(r->rip<0x10000 && readable(r->rsp)){                                /* a call through a NULL (or tiny) pointer: who made it */
+      u64 ret=*(u64 *)r->rsp; char cn[64];
+      if(dll_addr_name(ret,cn,sizeof cn)) xprintf("    called from %s (return address)\n",cn);
+      else xprintf("    called from %p%s (return address)\n",(void *)ret, ret>=0x100000 && ret<(u64)kernel_text_end? " in the kernel" : "");
+    }
     u64 top= cur_teb? cur_teb[1] : cur->img.stack_top+64; u64 *sp=(u64*)r->rsp; int shown=0; xprintf("    stack:");
     for(int i=0;i<2000 && shown<16 && (u64)(sp+i)<top;i++){ u64 v=sp[i]; if(dll_addr_name(v,nm,sizeof nm)){ xprintf(" %s",nm); shown++; } else if(v>=0x100000 && v<0x400000){ xprintf(" k%x",(u32)v); shown++; } }
     xprintf("\n");

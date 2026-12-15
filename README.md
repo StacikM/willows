@@ -18,10 +18,13 @@ desktop (taskbar, Start menu, file manager, terminal, text editor, settings) and
 | **LibreWolf / Firefox** | Runs with its usual multi-process setup: HTTPS sites, YouTube pages, extensions (uBlock Origin), downloads with a save dialog, menus and its own title bar. Needs about 6 GB of RAM. Video playback does not work yet. |
 | **Classic Win32 programs** | PuTTY's real configuration dialog and terminal; dialog-based and GDI programs; console programs. |
 | **Desktop** | Taskbar with program icons, Start menu, desktop icons, file manager with search and list/grid views, terminal with pipes and redirection, Notes, Settings (US and French AZERTY keyboards, wallpaper themes). |
-| **Files** | `C:\` file system saved to the boot disk (1 GB), with the Windows behaviour programs rely on. |
+| **Files** | `C:\` file system saved to the boot disk (up to 4 GB: an IDE disk or the USB stick Willows booted from), with the Windows behaviour programs rely on. |
+| **PCs** | Boots on BIOS and UEFI PCs from a USB stick; USB keyboards, mice and hubs (xHCI) or PS/2 ones. |
 | **Network** | Intel e1000, IPv4 (DHCP, DNS, TCP, UDP, ICMP), Winsock 2, TLS 1.2 with verified certificates, WinINet. |
+| **SSH** | `ssh user@host` (keys from `ssh -keygen`, passwords, known hosts) and an SSH server (`sshd -password`, then `run sshd`); both work with OpenSSH. |
+| **Sound** | HD Audio sound cards; programs play through waveOut, PlaySound, Beep and WASAPI (LibreWolf's Web Audio plays; its `<audio>`/`<video>` playback still has gaps). |
 | **Exceptions** | Windows structured exception handling: C++ `throw`/`catch` (tested with MinGW-built programs), vectored handlers, unwinding; `__try`/`__except` and MSVC's C++ handler are implemented but not yet tested with real programs. |
-| **Not yet** | Video playback in LibreWolf, 32-bit programs beyond simple ones, Wi-Fi and other network cards, USB/NVMe storage, sound, UEFI. |
+| **Not yet** | Video playback in LibreWolf, 32-bit programs beyond simple ones, Wi-Fi and network cards other than Intel e1000, NVMe and SATA (AHCI) disks, microphones, Secure Boot. |
 
 How each part works is described in [docs/INTERNALS.md](docs/INTERNALS.md).
 
@@ -38,8 +41,24 @@ Other targets: `make iso` (a BIOS-bootable `willows.iso`), `make run-c SRC=examp
 `make run-exe EXE=path/to/prog.exe` (boot with your own program; anything in `user/` appears in the Start menu).
 `python3 tools/peinfo.py prog.exe` shows which of a program's imports Willows implements.
 
-`make img` keeps the saved files of an existing `willows.img`; delete the image to start from scratch. Willows can also boot
-from a USB stick or CD, but only ATA/IDE disks are writable so far, so files stay in RAM there.
+`make img` keeps the saved files of an existing `willows.img`; delete the image to start from scratch.
+
+## Running on a real PC
+`willows.img` is also a USB stick image that boots both BIOS and UEFI PCs. Put it on a stick (8 GB or bigger) with:
+
+    make img
+    make usb                  # tools/usb-install.py: pick the stick, confirm, write, check
+
+`make usb` lists only USB drives, never the computer's internal disks, and refuses the drive Linux runs from, drives that are
+too small, and drives over 300 GB (usually backup drives; `--allow-big` overrides). Before erasing it shows what is on the stick
+and asks you to type its name. It writes only the used part of the image (about a minute) and reads it back to check it.
+Writing **erases the stick**. Then boot the PC from the stick (usually F12, F11 or F8 at power-on), with **Secure Boot turned off** in the firmware settings.
+Willows saves your files on the stick itself. It never writes to the PC's own disks: it saves only to a disk that has Willows'
+partition layout and disk ID (the stick), and other disks are left alone even when it can see them. What works on real hardware: the
+desktop on the firmware's framebuffer, USB and PS/2 keyboards and mice, saving to the stick, power off and restart. The network
+needs an Intel e1000-family card (most PCs have other cards), so LibreWolf can't be downloaded there yet: download it in QEMU
+first (`getlibrewolf`), then write the image to the stick. Programs load from the stick into RAM at boot, so a big saved-data
+area makes booting slower.
 
 ## Getting LibreWolf
 Open **Start → Get LibreWolf**, or type `getlibrewolf` in the Terminal. Willows downloads the newest official portable build

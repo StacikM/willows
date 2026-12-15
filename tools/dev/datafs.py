@@ -20,8 +20,11 @@ def records(path):
             h = f.read(512)
             if len(h) < 512: return
             name = h[:128].split(b"\0")[0].decode("latin-1"); flags = h[128]; size = struct.unpack_from("<Q", h, 136)[0]
-            if flags & 3: yield name, flags, 0, None; continue
-            data = f.read((size + 511) // 512 * 512)[:size]
+            alloc = struct.unpack_from("<Q", h, 144)[0] if ver >= 3 else 0          # format 3: sectors reserved for the record's data
+            if flags == 0: alloc = max(alloc, (size + 511) // 512)
+            if flags == 4: f.seek(alloc * 512, 1); continue                         # free space
+            if flags & 3: f.seek(alloc * 512, 1); yield name, flags, 0, None; continue
+            data = f.read(alloc * 512)[:size]
             yield name, flags, size, data
 
 def pack(img, top):
@@ -38,7 +41,8 @@ def pack(img, top):
             assert len(name.encode()) < 128, name
             h = bytearray(512); h[:len(name.encode())] = name.encode(); h[128] = flags; struct.pack_into("<Q", h, 136, len(data))
             f.write(h); f.write(data.ljust((len(data) + 511) // 512 * 512, b"\0")); total += 1 + (len(data) + 511) // 512
-        assert total <= 2097152, "does not fit in the 1 GB data area"
+        limit = min(max(os.path.getsize(img) // 512 - DATA_LBA, 2097152), 8388608)   # the rest of the disk, 1 to 4 GB (as src/fs.c)
+        assert total <= limit, f"does not fit in the {limit // 2048} MB data area"
         f.seek(DATA_LBA * 512); f.write(struct.pack("<IIII", 0x53464C57, 2, len(recs), total).ljust(512, b"\0"))
     print(f"packed {len(recs)} entries, {total * 512 / 1e6:.1f} MB into {img}")
 

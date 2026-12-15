@@ -22,3 +22,8 @@ jstest.exe 20
 apitest.exe 21
 apitest2.exe 22
 apitest3.exe 23
+fstest.exe 24
+ssh.exe 25
+sshd.exe 26
+t.exe 27
+soundtest.exe 28

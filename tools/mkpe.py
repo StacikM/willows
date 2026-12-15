@@ -61,7 +61,7 @@ open(d + "/l.ld", "w").write(f"""SECTIONS {{ . = {BASE+TEXT_RVA:#x};
  .bss : {{ . = ALIGN(16); __bss_start = .; *(.bss*) *(COMMON) . = ALIGN(16); __bss_end = .; }}
  /DISCARD/ : {{ *(.comment) *(.note*) *(.eh_frame*) }} }}""")
 def link(slots):
-    cmd = ["ld", "-m", "elf_x86_64", "-z", "max-page-size=4096", "-T", d + "/l.ld", "-e", "DllMain" if IS_DLL else "mainCRTStartup", "-o", d + "/a.elf", obj]
+    cmd = ["ld", "-m", "elf_x86_64", "-z", "max-page-size=4096", "-q", "-T", d + "/l.ld", "-e", "DllMain" if IS_DLL else "mainCRTStartup", "-o", d + "/a.elf", obj]
     cmd.append("--defsym=_GLOBAL_OFFSET_TABLE_=0")
     for (dll, fn), rva in slots.items(): cmd.append(f"--defsym=__imp_{dll}__{fn}={BASE+rva:#x}")
     subprocess.check_call(cmd)
@@ -82,6 +82,30 @@ entry = (syms.get("DllMain", BASE) - BASE) if IS_DLL else syms["mainCRTStartup"]
 bss_end = syms["__bss_end"] - BASE
 virt_size = bss_end - TEXT_RVA                      # code + data + zero-initialised memory
 
+def base_relocs(elf):
+    """Base relocations: every absolute 64-bit address in the image (function pointer tables, pointers to strings...), from the
+    relocations ld keeps with -q. With them a second copy of a program can be loaded elsewhere and fixed up, as on Windows; without
+    them its pointers would still point into the first copy (two Terminals then shared one set of variables). The code itself is
+    position-independent (-fPIE), so its references are relative and need nothing."""
+    b = open(elf, "rb").read()
+    shoff, = struct.unpack_from("<Q", b, 0x28); shentsize, shnum, shstrndx = struct.unpack_from("<3H", b, 0x3A)
+    secs = [struct.unpack_from("<IIQQQQIIQQ", b, shoff + i * shentsize) for i in range(shnum)]
+    strtab = secs[shstrndx]; name = lambda s: b[strtab[4] + s[0]:].split(b"\0", 1)[0].decode()
+    rvas = []
+    for s in secs:
+        if s[1] != 4 or name(s) not in (".rela.all",): continue          # SHT_RELA for the code+data section
+        for o in range(s[4], s[4] + s[5], 24):
+            off, info, _ = struct.unpack_from("<QQq", b, o); t = info & 0xFFFFFFFF
+            if t == 1: rvas.append(off - BASE)                            # R_X86_64_64
+            elif t in (10, 11): sys.exit(f"absolute 32-bit relocation (type {t}) at {off:#x}: compile with -fPIE")
+    out_ = bytearray()
+    for page in sorted({r & ~0xFFF for r in rvas}):
+        ents = [0xA000 | (r & 0xFFF) for r in sorted(rvas) if r & ~0xFFF == page]   # IMAGE_REL_BASED_DIR64
+        if len(ents) & 1: ents.append(0)                                   # (blocks are 4-byte aligned)
+        out_ += struct.pack("<2I", page, 8 + 2 * len(ents)) + struct.pack(f"<{len(ents)}H", *ents)
+    return bytes(out_)
+relocs = base_relocs(d + "/a.elf")
+
 EDATA_RVA = IDATA_RVA + align(len(idata), SA); edata = b""
 if IS_DLL:
     exps = sorted((n[7:], a - BASE) for n, a in syms.items() if n.startswith("EXPORT_"))
@@ -96,17 +120,20 @@ if IS_DLL:
         struct.pack_into("<I", ed, aof + 4 * i, rva); struct.pack_into("<I", ed, aon + 4 * i, EDATA_RVA + name_off[i]); struct.pack_into("<H", ed, aoo + 2 * i, i)
     edata = bytes(ed)
 text_raw, id_raw = align(len(text), FA), align(len(idata), FA); ed_raw = align(len(edata), FA)
+RELOC_RVA = EDATA_RVA + align(len(edata), SA); rl_raw = align(len(relocs), FA)
+nsect = (3 if IS_DLL else 2) + (1 if relocs else 0)
 hdr = bytearray(FA)
 hdr[0:2] = b"MZ"; struct.pack_into("<I", hdr, 0x3C, 0x40)
 p = 0x40
 hdr[p:p+4] = b"PE\0\0"; p += 4
-struct.pack_into("<2H3I2H", hdr, p, 0x8664, 3 if IS_DLL else 2, 0, 0, 0, 240, 0x2022 if IS_DLL else 0x0022); p += 20     # x64, EXE | LARGE_ADDRESS_AWARE
+struct.pack_into("<2H3I2H", hdr, p, 0x8664, nsect, 0, 0, 0, 240, 0x2022 if IS_DLL else 0x0022); p += 20     # x64, EXE | LARGE_ADDRESS_AWARE
 opt = struct.pack("<H2B5I", 0x20B, 1, 0, text_raw, id_raw, virt_size - text_raw if virt_size > text_raw else 0, entry, TEXT_RVA)
 opt += struct.pack("<Q2I6H4I2H4Q2I", BASE, SA, FA, 4, 0, 0, 0, 5, 2, 0,
-                   IDATA_RVA + align(len(idata), SA) + align(len(edata), SA), FA, 0, 3, 0, 0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
+                   RELOC_RVA + align(len(relocs), SA), FA, 0, 3, 0, 0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
 dirs = bytearray(16 * 8)
 struct.pack_into("<2I", dirs, 8, IDATA_RVA, len(idata))
 if IS_DLL: struct.pack_into("<2I", dirs, 0, EDATA_RVA, len(edata))
+if relocs: struct.pack_into("<2I", dirs, 5 * 8, RELOC_RVA, len(relocs))
 assert len(opt) + len(dirs) == 240, len(opt)
 hdr[p:p+240] = opt + dirs; p += 240
 def sect(name, vsize, va, raw, rawptr, ch):
@@ -115,5 +142,6 @@ def sect(name, vsize, va, raw, rawptr, ch):
 sect(b".text", virt_size, TEXT_RVA, text_raw, FA, 0xE0000060)
 sect(b".idata", len(idata), IDATA_RVA, id_raw, FA + text_raw, 0xC0000040)
 if IS_DLL: sect(b".edata", len(edata), EDATA_RVA, ed_raw, FA + text_raw + id_raw, 0x40000040)
-open(out, "wb").write(bytes(hdr) + text.ljust(text_raw, b"\0") + bytes(idata).ljust(id_raw, b"\0") + edata.ljust(ed_raw, b"\0"))
+if relocs: sect(b".reloc", len(relocs), RELOC_RVA, rl_raw, FA + text_raw + id_raw + ed_raw, 0x42000040)
+open(out, "wb").write(bytes(hdr) + text.ljust(text_raw, b"\0") + bytes(idata).ljust(id_raw, b"\0") + edata.ljust(ed_raw, b"\0") + relocs.ljust(rl_raw, b"\0"))
 print(f"{out}: {len(text)} bytes code, imports: " + ", ".join(f"{d}({len(f)})" for d, f in imports.items()))

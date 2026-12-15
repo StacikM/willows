@@ -14,6 +14,8 @@ static u32 wow_stub[512];
 
 static const struct { const char *name; u8 nargs; } SIG[] = {
   /* kernel32 */
+  {"PathCchCombineEx",5},{"PathCchRemoveFileSpec",2},{"RegGetValueW",7},{"SetInformationJobObject",4},{"QueryInformationJobObject",5},{"SearchPathW",6},   /* py.exe */
+  {"GetBinaryTypeW",2},{"AssignProcessToJobObject",2},{"CreateJobObjectW",2},{"CompareStringOrdinal",5},{"GetPrivateProfileStringW",6},{"CompareStringEx",9},{"IsWow64Process",2},
   {"GetStdHandle",1},{"WriteFile",5},{"ReadFile",5},{"ExitProcess",1},{"GetCommandLineA",0},{"GetModuleHandleA",1},{"GetLastError",0},{"SetLastError",1},{"Sleep",1},{"GetTickCount",0},{"GetTickCount64",0},
   {"GetProcessHeap",0},{"HeapAlloc",3},{"HeapFree",3},{"HeapReAlloc",4},{"HeapSize",3},{"HeapCreate",3},{"VirtualAlloc",4},{"VirtualFree",3},{"lstrlenA",1},{"lstrcpyA",2},{"lstrcmpA",2},{"CloseHandle",1},
   {"GetCurrentProcessId",0},{"GetCurrentThreadId",0},{"GetCurrentProcess",0},{"WriteConsoleA",5},{"OutputDebugStringA",1},{"CreateFileA",7},{"GetFileSize",2},{"SetFilePointer",4},{"GetEnvironmentVariableA",3},
@@ -104,6 +106,12 @@ void wow_init_proc(struct proc *p, const struct pe_image *img){
   *(u32*)(t+0x30)=(u32)(u64)pb;                                        /* PEB */
   pb[0x02]=0; *(u32*)(pb+0x08)=(u32)img->base;                         /* BeingDebugged, ImageBaseAddress */
   *(u32*)(pb+0xA4)=10; *(u32*)(pb+0xA8)=0; *(u16*)(pb+0xAC)=19045; *(u32*)(pb+0xB0)=2;   /* Windows 10.0.19045 */
+  /* ProcessParameters (RTL_USER_PROCESS_PARAMETERS, 32-bit layout) in the same page: the CRT reads Flags at exit (py.exe crashed on a
+     NULL here); CommandLine and ImagePathName are UNICODE_STRINGs { u16 len, max; u32 buffer } */
+  u8 *pp=pb+0x800; *(u32*)(pb+0x10)=(u32)(u64)pp;
+  *(u32*)(pp+0x00)=*(u32*)(pp+0x04)=0x298; *(u32*)(pp+0x08)=1;           /* MaximumLength, Length; Flags: PARAMS_NORMALIZED */
+  { u32 n=0; while(p->cmdline_w[n]) n++; u16 bytes=(u16)(n*2);
+    for(int o=0x38;o<=0x40;o+=8){ *(u16*)(pp+o)=bytes; *(u16*)(pp+o+2)=(u16)(bytes+2); *(u32*)(pp+o+4)=(u32)(u64)p->cmdline_w; } }   /* ImagePathName, CommandLine */
   p->teb32=t;
 }
 void wow_load_fs(struct proc *p){                                      /* FS must address the running 32-bit program's TEB */

@@ -65,6 +65,8 @@ static char *WINAPI x_lstrcpynA(char *d, const char *s, int n){ int i=0; for(;i<
 static char *WINAPI x_lstrcatA(char *d, const char *s){ char *e=d+strlen(d); while((*e++=*s++)); return d; }
 static u16 *WINAPI x_lstrcatW(u16 *d, const u16 *s){ x_lstrcpyW(d+wlen(d),s); return d; }
 static int WINAPI x_lstrcmpiA(const char *a, const char *b){ return stricmp(a,b); }
+static int WINAPI x_CompareStringEx(const u16 *loc, DWORD f, const u16 *a, int an, const u16 *b, int bn, void *ver, void *res, u64 lp){ (void)loc;(void)ver;(void)res;(void)lp; return cmp_core(a,an,b,bn,f&1); }
+static int WINAPI x_CompareStringOrdinal(const u16 *a, int an, const u16 *b, int bn, BOOL ic){ return cmp_core(a,an,b,bn,ic); }   /* code-unit order (py.exe) */
 static int WINAPI x_lstrcmpW(const u16 *a, const u16 *b){ return cmp_core(a,-1,b,-1,0)-2; }
 static int WINAPI x_lstrcmpiW(const u16 *a, const u16 *b){ return cmp_core(a,-1,b,-1,1)-2; }
 static char *WINAPI x_CharUpperA(char *s){ if((u64)s<0x10000) return (char*)(u64)up((int)(u64)s); for(char *p=s;*p;p++) *p=(char)up(*p); return s; }
@@ -305,8 +307,52 @@ static void *WINAPI x_InterlockedCompareExchangePointer(void *volatile *d, void 
 
 /* (the registry now lives in registry.c) */
 /* ---- ini files: always empty, defaults returned ---- */
-static DWORD WINAPI x_GetPrivateProfileStringA(const char *s, const char *k, const char *d, char *b, DWORD n, const char *f){ (void)s;(void)k;(void)f; if(!n) return 0; const char *v=d? d : ""; DWORD l=(DWORD)strlen(v); if(l>=n) l=n-1; memcpy(b,v,l); b[l]=0; return l; }
-static u32 WINAPI x_GetPrivateProfileIntA(const char *s, const char *k, i32 d, const char *f){ (void)s;(void)k;(void)f; return (u32)d; }
+/* INI files, read as Windows does: [section] and key=value lines, case-insensitive names, spaces trimmed, ';' comments, a value in
+   matching quotes loses them. A NULL section lists the section names, a NULL key the section's keys (each NUL-ended, then a NUL). A
+   missing file gives the default and ERROR_FILE_NOT_FOUND (py.exe reports any other error as a failed read). */
+static int ini_eq(const char *a, int an, const char *b){ int i=0; for(;i<an && b[i];i++){ char x=a[i], y=b[i]; if(x>='A'&&x<='Z') x+=32; if(y>='A'&&y<='Z') y+=32; if(x!=y) return 0; } return i==an && !b[i]; }
+static DWORD ini_put(char *b, DWORD n, DWORD at, const char *s, int l, int list){   /* append s; lists keep room for the final NUL */
+  DWORD room= n>(DWORD)(list? 2 : 1)? n-(list? 2 : 1) : 0; if(at>=room) return at;
+  if((DWORD)l>room-at) l=(int)(room-at); memcpy(b+at,s,(u64)l); at+=(DWORD)l; if(list){ b[at++]=0; } return at;
+}
+static DWORD WINAPI x_GetPrivateProfileStringA(const char *s, const char *k, const char *d, char *b, DWORD n, const char *f){
+  if(!n || !b) return 0;
+  char path[260]; const char *fp=f? f : "win.ini"; int abs= fp[0]=='\\' || fp[0]=='/' || (fp[0] && fp[1]==':');
+  ksnprintf(path,sizeof path, abs? "%s" : "/Windows/%s", fp);                      /* a bare name is in the Windows folder */
+  struct ramfile *r=fs_find(path);
+  if(r && !r->isdir && (s==0 || k==0)){
+    DWORD at=0; int in=0; const char *p=(const char *)r->data, *e=p+r->size;
+    while(p<e){ const char *q=p; while(q<e && *q!='\n') q++; const char *a=p, *z=q; p=q+1;
+      while(a<z && (*a==' '||*a=='\t'||*a=='\r')) a++; while(z>a && (z[-1]==' '||z[-1]=='\t'||z[-1]=='\r')) z--;
+      if(a>=z || *a==';') continue;
+      if(*a=='['){ const char *c=a+1; while(c<z && *c!=']') c++; if(!s) at=ini_put(b,n,at,a+1,(int)(c-a-1),1); else in=ini_eq(a+1,(int)(c-a-1),s); continue; }
+      if(s && in){ const char *eq=a; while(eq<z && *eq!='=') eq++; const char *ke=eq; while(ke>a && (ke[-1]==' '||ke[-1]=='\t')) ke--; at=ini_put(b,n,at,a,(int)(ke-a),1); }
+    }
+    b[at]=0; win32_set_last_error(0); return at;
+  }
+  if(r && !r->isdir){
+    int in=0; const char *p=(const char *)r->data, *e=p+r->size;
+    while(p<e){ const char *q=p; while(q<e && *q!='\n') q++; const char *a=p, *z=q; p=q+1;
+      while(a<z && (*a==' '||*a=='\t'||*a=='\r')) a++; while(z>a && (z[-1]==' '||z[-1]=='\t'||z[-1]=='\r')) z--;
+      if(a>=z || *a==';') continue;
+      if(*a=='['){ const char *c=a+1; while(c<z && *c!=']') c++; in=ini_eq(a+1,(int)(c-a-1),s); continue; }
+      if(!in) continue;
+      const char *eq=a; while(eq<z && *eq!='=') eq++; if(eq>=z) continue;
+      const char *ke=eq; while(ke>a && (ke[-1]==' '||ke[-1]=='\t')) ke--; if(!ini_eq(a,(int)(ke-a),k)) continue;
+      const char *v=eq+1; while(v<z && (*v==' '||*v=='\t')) v++;
+      if(z-v>=2 && (*v=='"'||*v=='\'') && z[-1]==*v){ v++; z--; }
+      DWORD l=(DWORD)(z-v); if(l>=n) l=n-1; memcpy(b,v,l); b[l]=0; win32_set_last_error(0); return l;
+    }
+    win32_set_last_error(2);                                                         /* the file is there, the key is not */
+  } else win32_set_last_error(2);
+  const char *v=d? d : ""; DWORD l=(DWORD)strlen(v); while(l && v[l-1]==' ') l--;   /* (the default loses trailing spaces) */
+  if(l>=n) l=n-1; memcpy(b,v,l); b[l]=0; return l;
+}
+static u32 WINAPI x_GetPrivateProfileIntA(const char *s, const char *k, i32 d, const char *f){
+  char t[32]; if(!s || !k || !x_GetPrivateProfileStringA(s,k,"",t,sizeof t,f)) return (u32)d;
+  const char *p=t; int neg= *p=='-'; if(neg) p++; u32 v=0; if(*p<'0'||*p>'9') return (u32)d;
+  for(;*p>='0'&&*p<='9';p++) v=v*10+(u32)(*p-'0'); return neg? (u32)-(i32)v : v;
+}
 static BOOL WINAPI x_WritePrivateProfileStringA(const char *s, const char *k, const char *v, const char *f){ (void)s;(void)k;(void)v;(void)f; return 1; }
 static BOOL WINAPI x_GetUserNameW(u16 *b, DWORD *n){ if(*n<5){ *n=5; return 0; } a2w("user",b,(int)*n); *n=5; return 1; }
 /* LsaGetUserName(&user, &domain): two LSA_UNICODE_STRINGs ({u16 len, u16 max, pad, wchar *buf}) the caller releases with LsaFreeMemory */
@@ -483,7 +529,11 @@ static void WINAPI x_GlobalMemoryStatus(u32 *m){ m[0] = 32; m[1] = 20; m[2] = 25
 static BOOL WINAPI x_ReadConsoleW(HANDLE h, u16 *b, DWORD n, DWORD *got, void *c){ (void)h;(void)b;(void)n;(void)c; if(got) *got = 0; return 0; }
 static BOOL WINAPI x_fail0(void){ last_error = 5; return 0; }
 static HANDLE WINAPI x_failh(void){ last_error = 5; return 0; }
-struct fdw { DWORD attr; u64 ct, at, wt; DWORD hi, lo, r0, r1; u16 name[260]; u16 alt[14]; };
+/* WIN32_FIND_DATAW, 592 bytes: a FILETIME is two DWORDs (4-byte aligned), so the times must not get u64 alignment. Unpacked, the
+   name sat at 48 instead of 44 (programs read empty names) and the struct was 600 bytes: memset wrote past the caller's buffer
+   (Python's stack check stopped it: 0xC0000409) */
+struct __attribute__((packed)) fdw { DWORD attr; u64 ct, at, wt; DWORD hi, lo, r0, r1; u16 name[260]; u16 alt[14]; };
+_Static_assert(sizeof(struct fdw) == 592, "WIN32_FIND_DATAW is 592 bytes");
 static void fda_to_w(const u8 *a, struct fdw *w){ memset(w, 0, sizeof *w); w->attr = *(const DWORD *)a; w->ct = *(const u64 *)(a + 4); w->at = *(const u64 *)(a + 12); w->wt = *(const u64 *)(a + 20); w->hi = *(const DWORD *)(a + 28); w->lo = *(const DWORD *)(a + 32); a2w((const char *)(a + 44), w->name, 260); }
 static HANDLE WINAPI x_FindFirstFileW(const u16 *p, struct fdw *out){ char t[260]; w2a(p, t, 260); u8 a[320]; HANDLE (WINAPI *f)(const char *, void *) = K32("FindFirstFileA"); if(!f) return (HANDLE)(i64)-1; HANDLE h = f(t, a); if(h != (HANDLE)(i64)-1 && h) fda_to_w(a, out); return h; }
 static BOOL WINAPI x_FindNextFileW(HANDLE h, struct fdw *out){ u8 a[320]; BOOL (WINAPI *f)(HANDLE, void *) = K32("FindNextFileA"); if(!f) return 0; BOOL r = f(h, a); if(r) fda_to_w(a, out); return r; }
@@ -523,7 +573,7 @@ const struct export x_exports[] = {
   XD("user32",GetDesktopWindow), XD("user32",GetSysColor), XD("user32",MessageBeep), XD("user32",CharUpperBuffW), XD("user32",IsWindowVisible), XD("user32",EnableWindow), XD("user32",IsWindowEnabled),
   XD("user32",SetProcessDefaultLayout), XD("user32",ChangeWindowMessageFilterEx), XD("user32",InflateRect), XD("user32",OffsetRect), XD("user32",CopyRect), XD("user32",IntersectRect),
   X(IsValidCodePage), X(GetOEMCP), X(GetConsoleCP), X(SetConsoleCP), X(GetCPInfo), X(GetUserDefaultLCID), X(GetUserDefaultLangID), X(GetThreadLocale), X(IsValidLocale),
-  X(GetUserDefaultLocaleName), X(GetLocaleInfoA), X(GetLocaleInfoW), X(GetStringTypeW), X(GetStringTypeA), X(LCMapStringW), X(LCMapStringA), X(CompareStringW), X(CompareStringA),
+  X(GetUserDefaultLocaleName), X(GetLocaleInfoA), X(GetLocaleInfoW), X(GetStringTypeW), X(GetStringTypeA), X(LCMapStringW), X(LCMapStringA), X(CompareStringW), X(CompareStringA), X(CompareStringEx), X(CompareStringOrdinal),
   X(lstrlenW), X(lstrcpyW), X(lstrcpynW), X(lstrcpynA), X(lstrcatA), X(lstrcatW), X(lstrcmpiA), X(lstrcmpW), X(lstrcmpiW),
   XD("user32",CharUpperA), XD("user32",CharLowerA), XD("user32",CharUpperW), XD("user32",CharLowerW), XD("user32",CharNextA), XD("user32",CharNextW), XD("user32",IsCharAlphaA),
   XD("user32",wsprintfA), XD("user32",wvsprintfA), XD("user32",wsprintfW),

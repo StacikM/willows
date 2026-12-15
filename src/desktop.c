@@ -14,6 +14,7 @@ static int ctx, ctx_x, ctx_y, ctx_hover=-1, ctx_icon=-1, ctx_n; static const cha
 static u32 click_t; static int click_i=-1;
 enum { A_NEWDIR=1, A_NEWTXT, A_TERM, A_REFRESH, A_OPEN, A_RENAME, A_DELETE };
 extern void wm_dirty(void); extern void wm_app_icon(int x,int y,int sz,const char *name); extern void wm_shadow(int x,int y,int w,int h);
+extern void wm_panel(int x,int y,int w,int h,int r);
 extern int win32_messagebox(const char *text, const char *caption, unsigned type);
 extern void fs_flush(void);
 static const struct font *ui(int style,int px){ return font_find(style,px); }
@@ -62,8 +63,8 @@ void desktop_draw(void){
   const struct font *f=ui(FS_REGULAR,12);
   for(int i=0;i<nic;i++){
     int x,y; cell_pos(i,&x,&y); struct dicon *d=&ic[i];
-    if(i==dsel){ gfx_round_rect(x+4,y+2,ICON_W-8,ICON_H-6,10,0x4C7BC4); gfx_round_rect(x+5,y+3,ICON_W-10,ICON_H-8,9,0x2D4F8A); }
-    else if(i==dhov) gfx_round_rect(x+4,y+2,ICON_W-8,ICON_H-6,10,0x2A4372);
+    if(i==dsel){ gfx_round_rect_alpha(x+4,y+2,ICON_W-8,ICON_H-6,12,0xFFFFFF,70); gfx_round_rect_alpha(x+5,y+3,ICON_W-10,ICON_H-8,11,0x3B82F6,110); }   /* translucent, over the wallpaper */
+    else if(i==dhov) gfx_round_rect_alpha(x+4,y+2,ICON_W-8,ICON_H-6,12,0xFFFFFF,34);
     icon_graphic(x+(ICON_W-56)/2,y+8,d);
     if(ren && ren_idx==i){                                         /* in-place rename box */
       int bw=ICON_W-6; gfx_round_rect(x+3,y+68,bw,22,5,0x4C7BC4); gfx_round_rect(x+4,y+69,bw-2,20,4,0xFFFFFF);
@@ -120,11 +121,11 @@ static int ctx_item_at(int mx,int my){
 }
 void desktop_ctx_draw(void){
   if(!ctx) return; int h=ctx_h(); wm_shadow(ctx_x,ctx_y,CW_,h);
-  gfx_round_rect(ctx_x,ctx_y,CW_,h,8,0x394152); gfx_round_rect(ctx_x+1,ctx_y+1,CW_-2,h-2,7,0x1F2430);
+  wm_panel(ctx_x,ctx_y,CW_,h,12);                                     /* frosted glass, like the Start menu */
   const struct font *f=ui(FS_REGULAR,14); int y=ctx_y+6;
   for(int i=0;i<ctx_n;i++){
-    if(!ctx_lab[i]){ gfx_rect(ctx_x+12,y+4,CW_-24,1,0x394152); y+=9; continue; }
-    if(i==ctx_hover) gfx_round_rect(ctx_x+6,y,CW_-12,30,6,0x323B4F);
+    if(!ctx_lab[i]){ gfx_rect_alpha(ctx_x+12,y+4,CW_-24,1,0xFFFFFF,36); y+=9; continue; }
+    if(i==ctx_hover) gfx_round_rect_alpha(ctx_x+6,y,CW_-12,30,8,0xFFFFFF,30);
     ui_text(f,ctx_x+18,y+(30-ui_lineh(f))/2,ctx_lab[i],(int)strlen(ctx_lab[i]),ctx_act[i]==A_DELETE? 0xF87171 : 0xF3F4F6); y+=32;
   }
 }

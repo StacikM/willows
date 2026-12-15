@@ -32,7 +32,7 @@ MEM     ?= 3072
 # Use hardware virtualisation (KVM) when the host allows it: far faster than QEMU's software CPU emulation.
 ACCEL   := $(shell test -w /dev/kvm && echo "-enable-kvm -cpu host" || echo "-cpu max")
 DLLS    = apps/wdep.dll apps/wlib.dll apps/wdyn.dll
-APPS    = apps/hello32.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe apps/dlltest.exe $(DLLS) apps/dlgtest.exe apps/hello.exe apps/exit42.exe apps/echo.exe apps/gfx.exe apps/crt.exe apps/paint.exe apps/ping.exe apps/nettest.exe apps/httpd.exe apps/fetch.exe apps/browser.exe apps/terminal.exe apps/notes.exe apps/files.exe apps/settings.exe apps/jstest.exe
+APPS    = apps/hello32.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe apps/dlltest.exe $(DLLS) apps/dlgtest.exe apps/hello.exe apps/exit42.exe apps/echo.exe apps/gfx.exe apps/crt.exe apps/paint.exe apps/ping.exe apps/nettest.exe apps/httpd.exe apps/fetch.exe apps/browser.exe apps/terminal.exe apps/notes.exe apps/files.exe apps/settings.exe apps/jstest.exe apps/fstest.exe apps/ssh.exe apps/sshd.exe apps/soundtest.exe
 # cxxtest: C++ exceptions through Windows SEH, built with MinGW-w64 when it is installed (a real compiler-built Windows program)
 ifneq ($(shell command -v x86_64-w64-mingw32-g++ 2>/dev/null),)
 APPS   += apps/cxxtest.exe
@@ -66,12 +66,16 @@ apps/%.o: apps/%.c apps/win.h
 apps/%.exe: apps/%.o tools/mkpe.py
 	python3 tools/mkpe.py $< $@
 # programs that use the libc shim (stdio/stdlib/string) instead of apps/win.h
-apps/terminal.exe apps/notes.exe apps/files.exe apps/settings.exe apps/dlgtest.exe apps/dlltest.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe: apps/%.exe: apps/%.c apps/winui.h $(wildcard apps/web/*.h) apps/shim/shim.c tools/buildc.sh tools/mkpe.py
+apps/terminal.exe apps/notes.exe apps/files.exe apps/settings.exe apps/dlgtest.exe apps/dlltest.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe apps/fstest.exe apps/soundtest.exe: apps/%.exe: apps/%.c apps/winui.h $(wildcard apps/web/*.h) apps/shim/shim.c tools/buildc.sh tools/mkpe.py
 	./tools/buildc.sh apps/$*.c $@
 
 # programs that embed the QuickJS engine (the browser also embeds apps/web/prelude.js, its DOM layer)
 apps/jstest.exe apps/browser.exe: apps/%.exe: apps/%.c apps/winui.h apps/web/prelude.js $(wildcard apps/web/*.h) $(wildcard apps/qjs/*.[ch] apps/qjs/*/*.[ch]) tools/buildjs.sh tools/mkpe.py
 	./tools/buildjs.sh apps/$*.c $@
+
+# the SSH client and server link BearSSL (built for programs, cached in build/bearssl-app.a)
+apps/ssh.exe apps/sshd.exe: apps/%.exe: apps/%.c apps/sshlib.h apps/winui.h apps/shim/shim.c tools/buildssh.sh tools/mkpe.py
+	./tools/buildssh.sh apps/$*.c $@
 
 apps/cxxtest.exe: apps/cxxtest.cpp
 	x86_64-w64-mingw32-g++ -O2 -static -s -o $@ $<
@@ -94,6 +98,10 @@ run-gui: all
 
 img: all
 	./tools/mkdisk.sh willows.img
+# Put willows.img on a USB stick: lists USB drives only, asks before erasing one, checks what it wrote (tools/usb-install.py).
+# It does not rebuild the image: run make img first.
+usb:
+	python3 tools/usb-install.py willows.img
 run-img: img
 	qemu-system-x86_64 $(ACCEL) -m $(MEM) -nic user,model=e1000,hostfwd=tcp::18080-:8080 -drive file=willows.img,format=raw -serial stdio
 

@@ -21,19 +21,28 @@ static unsigned char key_ag(int sc){ return kb_layout==1? fr_ag[sc] : 0; }
 static volatile u8 vk[256]; static volatile char buf[64]; static volatile u32 head, tail;
 volatile int kb_desktop;
 static int shift, ctrl, caps, ext, altgr;
-static volatile u16 evq[64]; static volatile u32 ehead, etail;
+/* key events for the window manager: vk, the character typed (key-down only), and releases (bit 16), which become WM_KEYUP:
+   programs track keys with them (Firefox stopped taking typed text after a Ctrl+T whose release it never saw) */
+static volatile u32 evq[64]; static volatile u32 ehead, etail;
 static void push_ev(int vk,int ch){ u32 n=(ehead+1)&63; if(n!=etail){ evq[ehead]=(vk&0xFF)|((ch&0xFF)<<8); ehead=n; } }
-int kb_event(int *vk,int *ch){ if(ehead==etail) return 0; u16 e=evq[etail]; etail=(etail+1)&63; *vk=e&0xFF; *ch=e>>8; return 1; }
+static void push_up(int vk){ u32 n=(ehead+1)&63; if(n!=etail){ evq[ehead]=(vk&0xFF)|0x10000; ehead=n; } }
+int kb_event2(int *vk,int *ch,int *up){ if(ehead==etail) return 0; u32 e=evq[etail]; etail=(etail+1)&63; *vk=e&0xFF; *ch=(e>>8)&0xFF; *up=(e>>16)&1; return 1; }
+int kb_event(int *vk,int *ch){ int up; while(kb_event2(vk,ch,&up)) if(!up) return 1; return 0; }   /* key-downs only */
 void kb_flush(void){ tail=head; etail=ehead; }
 
+/* A PC without a PS/2 controller (most new ones; their keyboards are USB, usb.c) reads 0xFF from its ports: the status register
+   then always says "data waiting", and draining it never ends. */
+int ps2_present(void){ return inb(0x64)!=0xFF; }
 void keyboard_init(void){
-  while(inb(0x64)&1) inb(0x60);
+  if(!ps2_present()){ kdbg("  [kbd] no PS/2 controller\n"); return; }
+  for(int i=0;i<64 && (inb(0x64)&1);i++) inb(0x60);
   outb(0x21, inb(0x21)&~2);              /* unmask IRQ1 */
 }
 static void push(char c){ u32 n=(head+1)&63; if(n!=tail){ buf[head]=c; head=n; } }
 
-void keyboard_irq(void){
-  u8 sc=inb(0x60);
+void keyboard_irq(void){ keyboard_scancode(inb(0x60)); }
+/* one byte of scancode set 1: from the PS/2 keyboard, or translated from a USB keyboard's reports (usb.c) */
+void keyboard_scancode(u8 sc){
   if(sc==0xE0){ ext=1; return; }
   int up=sc&0x80; sc&=0x7F; int e=ext; ext=0;
   int code=0;
@@ -43,15 +52,19 @@ void keyboard_irq(void){
                      case 0x49: code=0x21; break; case 0x51: code=0x22; break; } }
   else if(sc==0x2A||sc==0x36){ shift=!up; code=0x10; }
   else if(sc==0x1D){ ctrl=!up; code=0x11; }
-  else if(sc==0x3A){ if(!up) caps^=1; }
+  else if(sc==0x38){ code=0x12; }                                          /* (left) Alt */
+  else if(sc==0x3A){ if(!up) caps^=1; code=0x14; }
   else if(sc==0x58 && ctrl){ if(!up) debug_dump_request=1; return; }      /* Ctrl+F12: dump processes and threads to the serial log (thread.c) */
+  else if(sc>=0x3B && sc<=0x44) code=0x70+(sc-0x3B);                       /* F1..F10 */
+  else if(sc==0x57 || sc==0x58) code= sc==0x57? 0x7A : 0x7B;              /* F11, F12 */
   else if(sc<NSC && key_lo(sc)){
     unsigned char c=key_lo(sc), u=sc<58? (unsigned char)lo[sc] : 0;
     if(c>='a'&&c<='z') code=c-32;                                              /* letters: VK = the letter the layout produces */
     else { unsigned char b= (u && !(u>='a'&&u<='z'))? u : c; code = b=='\n'? 0x0D : b=='\033'? 0x1B : b=='\b'? 0x08 : b; }
   }
   if(code) vk[code]=!up;
-  if(!up && e && code && code!=0x11) push_ev(code,0);            /* arrows, Home/End/Delete... */
+  if(up){ if(code) push_up(code); return; }
+  if(code && (e || code==0x10 || code==0x11 || code==0x12 || code==0x14 || (code>=0x70 && code<=0x7B))) push_ev(code,0);   /* arrows, Home/End/Delete, modifiers, F keys */
   if(!up && !e && sc<NSC && key_lo(sc)){
     unsigned char lc=key_lo(sc), ac=key_ag(sc), c;
     if(altgr && ac) c=ac; else c=(shift^(caps&&lc>='a'&&lc<='z'))? key_hi(sc) : lc;

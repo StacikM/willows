@@ -167,12 +167,22 @@ static void *WINAPI s_RtlVirtualUnwind(DWORD type, u64 base, u64 pc, struct rtf 
 }
 
 /* ---------------------------------------------------------------- the per-thread boundary records */
-struct bound { struct bound *prev; u8 *resume; struct dctx *dc; int collided; };   /* lives in a C frame on the program's stack */
+struct bound { u64 magic; struct bound *prev; u8 *resume; struct dctx *dc; int collided; };   /* lives in a C frame on the program's stack */
+#define BOUND_MAGIC 0x57534548424e4421ull
+static u64 stack_top(void); int vmem_readable(u64 a);
+/* The slot is the program's too: on Windows ExceptionList is -1 ("end of chain") on x64, and Windows' own programs and CRT (notepad,
+   regedit) store that. A record counts only if it is ours: on this thread's stack (mapped) and with the magic. */
+static struct bound *bound_ok(struct bound *b){
+  u64 a=(u64)b, lo= cur_teb? cur_teb[2] : 0; if(!a || (a&7) || a<lo || a+sizeof *b>stack_top()) return 0;
+  if(vmem_owns(a) && (!vmem_readable(a) || !vmem_readable(a+sizeof *b-1))) return 0;
+  return b->magic==BOUND_MAGIC? b : 0;
+}
 static struct bound **bound_head(void){ return cur_teb? (struct bound **)&cur_teb[0] : 0; }
+static struct bound *bound_top(void){ struct bound **h=bound_head(); return h? bound_ok(*h) : 0; }
 static void bound_push(struct bound *b, u8 *resume, struct dctx *dc, int collided){
-  struct bound **h=bound_head(); b->resume=resume; b->dc=dc; b->collided=collided; b->prev= h? *h : 0; if(h) *h=b; }
-static void bound_pop(struct bound *b){ struct bound **h=bound_head(); if(h && *h==b) *h=b->prev; }
-static void bound_drop_below(u64 sp){ struct bound **h=bound_head(); while(h && *h && (u64)*h<sp) *h=(*h)->prev; }   /* records in frames that are gone */
+  struct bound **h=bound_head(); b->magic=BOUND_MAGIC; b->resume=resume; b->dc=dc; b->collided=collided; b->prev= h? *h : 0; if(h) *h=b; }   /* prev: the slot as it was (-1 too), checked when followed */
+static void bound_pop(struct bound *b){ struct bound **h=bound_head(); if(h && *h==b){ *h=b->prev; b->magic=0; } }
+static void bound_drop_below(u64 sp){ struct bound **h=bound_head(); struct bound *b; while(h && (b=bound_ok(*h)) && (u64)b<sp) *h=b->prev; }   /* records in frames that are gone */
 static u64 stack_top(void){ return cur_teb? cur_teb[1] : ~0ull; }
 
 /* One frame up the stack. w: the walk's context, moved to the caller. fctx: the frame's own context (before the step), what its
@@ -185,7 +195,7 @@ static int step(u8 *w, u8 *fctx, u32 type, struct bound **it, struct dctx *dc, h
     if(!pc || REG(w,4)>=stack_top()) return -1;
     if(in_kernel(pc)){                                                             /* Willows code: continue where its boundary record says */
       if(!*it) return -1;
-      memcpy(w,(*it)->resume,CTX_SIZE); *collided=(*it)->collided; if((*it)->dc) dc->scope=(*it)->dc->scope; *it=(*it)->prev; continue;
+      memcpy(w,(*it)->resume,CTX_SIZE); *collided=(*it)->collided; if((*it)->dc) dc->scope=(*it)->dc->scope; *it=bound_ok((*it)->prev); continue;
     }
     memcpy(fctx,w,CTX_SIZE);
     u64 base; struct rtf *f=s_RtlLookupFunctionEntry(pc,&base,0);
@@ -215,7 +225,7 @@ int seh_dispatch(struct rec *r, u8 *ctx){
   u64 ptrs[2]={(u64)r,(u64)ctx};
   if(veh_call(ptrs)) return 1;
   u8 w[CTX_SIZE] __attribute__((aligned(16))); memcpy(w,ctx,CTX_SIZE);
-  struct bound *it= bound_head()? *bound_head() : 0;
+  struct bound *it=bound_top();
   u8 fctx[CTX_SIZE] __attribute__((aligned(16)));
   for(int depth=0; depth<1024; depth++){
     struct dctx dc; memset(&dc,0,sizeof dc); handler_fn h; int coll;
@@ -260,7 +270,7 @@ static void unwind(u64 target_frame, u64 target_ip, struct rec *r, u64 retval, u
   struct rec local; if(!r){ memset(&local,0,sizeof local); local.code=STATUS_UNWIND; local.addr=REG(ctx,16); r=&local; }
   u32 flags=EH_UNWINDING | (target_frame? 0 : EH_EXIT_UNWIND);
   u8 w[CTX_SIZE] __attribute__((aligned(16))); memcpy(w,ctx,CTX_SIZE);
-  struct bound *it= bound_head()? *bound_head() : 0;
+  struct bound *it=bound_top();
   u8 frame_ctx[CTX_SIZE] __attribute__((aligned(16)));                          /* the frame being unwound, as its handler sees it */
   for(int depth=0; depth<4096; depth++){
     struct dctx dc; memset(&dc,0,sizeof dc); handler_fn h; int coll;
@@ -332,9 +342,9 @@ static DWORD WINAPI s___C_specific_handler(struct rec *r, u64 frame, u8 *ctx, st
     }
     /* run the __except block: unwind to this frame, resuming at its target with the exception code in rax. The walk starts at
        the boundary record of this dispatch (the exception's context), since this handler is Willows code. */
-    struct bound *top= bound_head()? *bound_head() : 0; if(!top) return 1;
+    struct bound *top=bound_top(); if(!top) return 1;
     u8 start[CTX_SIZE] __attribute__((aligned(16))); memcpy(start,top->resume,CTX_SIZE);
-    *bound_head()=top->prev;
+    *bound_head()=top->prev; top->magic=0;
     unwind(frame,dc->base+t->r[i].target,r,r->code,start);
   }
   return 1;

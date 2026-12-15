@@ -78,6 +78,10 @@ void win32_run_tls_callbacks(struct proc *p){
 static void exit_note(const char *how, DWORD code, void *ra){            /* an error exit: say who asked for it (serial log) */
   if(!code) return; char at[64]; if(!dll_addr_name((u64)ra,at,sizeof at)) ksnprintf(at,sizeof at,"%p",ra);
   kdbg("  [exit] %s(0x%x) called from %s\n",how,code,at);
+  extern u64 api_ring[];                                                    /* with the API trace on: the calls before it (which one broke the program?) */
+  if(api_ring[0]){ u64 n=api_ring[0]; const char *pick[24]; int k=0;
+    for(u64 i=n; i>0 && i+8192>n && k<24; i--){ u64 e=api_ring[1+((i-1)&8191)]; if((int)(e>>56)==cur->pid) pick[k++]=(const char *)(e&0x00FFFFFFFFFFFFFFull); }
+    kdbg("    last API calls (newest last):"); while(k) kdbg(" %s",pick[--k]); kdbg("\n"); }
 }
 static void WINAPI k_ExitProcess(DWORD code){ exit_note("ExitProcess",code,__builtin_return_address(0)); proc_exit(code); }
 static HANDLE WINAPI k_GetStdHandle(DWORD n){ return n==STD_IN?H_STDIN: n==STD_OUT?H_STDOUT: n==STD_ERR?H_STDERR: (HANDLE)-1; }
@@ -96,14 +100,14 @@ static BOOL WINAPI k_WriteFile(HANDLE h, const char *buf, DWORD n, DWORD *writte
   if(fs_is_handle(h)){ DWORD w=0; ov_begin(h,ov); BOOL r=fs_hwrite(h,buf,n,&w); if(written) *written=w; ov_end(h,ov,w,r); return r; }
   if(pipe_is_handle(h)) return pipe_write_ov(h,buf,n,written,ov);
   if(h!=H_STDOUT && h!=H_STDERR){ last_error=6; return 0; }   /* ERROR_INVALID_HANDLE */
-  for(DWORD i=0;i<n;i++) kputc(buf[i]);
+  PROG_OUT(for(DWORD i=0;i<n;i++) kputc(buf[i]));
   if(written) *written=n;
   return 1;
 }
 static BOOL WINAPI k_WriteConsoleA(HANDLE h, const char *b, DWORD n, DWORD *w, LPVOID r){ (void)r; return k_WriteFile(h,b,n,w,0); }
 static BOOL WINAPI k_WriteConsoleW(HANDLE h, const u16 *b, DWORD n, DWORD *w, LPVOID r){
   (void)r; if(h!=H_STDOUT&&h!=H_STDERR){ last_error=6; return 0; }
-  for(DWORD i=0;i<n;i++) kputc(b[i]>127?'?':(char)b[i]);
+  PROG_OUT(for(DWORD i=0;i<n;i++) kputc(b[i]>127?'?':(char)b[i]));
   if(w) *w=n;
   return 1;
 }
@@ -251,7 +255,7 @@ static void WINAPI k_InitializeSListHead(u64 *h){ h[0]=h[1]=0; }
 static BOOL WINAPI k_IsProcessorFeaturePresent(DWORD f){ switch(f){ case 6: case 10: case 12: case 13: case 14: case 17: return 1; default: return 0; } }   /* SSE, SSE2, NX, SSE3, CMPXCHG128, 64-bit; not FASTFAIL (23) */
 static BOOL WINAPI k_IsDebuggerPresent(void){ return 0; }
 static DWORD WINAPI k_GetVersion(void){ return 0x4A610A00; }
-static void WINAPI k_OutputDebugStringA(const char *s){ kputs(s); }
+static void WINAPI k_OutputDebugStringA(const char *s){ kdbg("%s",s); }   /* (for a debugger, not the console: serial log only) */
 static DWORD WINAPI k_GetModuleFileNameA(HANDLE m, char *b, DWORD n){
   const char *fake=win32_fake_name(m);
   if(fake){ char t[80]; int l=ksnprintf(t,sizeof t,"C:\\Windows\\System32\\%s.dll",fake); u32 i=0; for(;i<(u32)l && i+1<n;i++) b[i]=t[i]; if(n) b[i]=0; return i; }
@@ -270,7 +274,8 @@ static void WINAPI k_GetSystemInfo(u32 *si){
 }
 static LPVOID WINAPI k_EncodePointer(LPVOID p){ return p; }
 static int WINAPI k_MultiByteToWideChar(u32 cp, DWORD fl, const char *s, int n, u16 *w, int wn){
-  (void)fl; if(n<0) n=strlen(s)+1; int o=0;
+  (void)fl; if(!s || !n){ last_error=87; return 0; }                     /* ERROR_INVALID_PARAMETER, as Windows (Firefox's audio code passes NULL) */
+  if(n<0) n=strlen(s)+1; int o=0;
   for(int i=0;i<n;){
     u32 c=(u8)s[i]; int len=1;
     if(cp==65001 && c>=0xC0){ int extra= c>=0xF0? 3 : c>=0xE0? 2 : 1; if(i+extra<n+0 && extra<=3){ u32 v= c & (0x3F>>extra); int ok=1; for(int k=1;k<=extra;k++){ u8 cc=(u8)s[i+k]; if((cc&0xC0)!=0x80){ ok=0; break; } v=(v<<6)|(cc&0x3F); } if(ok){ c=v; len=extra+1; } } }
@@ -281,7 +286,8 @@ static int WINAPI k_MultiByteToWideChar(u32 cp, DWORD fl, const char *s, int n, 
   return o;
 }
 static int WINAPI k_WideCharToMultiByte(u32 cp, DWORD fl, const u16 *w, int n, char *s, int sn, const char *d, int *u){
-  (void)fl;(void)d;(void)u; if(n<0){ n=0; while(w[n]) n++; n++; } int o=0;
+  (void)fl;(void)d;(void)u; if(!w || !n){ last_error=87; return 0; }    /* ERROR_INVALID_PARAMETER, as Windows */
+  if(n<0){ n=0; while(w[n]) n++; n++; } int o=0;
   for(int i=0;i<n;i++){
     u32 c=w[i];
     if(c>=0xD800 && c<0xDC00 && i+1<n && w[i+1]>=0xDC00 && w[i+1]<0xE000){ c=0x10000+((c&0x3FF)<<10)+(w[i+1]&0x3FF); i++; }
@@ -470,16 +476,16 @@ static LPVOID WINAPI c_signal(int s, LPVOID f){ (void)s;(void)f; return 0; }
 static void WINAPI c_nop(void){}
 static int  WINAPI c_zero(void){ return 0; }
 static int  WINAPI c_one(void){ return 1; }
-static int WINAPI c_printf(const char *f, ...){ margs ap; __builtin_ms_va_start(ap,f); kvprintf(f,ap); __builtin_ms_va_end(ap); return 0; }
+static int WINAPI c_printf(const char *f, ...){ margs ap; __builtin_ms_va_start(ap,f); PROG_OUT(kvprintf(f,ap)); __builtin_ms_va_end(ap); return 0; }
 static int WINAPI c_sprintf(char *b, const char *f, ...){ margs ap; __builtin_ms_va_start(ap,f); int r=kvsnprintf(b,0x7FFFFFFF,f,ap); __builtin_ms_va_end(ap); return r; }
 static int WINAPI c_snprintf(char *b, u64 n, const char *f, ...){ margs ap; __builtin_ms_va_start(ap,f); int r=kvsnprintf(b,(u32)n,f,ap); __builtin_ms_va_end(ap); return r; }
-static int WINAPI c_vprintf(const char *f, margs ap){ kvprintf(f,ap); return 0; }
+static int WINAPI c_vprintf(const char *f, margs ap){ PROG_OUT(kvprintf(f,ap)); return 0; }
 static int WINAPI c_vsnprintf(char *b, u64 n, const char *f, margs ap){ return kvsnprintf(b,(u32)n,f,ap); }
 /* what MSVC's printf/sprintf expand to in the UCRT */
-static int WINAPI c___stdio_common_vfprintf(u64 opt, void *fp, const char *f, LPVOID loc, margs ap){ (void)opt;(void)fp;(void)loc; kvprintf(f,ap); return 0; }
+static int WINAPI c___stdio_common_vfprintf(u64 opt, void *fp, const char *f, LPVOID loc, margs ap){ (void)opt;(void)fp;(void)loc; PROG_OUT(kvprintf(f,ap)); return 0; }
 static int WINAPI c___stdio_common_vsprintf(u64 opt, char *b, u64 n, const char *f, LPVOID loc, margs ap){ (void)opt;(void)loc; return kvsnprintf(b,(u32)(n>0x7FFFFFFF?0x7FFFFFFF:n),f,ap); }
-static int WINAPI c_puts(const char *s){ kputs(s); kputc('\n'); return 1; }
-static int WINAPI c_putchar(int c){ kputc(c); return c; }
+static int WINAPI c_puts(const char *s){ PROG_OUT(kputs(s); kputc('\n')); return 1; }
+static int WINAPI c_putchar(int c){ PROG_OUT(kputc(c)); return c; }
 static int WINAPI c_getch(void){ cur->con_in=1; return kb_getc(); }
 static int WINAPI c_kbhit(void){ return kb_poll(); }
 static int WINAPI c_setvbuf(void *fp, char *b, int m, u64 s){ (void)fp;(void)b;(void)m;(void)s; return 0; }
@@ -568,7 +574,9 @@ static const struct export *tab(int t, unsigned *n){
     case 20: *n=sec_nexports; return sec_exports;                       /* SIDs, ACLs, tokens (security.c) before the stubs in win32x.c */
     case 21: *n=dwrite_nexports; return dwrite_exports;                 /* DirectWrite (dwrite.c) */
     case 22: *n=seh_nexports; return seh_exports;                       /* exceptions and unwinding (seh.c) */
-    case 23: *n=panic_nexports; return panic_exports;                   /* WillowsTestPanic (panic.c) */                   /* musl math (crtfloat.c) before the simple versions in crtmath.c */
+    case 23: *n=panic_nexports; return panic_exports;                   /* WillowsTestPanic (panic.c) */
+    case 24: { extern const struct export winmm_exports[]; extern const unsigned winmm_nexports; *n=winmm_nexports; return winmm_exports; }   /* sound (winmm.c): before win32x's silent Beep */
+    case 25: { extern const struct export wasapi_exports[]; extern const unsigned wasapi_nexports; *n=wasapi_nexports; return wasapi_exports; }   /* avrt (wasapi.cpp) */                   /* musl math (crtfloat.c) before the simple versions in crtmath.c */
     case 1: *n=sizeof exports/sizeof *exports; return exports;
     case 2: *n=fs_nexports; return fs_exports;
     case 3: *n=net_nexports; return net_exports;
@@ -586,8 +594,8 @@ static const struct export *tab(int t, unsigned *n){
     default: *n=inet_nexports; return inet_exports;
   }
 }
-static const signed char tab_order[24]={0,22,16,17,19,20,18,21,23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};   /* lookup order: first match wins */
-#define FOR_ALL(e) for(int _o=0,_t;_o<24 && (_t=tab_order[_o],1);_o++) for(unsigned _n, _i=(tab(_t,&_n),0); _i<_n; _i++) for(const struct export *e=tab(_t,&_n)+_i; e; e=0)
+static const signed char tab_order[26]={0,24,25,22,16,17,19,20,18,21,23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};   /* lookup order: first match wins */
+#define FOR_ALL(e) for(int _o=0,_t;_o<26 && (_t=tab_order[_o],1);_o++) for(unsigned _n, _i=(tab(_t,&_n),0); _i<_n; _i++) for(const struct export *e=tab(_t,&_n)+_i; e; e=0)
 static void *resolve_exact(const char *dll, const char *name){
   FOR_ALL(e) if(dll_eq(dll,e->dll) && strcmp(name,e->name)==0) return e->fn;
   return NULL;
@@ -610,6 +618,10 @@ static const char *ordinal_name(const char *dll, int ord){
   return 0;
 }
 void *win32_resolve(const char *dll, const char *name){
+  if(cur && cur->pid>=0 && cur->pid<MAXPROC && (!strcmp(name,"_acmdln") || !strcmp(name,"_wcmdln"))){   /* msvcrt data: char *_acmdln, the command line (regedit) */
+    static char *acmdln_[MAXPROC]; static u16 *wcmdln_[MAXPROC]; int p=cur->pid;           /* per process: imports are bound while the program loads */
+    acmdln_[p]=g_cmdline; wcmdln_[p]=g_cmdline_w; return name[1]=='a'? (void *)&acmdln_[p] : (void *)&wcmdln_[p];
+  }
   if(name[0]=='#'){ int o=0; for(const char *p=name+1;*p>='0'&&*p<='9';p++) o=o*10+(*p-'0'); const char *n=ordinal_name(dll,o); if(n) name=n; }
   void *f=resolve_exact(dll,name); if(f) return f;
   if((dll[0]|32)=='w' && (dll[1]|32)=='s' && (dll[2]|32)=='o'){ f=resolve_exact("ws2_32",name); if(f) return f; }   /* wsock32 = the old ws2_32 */
@@ -618,6 +630,8 @@ void *win32_resolve(const char *dll, const char *name){
     unsigned n=strlen(alias[a]); char p[16]; unsigned k=0; for(;k<n&&dll[k];k++) p[k]=dll[k]|32;
     p[k]=0; if(k==n && strcmp(p,alias[a])==0){ f=resolve_any(name); if(f) return f; }
   }
+  /* api-ms-win-crt-private: ucrtbase's _o_<name> entries are <name> itself (Windows' own programs, notepad and regedit, import them) */
+  if(name[0]=='_' && name[1]=='o' && name[2]=='_' && name[3] && (dll[0]|32)=='a'){ f=resolve_any(name+3); if(f) return f; }
   return NULL;
 }
 int win32_dll_is_builtin(const char *name){                       /* true for DLLs that Willows implements itself; real files are never loaded for these */

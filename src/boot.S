@@ -8,6 +8,22 @@
 .long MB_MAGIC, MB_FLAGS, -(MB_MAGIC + MB_FLAGS)
 .long 0, 0, 0, 0, 0
 .long 0, 1280, 720, 32
+/* Multiboot 2, which GRUB uses on UEFI PCs (grub.cfg says multiboot2): the same requests, and GRUB also passes the ACPI root
+   pointer (UEFI firmware does not put it where BIOS code finds it) and a memory map. The entry is the same: kmain converts the
+   information to the Multiboot 1 layout. tools/patchres.py patches both video requests. */
+.align 8
+mb2_hdr:
+.long 0xE85250D6, 0, mb2_end - mb2_hdr, -(0xE85250D6 + (mb2_end - mb2_hdr))
+.align 8
+.short 5, 0                          /* framebuffer: 1280x720x32 preferred (optional: without one, the text console) */
+.long 20, 1280, 720, 32
+.align 8
+.short 6, 0                          /* modules page-aligned */
+.long 8
+.align 8
+.short 0, 0                          /* end */
+.long 8
+mb2_end:
 
 .section .text
 .code32
@@ -408,6 +424,16 @@ irq0_stub:
     iretq
 IRQ irq1_stub, keyboard_irq, 0
 IRQ irq12_stub, mouse_irq, 1
+/* spurious IRQ 7 and the local APIC's spurious vector: no end-of-interrupt; spurious IRQ 15: only the first 8259 saw a request */
+.global irq_spurious_stub, irq_spurious15_stub
+irq_spurious_stub:
+    iretq
+irq_spurious15_stub:
+    push %rax
+    mov $0x20, %al
+    out %al, $0x20
+    pop %rax
+    iretq
 
 /* ---------------------------------------------------------------------------------------------------------------
    32-bit (WOW64-style) support. A 32-bit Windows program runs in compatibility mode (CS=0x18) on its own stack below 4 GB.

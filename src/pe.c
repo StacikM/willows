@@ -22,9 +22,11 @@ static void WINAPI unimpl(const char *what){
 /* Optional APIs found by GetProcAddress that Willows lacks: log the call once and return 0 (like a failing Windows call). */
 static int has_prefix(const char *s, const char *p){ while(*p){ if(*s++ != *p++) return 0; } return 1; }
 static u64 WINAPI soft_unimpl(const char *what){
-  static const char *seen[1024]; static int ns; int first = 1; for(int i = 0; i < ns; i++) if(seen[i] == what) first = 0;
-  if(first && ns < 1024){ seen[ns++] = what; char at[64]; if(!dll_addr_name((u64)__builtin_return_address(0), at, sizeof at)) ksnprintf(at, sizeof at, "%p", __builtin_return_address(0));
+  static const char *seen[1024]; static u32 count[1024]; static int ns; int first = 1, k = -1; for(int i = 0; i < ns; i++) if(seen[i] == what){ first = 0; k = i; }
+  if(first && ns < 1024){ k = ns; seen[ns++] = what; char at[64]; if(!dll_addr_name((u64)__builtin_return_address(0), at, sizeof at)) ksnprintf(at, sizeof at, "%p", __builtin_return_address(0));
     kdbg("  [soft] unimplemented %s called from %s, returning failure\n", what, at); }
+  if(k >= 0){ u32 c = ++count[k]; if(c == 1000 || c == 10000 || c == 100000 || c == 1000000)   /* one called over and over: a program retrying it in a loop */
+    kdbg("  [soft] unimplemented %s: called %u times (last from %p)\n", what, c, __builtin_return_address(0)); }
   /* failure codes that callers recognise: NTSTATUS for the native API, HRESULT for COM/WinRT, CR_FAILURE for the config manager */
   if(has_prefix(what,"Nt")||has_prefix(what,"Zw")||has_prefix(what,"Ldr")||has_prefix(what,"Rtl")||has_prefix(what,"Wmi")||has_prefix(what,"Perf")||has_prefix(what,"D3DKMT")||has_prefix(what,"Lsa")) return 0xC00000BBull;
   if(has_prefix(what,"Ro")||has_prefix(what,"Windows")||has_prefix(what,"SHGet")||has_prefix(what,"Co")||has_prefix(what,"StrRet")||has_prefix(what,"GetDpiFor")) return 0x80004001ull;
@@ -204,11 +206,13 @@ int pe_load_ex(const void *file, u64 size, struct pe_image *out, int isdll){
 
   u64 want=o->imagebase, vbase; u8 *img; int paged=0;
   u64 span=(o->imagesz+0x1FFFFF)&~0x1FFFFFull;
-  int can_reloc=o->dir[5].rva!=0;
+  int can_reloc=o->dir[5].rva!=0 || !(c->chars&1);                     /* no relocations and not IMAGE_FILE_RELOCS_STRIPPED: nothing to fix up, it runs */
+                                                                       /* anywhere, as on Windows (python3.dll, a forwarder with no code) */
   if(want>=0x100000000ull && !(want&0x1FFFFF)){                       /* e.g. 0x140000000: map fresh RAM there */
     u64 va=want;
     if(overlaps(want,span)){                                          /* another copy already lives there */
-      if(!can_reloc){ kputs("pe: its base address is taken and it has no relocations, so a second copy cannot run\n"); return -1; }
+      if(!can_reloc){ kdbg("  [pe!] image for %p (%u KB) has no relocations and its base address is taken: a second copy cannot run\n",(void*)want,o->imagesz>>10);
+        kputs("pe: its base address is taken and it has no relocations, so a second copy cannot run\n"); return -1; }
       va=next_va; next_va+=span+0x200000;
     }
     u64 need=(o->imagesz+0xFFF)&~0xFFFull;                            /* the 2 MB-aligned span only reserves addresses; pages are mapped as needed */
@@ -233,8 +237,8 @@ int pe_load_ex(const void *file, u64 size, struct pe_image *out, int isdll){
     memcpy(img+sec[i].va,f+sec[i].rawptr,n);
   }
   i64 delta=(i64)(vbase-want);
-  if(delta){
-    if(!o->dir[5].rva){ kputs("pe: needs relocation but has none\n"); return -1; }
+  if(delta && !o->dir[5].rva && (c->chars&1)){ kputs("pe: needs relocation but has none\n"); return -1; }
+  if(delta && o->dir[5].rva){                                           /* (no table and not stripped: nothing to fix up) */
     u8 *r=img+o->dir[5].rva, *end=r+o->dir[5].size;
     while(r<end){
       u32 page=*(u32*)r, blk=*(u32*)(r+4); if(!blk) break;
@@ -279,7 +283,7 @@ int pe_load_ex(const void *file, u64 size, struct pe_image *out, int isdll){
       for(int i=nmapped-1;i>=0;i--) if(mapped[i].base==vbase){ mapped[i].sh=sh; break; } }
   }
   memset(out,0,sizeof *out);
-  out->exp_rva=o->dir[0].rva; out->exp_size=o->dir[0].size; out->size=o->imagesz;
+  out->exp_rva=o->dir[0].rva; out->exp_size=o->dir[0].size; out->size=o->imagesz; out->gui=o->subsys==2;
   if(o->dir[9].rva){                                                     /* TLS directory (programs and DLLs) */
     const struct tls_dir *t=(void*)(img+o->dir[9].rva);
     out->tls_start=t->start; out->tls_end=t->end; out->tls_index=t->index; out->tls_callbacks=t->callbacks; out->tls_zero=t->zero;
@@ -332,6 +336,6 @@ int pe32_load(const void *file, u64 size, struct pe_image *out){
   }
   u64 stk=o->stkres? (o->stkres>0x100000?0x100000:o->stkres) : 0x100000; u8 *stack=kmalloc(stk,16);
   if(!stack || (u64)stack+stk>0xFFFFF000ull){ kputs("pe: no stack memory below 4 GB\n"); return -1; }
-  memset(out,0,sizeof *out); out->is32=1; out->size=o->imagesz; out->base=vbase; out->entry=vbase+o->entry; out->stack_top=(u64)stack+stk-64; out->stack_lo=(u64)stack;
+  memset(out,0,sizeof *out); out->is32=1; out->gui=o->subsys==2; out->size=o->imagesz; out->base=vbase; out->entry=vbase+o->entry; out->stack_top=(u64)stack+stk-64; out->stack_lo=(u64)stack;
   return 0;
 }

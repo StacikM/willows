@@ -15,12 +15,56 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
 - Per-process resources (heap blocks, pipes, kernel objects, sockets, GDI objects, environment, window classes, exception handlers)
   are owned by their process and released when it exits.
 
+## Booting and hardware
+- The disk image (`tools/mkdisk.sh`) boots BIOS and UEFI PCs: GRUB's BIOS boot code in the MBR, and GRUB for UEFI in a small
+  FAT partition (`EFI/BOOT/BOOTX64.EFI`, written by `tools/mkfat.py`). Both read the same `grub.cfg` from the ext2 partition and
+  load the kernel with Multiboot 2; the kernel also accepts Multiboot 1 (`make run`, `qemu -kernel`). `src/bootinfo.c` copies the
+  loader's information before anything else (GRUB on UEFI leaves it where the heap will be) and converts Multiboot 2 to the
+  Multiboot 1 layout; it also keeps the ACPI root pointer, which UEFI firmware does not put where BIOS-era code looks.
+- Memory: the kernel heap is the largest usable range below 3 GB in the firmware's memory map that holds neither the kernel nor
+  the modules (UEFI leaves holes in low memory); RAM above 4 GB is mapped at 48 GB. Device memory above 4 GB (64-bit PCI BARs, a
+  graphics card's framebuffer) is mapped into a window at `0xFFFFFF0000000000` (`mm_map_dev`); the framebuffer is write-combining.
+- Interrupts come from the 8259 PICs through the local APIC's LINT0 ("virtual wire"), which `lapic_virtual_wire` sets up because
+  UEFI firmware need not leave it so. Spurious IRQ 7/15 and the APIC's spurious vector have handlers. Power off and restart use
+  ACPI (the FADT from the XSDT or RSDT; the reset register, then port 0xCF9), with the PS/2 controller only as a last resort.
+- Input: PS/2 keyboard and mouse when there is a controller (`ps2_present`: PCs without one read 0xFF from its ports), and USB.
+  `src/usb.c` drives xHCI controllers by polling (the 1 kHz timer reads the event rings): it takes the controller from the firmware
+  (BIOS handoff), resets ports, sets devices up (Enable Slot, Address Device, descriptors, Configure Endpoint), and serves HID boot
+  keyboards (reports become PS/2 scancodes for `src/keyboard.c`, with key repeat), boot mice, hubs (USB 2 and 3, transaction
+  translators for low/full-speed devices behind high-speed hubs) and bulk-only USB storage (SCSI READ/WRITE(10) through a bounce
+  buffer). Devices plugged in later are set up by `usb_service` in the System process's loop.
+
+## Sound
+- `src/hda.c` drives Intel HD Audio controllers (every PC since ~2006, QEMU's `intel-hda`): codec commands through the CORB/RIRB
+  rings, then from each connected output pin (line out, speaker, headphones) a path back to a DAC through mixers and selectors,
+  unmuted (only the amplifiers a widget has); every DAC plays the same stream, 48 kHz 16-bit stereo, from a ring of 8 DMA buffers.
+- `src/audio.c` is the mixer: up to 16 streams in any PCM/float format and rate, converted and resampled (linear) in integer code,
+  mixed from the timer interrupt 40 ms ahead of the card. Without a card, streams are consumed in real time all the same.
+- `src/winmm.c`: waveOut (a helper thread per device feeds the mixer and returns buffers through the callback the program chose),
+  PlaySound / sndPlaySound (WAV files, memory, resources; async and looped), Beep, MessageBeep.
+- `src/wasapi.cpp`: WASAPI (IMMDeviceEnumerator, IMMDevice, IAudioClient 1-3, IAudioRenderClient, IAudioClock, volume and session
+  objects) for one "Speakers" endpoint, shared mode, event-driven streams. The padding it reports is the real queue minus up to
+  60 ms, so programs keep enough queued for the mixer's lead and late thread wake-ups.
+
+## SSH
+- `apps/sshlib.h` is the protocol on BearSSL (compiled for programs into `build/bearssl-app.a` by `tools/buildssh.sh`):
+  curve25519-sha256, ecdsa-sha2-nistp256 host and user keys (the client also checks rsa-sha2-256/512 host keys), aes128-ctr with
+  hmac-sha2-256, rekeying. `apps/ssh.c` is the client (known_hosts, keys, passwords and keyboard-interactive, a pty with VT keys);
+  `apps/sshd.c` the server (a salted password hash in `C:\System\sshd.cfg`, `authorized_keys`, one connection at a time). Its shell
+  is `terminal --stdio`: the Terminal without a window, reading command lines from a pipe; sshd does the line editing.
+
 ## Files
 - A hierarchical file system rooted at `C:\`, held in RAM. Everything in `files/` is loaded at boot; `Desktop`, `Documents` and
   `Downloads` are the user's folders.
-- Changes are saved to a 1 GB data area on the boot disk (ATA/IDE, LBA 122880), folders and deletions included, so they survive
-  reboots. `C:\Temp` is never saved, and files over 256 MB stay in RAM only. `make img` keeps the data area when it rebuilds the image.
-  ISO/CD boots, AHCI-only SATA, NVMe and USB sticks have no writable disk driver yet, so files stay in RAM there.
+- Changes are saved to a data area on the boot disk (from LBA 122880, behind the partitions, up to 4 GB), folders and deletions
+  included, so they survive reboots. `C:\Temp` is never saved, and a file bigger than half the area stays in RAM only. `make img`
+  keeps the data area when it rebuilds the image. The disk is the IDE disk (`src/ata.c`) or a USB drive (`src/usb.c`), whichever is a
+  Willows disk: `willows_disk()` in `src/fs.c` requires Willows' partition table (disk ID `0x574C5753`, the system partition at
+  sector 2048, no partition reaching into the data area) or an existing saved-data header, so it never writes over another
+  system's disk. ISO/CD boots, AHCI-only SATA and NVMe have no disk driver, so files stay in RAM there.
+- The area is a header ("WLFS", format 3) and records in a row: a 512-byte record header (path, kind, size, sectors reserved), then
+  the data. A changed file is rewritten in place when it fits (records keep a quarter more room to grow), otherwise its record
+  becomes free space that later files reuse; the whole area is packed again only when much of it is free.
 - Windows semantics that programs rely on: directory listings return `.` and `..`; a file deleted while open stays readable through
   its open handles; `DuplicateHandle` of a file is a counted reference; names with an alternate data stream (`file:stream`) are
   refused, as on FAT32; `GetDiskFreeSpaceEx` reports the real saved-data space.
@@ -103,8 +147,10 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
 ES modules, Web Workers, canvas, media, iframes.
 
 ## Win32 coverage, by area
-- **Registry** (`src/registry.c`): an in-memory hive behind the `Reg*` and native `Nt*Key` functions, seeded with the values programs
-  usually read. Not saved between boots.
+- **Registry** (`src/registry.cpp`, C++): a hive behind the `Reg*` and native `Nt*Key` functions, seeded at each boot with the values
+  programs usually read. What programs create or change is saved to `C:\System\registry.dat` (a second after the last change, and at
+  shutdown) and applied over the seed at the next boot; volatile keys and `HKLM\HARDWARE` are not saved, as on Windows. The Terminal's
+  `reg query|add|delete` works like Windows' `reg.exe`.
 - **Synchronization** (`src/thread.c`, `src/win32y.c`): threads with their own stack, TEB, TLS and FLS; events, mutexes, semaphores,
   waitable timers, I/O completion ports, critical sections, SRW locks, condition variables, `InitOnce`, `WaitOnAddress`, APCs,
   `RegisterWaitForSingleObject`.

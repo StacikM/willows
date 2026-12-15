@@ -21,29 +21,76 @@ static const u8 *res_base(u64 hmod, u32 *rva, u32 *size){
   if(img[0] != 'M' || img[1] != 'Z') return 0; u32 nt = *(const u32 *)(img + 0x3C); const u8 *opt = img + nt + 24;
   const u32 *dd = (const u32 *)(opt + 112); *rva = dd[4]; *size = dd[5]; return *rva ? img : 0;
 }
-static int res_name_eq(const u8 *rs, u32 nameoff, const u16 *wname){ const u16 *p = (const u16 *)(rs + (nameoff & 0x7FFFFFFF)); int n = p[0]; p++; for(int i = 0; i < n; i++){ if(!wname[i]) return 0; u16 a = p[i], b = wname[i]; if(a >= 'a' && a <= 'z') a -= 32; if(b >= 'a' && b <= 'z') b -= 32; if(a != b) return 0; } return wname[n] == 0; }
+static int res_name_eq(const u8 *rs, u32 rlen, u32 nameoff, const u16 *wname){
+  u32 o = nameoff & 0x7FFFFFFF; if(o + 2 > rlen) return 0; const u16 *p = (const u16 *)(rs + o); u32 n = p[0]; if(o + 2 + 2 * n > rlen) return 0; p++;
+  for(u32 i = 0; i < n; i++){ if(!wname[i]) return 0; u16 a = p[i], b = wname[i]; if(a >= 'a' && a <= 'z') a -= 32; if(b >= 'a' && b <= 'z') b -= 32; if(a != b) return 0; }
+  return wname[n] == 0;
+}
+/* A resource section: of a loaded image (an RVA is an offset from the base), or of a file's bytes, as for .mui files (RVAs go through
+   the section table). File contents are not trusted: every offset is checked against the section. */
+struct resimg { const u8 *b; u64 len; const u8 *secs; int nsec; int file; };
+static const u8 *res_rva(const struct resimg *ri, u32 rva, u32 n){
+  if(!ri->file) return ri->b + rva;
+  for(int i = 0; i < ri->nsec; i++){ const u8 *s = ri->secs + 40 * i; u32 vs = *(const u32 *)(s + 8), va = *(const u32 *)(s + 12), rs = *(const u32 *)(s + 16), rp = *(const u32 *)(s + 20);
+    if(rva >= va && rva - va < (vs > rs ? vs : rs)){ u64 o = (u64)rp + (rva - va); if(rva - va + (u64)n > rs || o + n > ri->len) return 0; return ri->b + o; } }
+  return 0;
+}
 /* name/type are either small integers (MAKEINTRESOURCE) or wide strings */
-static const u8 *res_find(u64 hmod, u64 name, u64 type, u32 *size){
-  u32 rva, rsz; const u8 *img = res_base(hmod, &rva, &rsz); if(!img) return 0; const u8 *rs = img + rva;
-  u64 keys[2] = {type, name}; const u8 *dir = rs;
+static const u8 *res_walk(const struct resimg *ri, u32 rva, u32 rlen, u64 name, u64 type, u32 *size){
+  const u8 *rs = res_rva(ri, rva, rlen); if(!rs || rlen < 16) return 0;
+  u64 keys[2] = {type, name}; u32 dir = 0;
   for(int lvl = 0; lvl < 2; lvl++){
-    const struct rsrc_dir *d = (const struct rsrc_dir *)dir; const struct rsrc_ent *e = (const struct rsrc_ent *)(dir + 16); int ne = d->nnamed + d->nid; int found = -1;
-    for(int i = 0; i < ne; i++){
-      if(keys[lvl] < 0x10000){ if(!(e[i].name & 0x80000000) && (e[i].name & 0xFFFF) == (u32)keys[lvl]) { found = i; break; } }
-      else if((e[i].name & 0x80000000) && res_name_eq(rs, e[i].name, (const u16 *)keys[lvl])){ found = i; break; }
+    if(dir + 16 > rlen) return 0;
+    const struct rsrc_dir *d = (const struct rsrc_dir *)(rs + dir); const struct rsrc_ent *e = (const struct rsrc_ent *)(rs + dir + 16); u32 ne = (u32)d->nnamed + d->nid; int found = -1;
+    if(dir + 16 + 8 * (u64)ne > rlen) return 0;
+    for(u32 i = 0; i < ne; i++){
+      if(keys[lvl] < 0x10000){ if(!(e[i].name & 0x80000000) && (e[i].name & 0xFFFF) == (u32)keys[lvl]) { found = (int)i; break; } }
+      else if((e[i].name & 0x80000000) && res_name_eq(rs, rlen, e[i].name, (const u16 *)keys[lvl])){ found = (int)i; break; }
     }
-    if(found < 0) return 0;
-    if(!(e[found].off & 0x80000000)) return 0;
-    dir = rs + (e[found].off & 0x7FFFFFFF);
+    if(found < 0 || !(e[found].off & 0x80000000)) return 0;
+    dir = e[found].off & 0x7FFFFFFF;
   }
-  const struct rsrc_dir *d = (const struct rsrc_dir *)dir; const struct rsrc_ent *e = (const struct rsrc_ent *)(dir + 16);
-  if(d->nnamed + d->nid == 0) return 0; const u32 *de = (const u32 *)(rs + e[0].off);   /* first language */
-  if(size) *size = de[1]; return img + de[0];
+  if(dir + 24 > rlen) return 0;
+  const struct rsrc_dir *d = (const struct rsrc_dir *)(rs + dir); const struct rsrc_ent *e = (const struct rsrc_ent *)(rs + dir + 16);
+  if(d->nnamed + d->nid == 0 || (e[0].off & 0x80000000) || e[0].off + 16 > rlen) return 0;
+  const u32 *de = (const u32 *)(rs + e[0].off);                                     /* first language */
+  const u8 *p = res_rva(ri, de[0], de[1]); if(!p) return 0;
+  if(size) *size = de[1]; return p;
+}
+/* Windows' own programs keep their strings, menus and dialogs in <folder>\<language>\<name>.mui (notepad.exe has only icons): when the
+   module itself lacks a resource, that file is searched, en-US first, then any language folder there is. */
+static struct ramfile *mui_file(u64 hmod){
+  const char *path = hmod && hmod < 0x7FF000000000ull && hmod != cur->imagebase ? dll_modpath(hmod) : cur->exe;
+  if(!path || !*path) return 0;
+  static struct { char path[128]; int gen; struct ramfile *f; } cache[16]; static int next;
+  for(int i = 0; i < 16; i++) if(cache[i].gen == fs_gen && !strcmp(cache[i].path, path)) return cache[i].f;
+  char dir[128], leaf[96]; int n = (int)strlen(path), s = n; while(s > 0 && path[s - 1] != '/' && path[s - 1] != '\\') s--;
+  if(s > 120 || n - s > 90) return 0;
+  memcpy(dir, path, (u64)s); dir[s] = 0; memcpy(leaf, path + s, (u64)(n - s) + 1);
+  char t[260]; struct ramfile *f = 0;
+  ksnprintf(t, sizeof t, "/%sen-US/%s.mui", dir, leaf); f = fs_find(t);
+  if(!f || f->isdir){ f = 0; static struct ramfile *ls[256]; ksnprintf(t, sizeof t, "/%s", dir); int k = fs_list(t, ls, 256);
+    for(int i = 0; i < k && !f; i++) if(ls[i]->isdir){ ksnprintf(t, sizeof t, "/%s%s/%s.mui", dir, fs_leaf(ls[i]), leaf); f = fs_find(t); if(f && f->isdir) f = 0; } }
+  int c = next++ & 15; ksnprintf(cache[c].path, sizeof cache[c].path, "%s", path); cache[c].gen = fs_gen; cache[c].f = f;
+  if(f) kdbg("  [res] %s: resources from %s\n", path, f->name);
+  return f;
+}
+static const u8 *res_find(u64 hmod, u64 name, u64 type, u32 *size){
+  u32 rva, rsz; const u8 *img = res_base(hmod, &rva, &rsz);
+  if(img){ struct resimg ri = {img, 0, 0, 0, 0}; const u8 *p = res_walk(&ri, rva, rsz, name, type, size); if(p) return p; }
+  struct ramfile *f = mui_file(hmod); if(!f || f->size < 0x200 || f->data[0] != 'M' || f->data[1] != 'Z') return 0;
+  const u8 *b = f->data; u32 nt = *(const u32 *)(b + 0x3C); if((u64)nt + 24 + 240 > f->size || memcmp(b + nt, "PE\0\0", 4)) return 0;
+  u16 nsec = *(const u16 *)(b + nt + 6), optsz = *(const u16 *)(b + nt + 20); const u8 *opt = b + nt + 24; u16 magic = *(const u16 *)opt;
+  u64 secs = (u64)nt + 24 + optsz; if(secs + 40ull * nsec > f->size) return 0;
+  const u32 *dd = (const u32 *)(opt + (magic == 0x20B ? 112 : 96));                   /* .mui files are 32-bit PEs (PE32) even for x64 programs */
+  struct resimg ri = {b, f->size, b + secs, nsec, 1};
+  return res_walk(&ri, dd[4], dd[5], name, type, size);
 }
 static u64 name_arg_a(const char *n, u16 *buf, int max){ if((u64)n < 0x10000) return (u64)n; a_to_wd(n, buf, max); return (u64)buf; }
 static u64 WINAPI k_FindResourceA(u64 hm, const char *name, const char *type){ u16 b1[96], b2[96]; u32 sz; const u8 *p = res_find(hm, name_arg_a(name, b1, 96), name_arg_a(type, b2, 96), &sz); return (u64)p; }
 static u64 WINAPI k_FindResourceW(u64 hm, const u16 *name, const u16 *type){ u32 sz; return (u64)res_find(hm, (u64)name, (u64)type, &sz); }
 static u64 WINAPI k_FindResourceExA(u64 hm, const char *type, const char *name, u16 lang){ (void)lang; return k_FindResourceA(hm, name, type); }
+static u64 WINAPI k_FindResourceExW(u64 hm, const u16 *type, const u16 *name, u16 lang){ (void)lang; return k_FindResourceW(hm, name, type); }
 static u64 WINAPI k_LoadResource(u64 hm, u64 res){ (void)hm; return res; }
 static void *WINAPI k_LockResource(u64 h){ return (void *)h; }
 static u32 WINAPI k_SizeofResource(u64 hm, u64 res){
@@ -54,8 +101,9 @@ static u32 WINAPI k_SizeofResource(u64 hm, u64 res){
 }
 /* string tables: RT_STRING (6), block id/16+1, 16 counted UTF-16 strings per block */
 static int load_string_w(u64 hm, u32 id, u16 *out, int max){
-  u32 sz; const u8 *p = res_find(hm, (id >> 4) + 1, 6, &sz); if(!p) return 0; const u16 *s = (const u16 *)p;
-  for(u32 i = 0; i < (id & 15); i++) s += 1 + s[0];
+  u32 sz; const u8 *p = res_find(hm, (id >> 4) + 1, 6, &sz); if(!p) return 0; const u16 *s = (const u16 *)p, *e = (const u16 *)(p + (sz & ~1u));
+  for(u32 i = 0; i < (id & 15) && s < e; i++) s += 1 + s[0];                    /* (a block of 16 counted strings) */
+  if(s >= e || s + 1 + s[0] > e) return 0;
   int n = s[0]; if(!out) return n; if(n >= max) n = max - 1; for(int i = 0; i < n; i++) out[i] = s[1 + i]; out[n] = 0; return n;
 }
 static i32 WINAPI w_LoadStringA(u64 hm, u32 id, char *buf, i32 max){ u16 t[512]; int n = load_string_w(hm, id, t, 512); if(max <= 0) return 0; wd_to_a(t, buf, max); return n < max ? n : max - 1; }
@@ -286,5 +334,5 @@ static i64 WINAPI w_DispatchMessageW(const u8 *msg){ return w_DispatchMessageA(m
   {"user32","SendDlgItemMessageW",w_SendDlgItemMessageA}, U(CheckDlgButton), U(IsDlgButtonChecked), U(CheckRadioButton), U(EnableWindow), U(IsWindowEnabled), U(IsDialogMessageA), {"user32","IsDialogMessageW",w_IsDialogMessageA}, \
   U(DefDlgProcA), {"user32","DefDlgProcW",w_DefDlgProcA}, U(MapDialogRect), U(GetDialogBaseUnits), U(GetNextDlgTabItem), U(GetNextDlgGroupItem), U(MessageBeep), U(LoadIconA), {"user32","LoadIconW",w_LoadIconA}, \
   U(LoadImageA), {"user32","LoadImageW",w_LoadImageA}, U(DestroyIcon), U(DrawIconEx), U(LoadStringA), U(LoadStringW), \
-  {"kernel32","FindResourceA",k_FindResourceA}, {"kernel32","FindResourceW",k_FindResourceW}, {"kernel32","FindResourceExA",k_FindResourceExA}, {"kernel32","LoadResource",k_LoadResource}, {"kernel32","LockResource",k_LockResource}, {"kernel32","SizeofResource",k_SizeofResource}, \
+  {"kernel32","FindResourceA",k_FindResourceA}, {"kernel32","FindResourceW",k_FindResourceW}, {"kernel32","FindResourceExA",k_FindResourceExA}, {"kernel32","FindResourceExW",k_FindResourceExW}, {"kernel32","LoadResource",k_LoadResource}, {"kernel32","LockResource",k_LockResource}, {"kernel32","SizeofResource",k_SizeofResource}, \
   U(RegisterClassW), {"user32","RegisterClassExW",w_RegisterClassW}, U(GetClassInfoW), U(GetClassInfoExW), U(UnregisterClassW), U(GetClassInfoA), U(GetClassInfoExA), U(UnregisterClassA),U(CreateWindowExW), U(SetWindowTextW), U(GetWindowTextW), U(GetWindowTextLengthW), U(SendMessageW), U(PostMessageW), U(DefWindowProcW), U(PeekMessageW), U(GetMessageW), U(DispatchMessageW),

@@ -11,7 +11,9 @@ static void fill_rec(u8 *r, int vk, int ch, int down, int st, int wide){
   static const u8 scan[256]={[0x08]=0x0E,[0x09]=0x0F,[0x0D]=0x1C,[0x1B]=0x01,[0x20]=0x39,[0x25]=0x4B,[0x26]=0x48,[0x27]=0x4D,[0x28]=0x50,[0x21]=0x49,[0x22]=0x51,[0x24]=0x47,[0x23]=0x4F,[0x2E]=0x53};
   *(u16*)(r+12)=scan[vk&255]; *(u16*)(r+14)=(u16)(wide? ch : (ch&255)); *(u32*)(r+16)=(u32)st;
 }
-static int WINAPI c_GetNumberOfConsoleInputEvents(HANDLE h, DWORD *n){ (void)h; cur->con_in=1; if(n) *n=(DWORD)ci_count(); return 1; }
+/* Only the input handle has input events: on an output handle (stdout 7, stderr 11 in win32.c) this fails, as on Windows. Python
+   tells console input from output this way, and took stdout for input ("Cannot open console input buffer for writing"). */
+static int WINAPI c_GetNumberOfConsoleInputEvents(HANDLE h, DWORD *n){ if(h==7 || h==11){ win32_set_last_error(6); return 0; } cur->con_in=1; if(n) *n=(DWORD)ci_count(); return 1; }
 static int read_events(u8 *rec, DWORD len, DWORD *got, int remove, int wide, int block){
   cur->con_in=1; if(got) *got=0; if(!len) return 1;
   if(block) while(ci_count()==0) idle_wait();
@@ -43,7 +45,10 @@ static int WINAPI c_FillConsoleOutputAttribute(HANDLE h, u16 a, DWORD n, u32 coo
 static int WINAPI c_SetConsoleScreenBufferSize(HANDLE h, u32 s){ (void)h;(void)s; return 1; }
 static int WINAPI c_SetConsoleWindowInfo(HANDLE h, BOOL abs_, const void *r){ (void)h;(void)abs_;(void)r; return 1; }
 /* Willows extension: the Terminal forwards the keys you type to the program it started (it receives them as window messages) */
-static int WINAPI c_WillowsSendKey(int vk, int ch){ if(vk) ci_key(vk,ch); if(ch && !vk){ int c=ch==13? '\n' : ch; if(c=='\n'||c==8||c>=32) kb_inject((char)c); } return 1; }
+/* the terminal passes a key to the console program it runs: vk and the character it typed (either may be 0). As on Windows, one
+   console input event carries both (ReadConsoleInput: what ssh and other raw-input programs read); the character also goes to
+   the cooked line input (ReadFile, getchar) */
+static int WINAPI c_WillowsSendKey(int vk, int ch){ if(vk) ci_key(vk,ch); else if(ch) ci_key(0,ch); if(ch){ int c=ch==13? '\n' : ch; if(c=='\n'||c==8||c>=32) kb_inject((char)c); } return 1; }
 
 #define CO(n) {"kernel32", #n, c_##n}
 const struct export con_exports[] = {

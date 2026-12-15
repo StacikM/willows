@@ -41,6 +41,7 @@ static void pg_free(u64 p){ *(u64*)p=(u64)freepg; freepg=(u64*)p; nfreepg++; }
 u64 vmem_page_alloc(void){ return dpg_alloc(); }
 void vmem_page_free_phys(u64 phys){ pg_free(mm_p2v(phys)); }
 u64 vmem_free_pages(void){ return nfreepg; }
+int vmem_nregions(void){ return nregs; }                               /* (for out-of-memory reports) */
 
 static u64 *pdpt_of(u64 va, int create){                        /* the page-directory-pointer table for va (512 GB per entry) */
   unsigned i4=(va>>39)&511; if(i4==0) return pdpt;
@@ -117,7 +118,45 @@ void *vmem_alloc(u64 n){
   if(commit(b,b+n)){ int i=find_reg(b); if(i>=0) release_reg(i); return 0; }
   return (void*)b;
 }
-void vmem_release(void *p){ int i=find_reg((u64)p); if(i>=0) release_reg(i); }
+void vmem_release(void *p){ int i=find_reg((u64)p); if(i>=0 && regs[i].owner>=0) release_reg(i); }
+
+/* Big kernel heap blocks (heap_alloc above 256 KB: pipe rings, shared memory, big program allocations). They used to come from the
+   identity-mapped low heap, which never merges or splits freed blocks: video playback in LibreWolf allocates frames of ever-changing
+   sizes, and after a minute 2.6 GB sat in freed blocks that fitted nothing while new allocations failed. Here a block is pool pages
+   mapped in a fixed window of the address space (owner -1: no process cleanup or VirtualFree touches it); freeing returns the pages
+   to the pool, so any later allocation can use them. Address ranges are reused through a small first-fit list (a lost range only
+   costs address space). The window stays below 128 TB because programs get these blocks too (MapViewOfFile, HeapAlloc) and some
+   (JavaScript engines) need pointers that fit in 47 bits. */
+#define KBIG_LO 0x7F0000000000ull
+#define KBIG_SZ (1ull<<40)
+#define KBIG_SPANS 2048
+static struct { u64 b, n; } kspan[KBIG_SPANS]; static int nkspan; static u64 kbig_cur; static int kbig_state;   /* 1 ready, -1 unusable */
+static u64 kbig_pages;
+static int kbig_ready(void){
+  if(kbig_state) return kbig_state>0;
+  if(!range_free(KBIG_LO,KBIG_SZ)){ kbig_state=-1; return 0; }
+  int r=insert_reg(KBIG_LO,KBIG_SZ,4); if(r<0) return 0;
+  regs[r].owner=-1; kbig_cur=KBIG_LO; kbig_state=1; return 1;
+}
+static void kspan_put(u64 b, u64 n){
+  for(int i=0;i<nkspan;i++){                                       /* merge with a neighbour */
+    if(kspan[i].b+kspan[i].n==b){ kspan[i].n+=n; return; }
+    if(b+n==kspan[i].b){ kspan[i].b=b; kspan[i].n+=n; return; }
+  }
+  if(b+n==kbig_cur){ kbig_cur=b; return; }
+  if(nkspan<KBIG_SPANS){ kspan[nkspan].b=b; kspan[nkspan].n=n; nkspan++; }
+}
+void *vmem_kbig_alloc(u64 n){                                     /* n: a multiple of 4 KB; zeroed pages, 0 if none */
+  if(!kbig_ready()) return 0;
+  u64 b=0;
+  for(int i=0;i<nkspan;i++) if(kspan[i].n>=n){ b=kspan[i].b; kspan[i].b+=n; kspan[i].n-=n; if(!kspan[i].n) kspan[i]=kspan[--nkspan]; break; }
+  if(!b){ if(kbig_cur+n>KBIG_LO+KBIG_SZ) return 0; b=kbig_cur; kbig_cur+=n; }
+  if(commit(b,b+n)){ decommit(b,b+n); kspan_put(b,n); return 0; }
+  kbig_pages+=n>>12; return (void*)b;
+}
+void vmem_kbig_free(void *p, u64 n){ u64 b=(u64)p; decommit(b,b+n); kspan_put(b,n); kbig_pages-=n>>12; }
+int vmem_is_kbig(const void *p){ return (u64)p>=KBIG_LO && (u64)p<KBIG_LO+KBIG_SZ && kbig_state>0; }
+u64 vmem_kbig_bytes(void){ return kbig_pages<<12; }
 /* Stacks grow on demand, as on Windows: the whole size is reserved, only the top is committed, and a page fault below it (handled on
    its own stack, idt.c) commits more. Each fault commits one page beyond the one touched, so the CPU can always push an interrupt
    frame without faulting while it delivers the interrupt. */
@@ -161,7 +200,7 @@ static void *va_core(void *addr, u64 size, DWORD type, DWORD prot){
     if((type&MEM_COMMIT) && commit(b,e)){ int i=find_reg(b); if(i>=0) release_reg(i); ERR(8); }
     return (void*)(a? a&~4095ull : b);
   }
-  int i=find_reg(a); if(i<0) ERR(487);                         /* commit inside an existing reservation */
+  int i=find_reg(a); if(i<0 || regs[i].owner<0) ERR(487);      /* commit inside an existing reservation (not the kernel's block window) */
   u64 s=a&~4095ull, e=(a+size+4095)&~4095ull; if(e>regs[i].base+regs[i].size) ERR(487);
   if(commit(s,e)) ERR(8);
   return (void*)s;
@@ -169,6 +208,7 @@ static void *va_core(void *addr, u64 size, DWORD type, DWORD prot){
 static BOOL WINAPI v_VirtualFree(void *addr, u64 size, DWORD type){
   u64 a=(u64)addr; int i=find_reg(a);
   if(i<0) return vmem_owns(a)? (win32_set_last_error(487),0) : 1;    /* memory from the old allocator (32-bit programs): nothing to do */
+  if(regs[i].owner<0) return 1;                                       /* a kernel heap block (heap memory, as above) */
   if(type&MEM_RELEASE){ if(size || a!=regs[i].base) ERR(87); release_reg(i); return 1; }
   if(type&MEM_DECOMMIT){ u64 e= size? (a+size+4095)&~4095ull : regs[i].base+regs[i].size; if(e>regs[i].base+regs[i].size) e=regs[i].base+regs[i].size; decommit(a&~4095ull,e); return 1; }
   ERR(87);
@@ -184,7 +224,7 @@ static u64 WINAPI v_VirtualQuery(void *addr, u8 *mbi, u64 len){
   u64 a=(u64)addr, pg=a&~4095ull; memset(mbi,0,48);
   u64 *base=(u64*)mbi, *abase=(u64*)(mbi+8), *rsize=(u64*)(mbi+0x18); u32 *aprot=(u32*)(mbi+0x10), *state=(u32*)(mbi+0x20), *protect=(u32*)(mbi+0x24), *type=(u32*)(mbi+0x28);
   *base=pg;
-  if(vmem_owns(a)){
+  if(vmem_owns(a) && !vmem_is_kbig((void*)a)){                      /* (kernel heap blocks are answered like heap memory, below) */
     int i=find_reg(a);
     if(i<0){ u64 end=VM_HI; for(int k=0;k<nregs;k++) if(regs[k].base>a){ end=regs[k].base; break; } *rsize=end-pg; *state=MEM_FREE; *protect=1; return 48; }
     u64 e=regs[i].base+regs[i].size; int c=committed(pg); u64 v=pg; while(v<e && committed(v)==c) v+=4096;

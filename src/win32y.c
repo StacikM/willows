@@ -177,6 +177,64 @@ static BOOL WINAPI y_PathIsRelativeA(const char *p){ return !(is_sep(p[0]) || (p
 static BOOL WINAPI y_PathAppendW(u16 *p, const u16 *more){ int n=wlen(p); if(n && !is_sep(p[n-1]) && n<258) p[n++]='\\'; while(is_sep(*more)) more++; int i=0; while(more[i] && n<259) p[n++]=more[i++]; p[n]=0; return 1; }
 static BOOL WINAPI y_PathAppendA(char *p, const char *more){ int n=(int)strlen(p); if(n && !is_sep(p[n-1]) && n<258) p[n++]='\\'; while(is_sep(*more)) more++; int i=0; while(more[i] && n<259) p[n++]=more[i++]; p[n]=0; return 1; }
 static u16 *WINAPI y_PathCombineW(u16 *out, const u16 *a, const u16 *b){ int n=0; if(a && (!b || y_PathIsRelativeW(b))){ for(;a[n]&&n<259;n++) out[n]=a[n]; } out[n]=0; if(b) y_PathAppendW(out,b); return out; }
+/* PathCch* (api-ms-win-core-path): the same with a buffer size and HRESULTs (py.exe) */
+#define HR_INSUFFICIENT 0x8007007Al
+static long WINAPI y_PathCchCombineEx(u16 *out, u64 n, const u16 *a, const u16 *b, DWORD fl){ (void)fl;
+  if(!out || !n) return 0x80070057l; u16 t[300]; y_PathCombineW(t,a,b); u64 l=0; while(t[l]) l++; if(l+1>n){ out[0]=0; return HR_INSUFFICIENT; }
+  for(u64 i=0;i<=l;i++) out[i]=t[i]; return 0; }
+static long WINAPI y_PathCchCombine(u16 *out, u64 n, const u16 *a, const u16 *b){ return y_PathCchCombineEx(out,n,a,b,0); }
+/* PathCchSkipRoot: where the root of a path ends: "C:\" "C:" "\" "\\server\share\" "\\?\C:\" (Python finds its folders with it) */
+static long WINAPI y_PathCchSkipRoot(const u16 *p, const u16 **end){
+  if(!p || !end) return 0x80070057l; const u16 *s=p;
+  if(s[0]=='\\' && s[1]=='\\' && s[2]=='?' && s[3]=='\\'){ s+=4; if(s[0]=='U'&&s[1]=='N'&&s[2]=='C'&&s[3]=='\\'){ s+=4; goto unc; } }
+  if(s[0] && s[1]==':'){ s+=2; if(*s=='\\'||*s=='/') s++; *end=s; return 0; }
+  if((s[0]=='\\'||s[0]=='/') && (s[1]=='\\'||s[1]=='/')){ s+=2;
+  unc: for(int part=0;part<2;part++){ while(*s && *s!='\\' && *s!='/') s++; if(*s) s++; } *end=s; return 0; }
+  if(s[0]=='\\'||s[0]=='/'){ *end=s+1; return 0; }
+  return 0x80070057l;                                                                 /* a relative path has no root */
+}
+/* GetFileInformationByName (Windows 11 24H2): not supported on the file system, as on older Windows. Python then takes its
+   CreateFile + GetFileInformationByHandle path; with the generic stub's stale error code it took a missing path for an error */
+static BOOL WINAPI y_GetFileInformationByName(const u16 *name, int cls, void *buf, DWORD n){ (void)name;(void)cls;(void)buf;(void)n; win32_set_last_error(50); return 0; }
+static BOOL WINAPI y_GetPhysicallyInstalledSystemMemory(u64 *kb){ if(!kb){ win32_set_last_error(87); return 0; } *kb=mm_total()>>10; return 1; }
+static long WINAPI y_PathCchRemoveFileSpec(u16 *p, u64 n){ (void)n; if(!p) return 0x80070057l; return y_PathRemoveFileSpecW(p)? 0 : 1; }   /* S_FALSE: nothing to remove */
+static long WINAPI y_PathCchAppend(u16 *p, u64 n, const u16 *more){ u16 t[300]; u64 l=0; for(;p[l]&&l<259;l++) t[l]=p[l]; t[l]=0; y_PathAppendW(t,more);
+  l=0; while(t[l]) l++; if(l+1>n) return HR_INSUFFICIENT; for(u64 i=0;i<=l;i++) p[i]=t[i]; return 0; }
+/* SearchPath: the folders given, or the program's folder, the current folder and C:\System (where Willows' own programs are) */
+static DWORD WINAPI y_SearchPathW(const u16 *path, const u16 *file, const u16 *ext, DWORD n, u16 *buf, u16 **part){
+  char f[260], e[16]="", t[600]; w2a(file,f,260); if(ext) w2a(ext,e,16);
+  const char *dot=0; for(const char *p=f;*p;p++){ if(*p=='.') dot=p; if(*p=='\\'||*p=='/') dot=0; } if(dot) e[0]=0;
+  char dirs[600]; int dn=0;
+  if(path){ w2a(path,dirs,sizeof dirs); dn=(int)strlen(dirs); }
+  else { const char *exe=cur->exe; int s=(int)strlen(exe); while(s>0 && exe[s-1]!='/') s--;
+    dn=ksnprintf(dirs,sizeof dirs,"/%.*s;%s;/System",s,exe,fs_cwd()); }
+  int abs= f[0]=='\\' || f[0]=='/' || (f[0] && f[1]==':');
+  for(int i=0;i<=dn;){
+    int j=i; while(j<dn && dirs[j]!=';') j++;
+    if(abs) ksnprintf(t,sizeof t,"%s%s",f,e); else ksnprintf(t,sizeof t,"%.*s/%s%s",j-i,dirs+i,f,e);
+    struct ramfile *r=fs_find(t);
+    if(r && !r->isdir){ char full[300]; int l=ksnprintf(full,sizeof full,"C:\\%s",r->name); for(char *q=full;*q;q++) if(*q=='/') *q='\\';
+      if((DWORD)l+1>n) return (DWORD)l+1;
+      a2w(full,buf,(int)n);
+      if(part){ int k=l; while(k>0 && full[k-1]!='\\') k--; if(cur->img.is32) *(u32 *)part=(u32)(u64)(buf+k); else *part=buf+k; }   /* (a 32-bit program's pointer is 4 bytes) */
+      return (DWORD)l; }
+    if(abs) break; i=j+1;
+  }
+  win32_set_last_error(2); return 0;
+}
+/* GetBinaryType: what kind of program a file is (py.exe checks the Pythons it finds) */
+static BOOL WINAPI y_GetBinaryTypeW(const u16 *name, DWORD *type){
+  char a[260]; w2a(name,a,260); struct ramfile *r=fs_find(a); if(!r || r->isdir){ win32_set_last_error(2); return 0; }
+  const u8 *d=r->data; if(r->size<0x40 || d[0]!='M' || d[1]!='Z'){ win32_set_last_error(193); return 0; }
+  u32 pe=*(const u32 *)(d+0x3C); if((u64)pe+26>r->size || d[pe]!='P' || d[pe+1]!='E'){ if(type) *type=1; return 1; }   /* SCS_DOS_BINARY */
+  u16 magic=*(const u16 *)(d+pe+24); if(type) *type= magic==0x20B? 6 : 0; return 1;           /* SCS_64BIT_BINARY / SCS_32BIT_BINARY */
+}
+static DWORD WINAPI y_GetPrivateProfileStringW(const u16 *s, const u16 *k, const u16 *def, u16 *buf, DWORD n, const u16 *file){
+  char as[128], ak[128], ad[260], af[260], out[1024]; w2a(s,as,128); w2a(k,ak,128); w2a(def,ad,260); w2a(file,af,260);
+  DWORD (WINAPI *f)(const char*,const char*,const char*,char*,DWORD,const char*)=K32("GetPrivateProfileStringA"); if(!f || !n) return 0;
+  DWORD r=f(s? as : 0, k? ak : 0, def? ad : "", out, n<sizeof out? n : sizeof out, af);
+  for(DWORD i=0;i<=r && i<n;i++) buf[i]=(u8)out[i]; return r;
+}
 static char *WINAPI y_PathCombineA(char *out, const char *a, const char *b){ int n=0; if(a && (!b || y_PathIsRelativeA(b))){ for(;a[n]&&n<259;n++) out[n]=a[n]; } out[n]=0; if(b) y_PathAppendA(out,b); return out; }
 static void WINAPI y_PathStripPathW(u16 *p){ const u16 *f=y_PathFindFileNameW(p); if(f!=p){ int i=0; while((p[i]=f[i])) i++; } }
 static void WINAPI y_PathStripPathA(char *p){ const char *f=y_PathFindFileNameA(p); if(f!=p){ int i=0; while((p[i]=f[i])) i++; } }
@@ -451,7 +509,8 @@ static long WINAPI fd_ApplyProperties(struct fdlg *d, void *a, void *b, HANDLE c
 /* CoCreateInstance for the classes Willows implements itself; REGDB_E_CLASSNOTREG for the rest */
 long com_create_builtin(const u8 *clsid, const u8 *iid, void **out){
   if(!out) return E_POINTER_; *out=0;
-  int save=IS_CLSID_FILESAVE(clsid); if(!save && !IS_CLSID_FILEOPEN(clsid)) return (long)0x80040154;
+  int save=IS_CLSID_FILESAVE(clsid);
+  if(!save && !IS_CLSID_FILEOPEN(clsid)){ extern long wasapi_create(const u8*, const u8*, void**); return wasapi_create(clsid,iid,out); }   /* MMDeviceEnumerator (wasapi.cpp), or REGDB_E_CLASSNOTREG */
   if(!fdlg_vt[0]){
     void *v[32]={(void*)fd_QueryInterface,(void*)fd_AddRef,(void*)fd_Release,(void*)fd_Show,(void*)fd_SetFileTypes,(void*)fd_SetFileTypeIndex,(void*)fd_GetFileTypeIndex,
       (void*)fd_Advise,(void*)fd_Unadvise,(void*)fd_SetOptions,(void*)fd_GetOptions,(void*)fd_SetFolder,(void*)fd_SetFolder,(void*)fd_GetFolder,(void*)fd_GetCurrentSelection,
@@ -470,6 +529,8 @@ static long WINAPI y_CoCreateInstanceEx(const u8 *c, void *o, DWORD ctx, void *s
   return any;
 }
 const struct export y_exports[] = {
+  YD("kernelbase",PathCchCombineEx), YD("kernelbase",PathCchCombine), YD("kernelbase",PathCchRemoveFileSpec), YD("kernelbase",PathCchAppend), YD("kernelbase",PathCchSkipRoot), YD("kernel32",GetPhysicallyInstalledSystemMemory), YD("kernel32",GetFileInformationByName),
+  YD("kernel32",SearchPathW), YD("kernel32",GetBinaryTypeW), YD("kernel32",GetPrivateProfileStringW),
   YD("combase",WindowsCreateString), YD("combase",WindowsCreateStringReference), YD("combase",WindowsDeleteString), YD("combase",WindowsGetStringRawBuffer),
   YD("combase",WindowsGetStringLen), YD("combase",WindowsIsStringEmpty), YD("combase",WindowsDuplicateString), YD("combase",RoInitialize), YD("combase",RoUninitialize),
   YD("combase",RoGetActivationFactory), YD("combase",RoActivateInstance),

@@ -13,8 +13,9 @@ Steps:
   typeTEXT      type characters (0.25 s each: faster drops keys). Handles space . / : - _ , ; = and uppercase via shift
   KEYNAME       any QEMU key name: ret, esc, ctrl-l, ctrl-shift-t, pgdn, alt_r-3 ...
   atX,Y         move the pointer to X,Y (screen pixels, 1280x720)
-  mb1 / mb0     mouse button down / up   (click = mb1 wait0.3 mb0)
+  mb1 / mb0     mouse button down / up   (click = mb1 wait0.3 mb0; mb2 = the right button, mb4 = the middle one)
   wheelN        scroll wheel
+  mon:COMMAND   a QEMU monitor command, e.g. with PC=modern: mon:device_del ukbd  /  mon:device_add usb-kbd,bus=xhci.0,id=ukbd
 The tool boots a private copy of willows.img (build/dev/test.img) and never modifies the real image or its saved settings.
 The copy starts with an empty saved-data area (US keyboard layout); pass --keep to keep the saved data (your layout, downloads) in the copy.
 Notes: the first click on the Start button is sometimes swallowed, so click twice with a wait between. Ctrl+Shift+T opens a terminal.
@@ -25,7 +26,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 OUT = os.path.join(ROOT, "build", "dev"); os.makedirs(OUT, exist_ok=True)
 IMG = os.path.join(ROOT, "willows.img")
 SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "willows_mon.sock")
-SHIFTED = {":": "shift-semicolon", "_": "shift-minus", "?": "shift-slash", "!": "shift-1", "@": "shift-2", "#": "shift-3", "(": "shift-9", ")": "shift-0", "+": "shift-equal", '"': "shift-apostrophe"}
+SHIFTED = {":": "shift-semicolon", "_": "shift-minus", "?": "shift-slash", "!": "shift-1", "@": "shift-2", "#": "shift-3", "(": "shift-9", ")": "shift-0", "+": "shift-equal", '"': "shift-apostrophe",
+           "$": "shift-4", "%": "shift-5", "^": "shift-6", "&": "shift-7", "*": "shift-8", "<": "shift-comma", ">": "shift-dot", "{": "shift-bracket_left", "}": "shift-bracket_right",
+           "|": "shift-backslash", "~": "shift-grave_accent"}
 PLAIN = {" ": "spc", ".": "dot", "/": "slash", "-": "minus", ",": "comma", ";": "semicolon", "=": "equal", "'": "apostrophe", "\\": "backslash", "[": "bracket_left", "]": "bracket_right"}
 
 args = sys.argv[1:]
@@ -44,7 +47,30 @@ IMG = TEST_IMG
 
 if os.path.exists(SOCK): os.remove(SOCK)
 accel = ["-enable-kvm", "-cpu", "host"] if os.access("/dev/kvm", os.W_OK) else ["-cpu", "max"]
-q = subprocess.Popen(["qemu-system-x86_64", *accel, "-m", os.environ.get("MEM", "1024"), "-drive", f"file={IMG},format=raw", "-nic", "user,model=e1000",
+# PC=uefi: boot with UEFI firmware (OVMF) instead of the BIOS. PC=modern: a PC like current ones - UEFI, no PS/2 controller, the
+# keyboard and mouse on USB and the disk a USB stick (xHCI); keys and the mouse then reach Willows through its USB driver.
+# PC=modern-hub: the same with the keyboard and mouse behind a USB hub. PC=bios-usb: BIOS boot from the USB stick, no PS/2.
+PC = os.environ.get("PC", "")
+assert PC in ("", "uefi", "modern", "modern-hub", "bios-usb"), "PC= uefi, modern, modern-hub or bios-usb"
+fw, disk = [], ["-drive", f"file={IMG},format=raw"]
+if PC in ("uefi", "modern", "modern-hub"):
+    code = next((p for p in ["/usr/share/edk2/x64/OVMF_CODE.4m.fd", "/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/ovmf/x64/OVMF_CODE.fd"] if os.path.exists(p)), None)
+    assert code, "PC=... needs OVMF (the edk2-ovmf package)"
+    vars_ = os.path.join(OUT, "ovmf_vars.fd")                # the firmware's settings (boot entries): a private copy
+    if not os.path.exists(vars_): subprocess.run(["cp", code.replace("CODE", "VARS"), vars_], check=True)
+    fw = ["-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"if=pflash,format=raw,file={vars_}"]
+if PC in ("modern", "modern-hub", "bios-usb"):
+    disk = ["-machine", "pc,i8042=off", "-device", "qemu-xhci,id=xhci",
+            "-drive", f"if=none,id=stick,file={IMG},format=raw", "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0"]
+    if PC == "modern-hub": disk += ["-device", "usb-hub,bus=xhci.0,port=4", "-device", "usb-kbd,bus=xhci.0,port=4.1", "-device", "usb-mouse,bus=xhci.0,port=4.2"]
+    else: disk += ["-device", "usb-kbd,bus=xhci.0,id=ukbd", "-device", "usb-mouse,bus=xhci.0,id=umouse"]
+# AUDIO=1: an HD Audio sound card whose output QEMU records to build/dev/audio.wav (check it with tools/dev/wavcheck.py)
+if os.environ.get("AUDIO"):
+    disk += ["-audiodev", f"wav,id=snd,path={OUT}/audio.wav", "-device", "intel-hda", "-device", "hda-output,audiodev=snd"]
+# FWD=2222-:22 (comma-separated list): forward host TCP ports to the guest (localhost only), e.g. to test the SSH server with the
+# host's ssh. The guest reaches the host itself at 10.0.2.2.
+nic = "user,model=e1000" + "".join(f",hostfwd=tcp:127.0.0.1:{f}" for f in os.environ.get("FWD", "").split(",") if f)
+q = subprocess.Popen(["qemu-system-x86_64", *accel, "-m", os.environ.get("MEM", "1024"), *fw, *disk, "-nic", nic,
                       "-serial", f"file:{OUT}/serial.txt", "-monitor", f"unix:{SOCK},server,nowait", "-display", "none", *os.environ.get("QEMU_EXTRA", "").split()],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 for _ in range(100):
@@ -120,6 +146,8 @@ try:
             txt = f"RIP={rip.group(1) if rip else '?'} RSP={rsp.group(1) if rsp else '?'}\n"
             if rsp: txt += mon(f"x/256gx 0x{rsp.group(1)}")
             open(f"{OUT}/stack.txt", "a").write(txt + "\n"); print("stack ->", f"{OUT}/stack.txt")
+        elif step.startswith("mon:"):                       # mon:COMMAND - a QEMU monitor command, e.g. mon:device_del ukbd
+            cmd(step[4:], 0.5)
         elif step.startswith("type"):
             for ch in step[4:]: cmd("sendkey " + key_for(ch), 0.25)
         elif step.startswith("at") and "," in step:

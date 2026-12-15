@@ -499,7 +499,9 @@ static HANDLE create_thread(u64 stk, u64 fn, u64 arg, DWORD fl, DWORD *tid){
   if(cur->img.is32){ kdbg("  [thread] threads in 32-bit programs are not supported yet\n"); set_err(50); return 0; }
   u64 sz= stk? stk : 0x100000; if(sz<0x40000) sz=0x40000; if(sz>0x800000) sz=0x800000; sz=(sz+0xFFFF)&~0xFFFFull;
   u8 *stack=vmem_alloc_stack(sz); u64 *teb=vmem_alloc(0x2000);       /* the stack grows on demand */
-  if(!stack || !teb){ kdbg("  [thread] cannot create a thread: out of memory (stack %u KB)\n",(u32)(sz>>10)); if(stack) vmem_release(stack); if(teb) vmem_release(teb); set_err(8); return 0; }
+  if(!stack || !teb){ extern int vmem_nregions(void); int live=0; for(int i=0;i<MAXTHR;i++) if(threads[i].used) live++;
+    kdbg("  [thread] cannot create a thread: out of memory (%s failed, stack %u KB; %d of 8192 regions, %u MB reserved, %u MB committed; %d threads in use)\n",
+      !stack? "stack" : "TEB",(u32)(sz>>10),vmem_nregions(),(u32)(vmem_reserved()>>20),(u32)(vmem_committed()>>20),live); if(stack) vmem_release(stack); if(teb) vmem_release(teb); set_err(8); return 0; }
   struct thread *t=&threads[idx]; memset(t,0,sizeof *t);
   t->used=1; t->pid=cur->pid; t->stack=stack; t->teb=teb; t->tid=next_tid; next_tid+=4; t->fn=fn; t->arg=arg; t->suspended=(fl&4)!=0;
   teb[0]=~0ull; teb[1]=(u64)stack+sz; teb[2]=(u64)stack; teb[0x30/8]=(u64)teb; teb[0x40/8]=cur->pid; teb[0x48/8]=t->tid; teb[0x60/8]=(u64)cur->peb;

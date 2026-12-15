@@ -44,8 +44,21 @@ static void find_bm(void){
     bm=(u16)(bar&0xFFFC); return;
   }
 }
-static int dma_xfer(u32 lba, u32 c, void *buf, int write){                              /* c <= 128 sectors; 0 = done, -1 = failed, -2 = cannot use DMA for this buffer */
-  u64 a=(u64)buf, len=(u64)c*512; if(!bm || (a&1) || a+len>=0x100000000ull) return -2;
+/* DMA takes physical addresses, and only the low heap (below 4 GB) is mapped one to one. Other buffers - big heap blocks are paged
+   memory high in the address space (mm.c) - go through this bounce buffer; with PIO instead, saving a large file stopped everything
+   for tens of seconds (the kernel waits for the disk). */
+static u8 bounce[128*512] __attribute__((aligned(4096)));
+static int dma_raw(u32 lba, u32 c, void *buf, int write);
+static int dma_xfer(u32 lba, u32 c, void *buf, int write){                              /* c <= 128 sectors; 0 = done, -1 = failed, -2 = cannot use DMA */
+  u64 a=(u64)buf, len=(u64)c*512; if(!bm) return -2;
+  if(!(a&1) && a+len<0x100000000ull) return dma_raw(lba,c,buf,write);
+  if(write) memcpy(bounce,buf,len);
+  int r=dma_raw(lba,c,bounce,write);
+  if(!r && !write) memcpy(buf,bounce,len);
+  return r;
+}
+static int dma_raw(u32 lba, u32 c, void *buf, int write){
+  u64 a=(u64)buf, len=(u64)c*512;
   int n=0; while(len){ u32 ch=0x10000-(u32)(a&0xFFFF); if(ch>len) ch=(u32)len; prd[n*2]=(u32)a; prd[n*2+1]=(ch&0xFFFF)|(len==ch? 0x80000000u : 0); a+=ch; len-=ch; n++; }
   outb(bm,0); outb(bm+2,0x06); outl(bm+4,(u32)(u64)prd);
   outb(0x1F6,0xE0|((lba>>24)&0x0F)); outb(0x1F2,(u8)c);

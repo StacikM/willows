@@ -84,7 +84,13 @@ static u64 WINAPI w_CreateDCA(const char *drv, const char *dev, const char *out,
 static u64 WINAPI w_CreateDCW(const u16 *drv, const u16 *dev, const u16 *out, const void *init){ (void)drv; (void)dev; (void)out; (void)init; return w_CreateCompatibleDC(0); }
 static i32 WINAPI w_DeleteDC(u64 dc){ if(dc < DCBASE || dc >= DCBASE + MAXW) return 0; struct wnd *w = &W[dc - DCBASE]; if(w->used && w->kind == K_MEM){ w->used = 0; w->pix = 0; dcs[dc - DCBASE].init = 0; } return 1; }
 static u64 WINAPI w_SelectObject(u64 dc, u64 o){
-  struct dcst *d = dc_state(dc); if(!d) return 0; struct gobj *g = go_get(o); if(!g) return 0; u64 old = 0;
+  struct dcst *d = dc_state(dc); if(!d) return 0;
+  if(o == 0x2F10 && d->mem){                                 /* the default bitmap a memory DC starts with (returned below): putting it back releases the */
+    struct wnd *w = &W[dc - DCBASE]; u64 old = d->bmp; d->bmp = 0;   /* program's bitmap, which DeleteObject may then free. LibreWolf does this for every video */
+    w->pix = 0; w->pw = w->ph = w->stride = 0; w->w = w->h = 1;      /* frame: before, each frame's DIB stayed "selected" and was never freed (2.5 GB a minute) */
+    return old ? old : 0x2F10;
+  }
+  struct gobj *g = go_get(o); if(!g) return 0; u64 old = 0;
   switch(g->type){
     case GT_FONT: old = d->font; d->font = o; break;
     case GT_PEN: old = d->pen; d->pen = o; break;
@@ -334,6 +340,35 @@ static i32 WINAPI w_ToAsciiEx(u32 vk, u32 sc, const u8 *st, u16 *out, u32 fl, u6
     for(unsigned i = 0; i < sizeof oem / sizeof *oem; i++) if(oem[i].vk == vk) c = shift ? oem[i].s : oem[i].n; }
   if(!c) return 0; out[0] = (u16)c; return 1;
 }
+/* MapVirtualKey(Ex): virtual keys <-> scan codes (US layout, set 1). Firefox builds its keyboard tables from it: when it rebuilt them
+   partway through a session (a new tab) and this failed, typed characters were dropped from then on (shortcuts still worked). */
+static const struct { u8 vk, sc, ext; } vksc[] = {
+  {0x41,0x1E,0},{0x42,0x30,0},{0x43,0x2E,0},{0x44,0x20,0},{0x45,0x12,0},{0x46,0x21,0},{0x47,0x22,0},{0x48,0x23,0},{0x49,0x17,0},{0x4A,0x24,0},{0x4B,0x25,0},{0x4C,0x26,0},{0x4D,0x32,0},
+  {0x4E,0x31,0},{0x4F,0x18,0},{0x50,0x19,0},{0x51,0x10,0},{0x52,0x13,0},{0x53,0x1F,0},{0x54,0x14,0},{0x55,0x16,0},{0x56,0x2F,0},{0x57,0x11,0},{0x58,0x2D,0},{0x59,0x15,0},{0x5A,0x2C,0},
+  {0x31,0x02,0},{0x32,0x03,0},{0x33,0x04,0},{0x34,0x05,0},{0x35,0x06,0},{0x36,0x07,0},{0x37,0x08,0},{0x38,0x09,0},{0x39,0x0A,0},{0x30,0x0B,0},
+  {0x1B,0x01,0},{0x08,0x0E,0},{0x09,0x0F,0},{0x0D,0x1C,0},{0x20,0x39,0},{0x14,0x3A,0},{0x10,0x2A,0},{0xA0,0x2A,0},{0xA1,0x36,0},{0x11,0x1D,0},{0xA2,0x1D,0},{0xA3,0x1D,1},
+  {0x12,0x38,0},{0xA4,0x38,0},{0xA5,0x38,1},{0x5B,0x5B,1},{0x5C,0x5C,1},{0x5D,0x5D,1},{0x13,0x45,0},{0x90,0x45,1},{0x91,0x46,0},{0x2C,0x37,1},
+  {0x21,0x49,1},{0x22,0x51,1},{0x23,0x4F,1},{0x24,0x47,1},{0x25,0x4B,1},{0x26,0x48,1},{0x27,0x4D,1},{0x28,0x50,1},{0x2D,0x52,1},{0x2E,0x53,1},
+  {0x60,0x52,0},{0x61,0x4F,0},{0x62,0x50,0},{0x63,0x51,0},{0x64,0x4B,0},{0x65,0x4C,0},{0x66,0x4D,0},{0x67,0x47,0},{0x68,0x48,0},{0x69,0x49,0},
+  {0x6A,0x37,0},{0x6B,0x4E,0},{0x6D,0x4A,0},{0x6E,0x53,0},{0x6F,0x35,1},
+  {0x70,0x3B,0},{0x71,0x3C,0},{0x72,0x3D,0},{0x73,0x3E,0},{0x74,0x3F,0},{0x75,0x40,0},{0x76,0x41,0},{0x77,0x42,0},{0x78,0x43,0},{0x79,0x44,0},{0x7A,0x57,0},{0x7B,0x58,0},
+  {0xBA,0x27,0},{0xBB,0x0D,0},{0xBC,0x33,0},{0xBD,0x0C,0},{0xBE,0x34,0},{0xBF,0x35,0},{0xC0,0x29,0},{0xDB,0x1A,0},{0xDC,0x2B,0},{0xDD,0x1B,0},{0xDE,0x28,0},{0xE2,0x56,0} };
+static u32 WINAPI w_MapVirtualKeyExW(u32 code, u32 type, u64 hkl){
+  (void)hkl; unsigned n = sizeof vksc / sizeof *vksc;
+  switch(type){
+    case 0: case 4: for(unsigned i = 0; i < n; i++) if(vksc[i].vk == code) return vksc[i].sc | (type == 4 && vksc[i].ext ? 0xE000 : 0); return 0;   /* VK -> scan code */
+    case 1: case 3: { int ext = (code & 0xFF00) == 0xE000 || (code & 0x100); u32 sc = code & 0xFF;                                             /* scan code -> VK */
+      for(unsigned i = 0; i < n; i++) if(vksc[i].sc == sc && vksc[i].ext == ext){ u8 v = vksc[i].vk;
+        if(type == 1){ if(v == 0xA0 || v == 0xA1) return 0x10; if(v == 0xA2 || v == 0xA3) return 0x11; if(v == 0xA4 || v == 0xA5) return 0x12; }
+        else if(v == 0x10 || v == 0x11 || v == 0x12) continue;                                                                                    /* (3: left/right versions) */
+        return v; }
+      return 0; }
+    case 2: { u8 st[256] = {0}; u16 c = 0; if(code >= 0x41 && code <= 0x5A) return code; return w_ToAsciiEx(code, 0, st, &c, 0, 0)? c : 0; }   /* VK -> character */
+  }
+  return 0;
+}
+static u32 WINAPI w_MapVirtualKeyW(u32 code, u32 type){ return w_MapVirtualKeyExW(code, type, 0); }
+static i32 WINAPI w_GetKeyboardLayoutList(i32 n, u64 *list){ if(n > 0 && list) list[0] = 0x04090409; return 1; }
 static i32 WINAPI w_ToUnicodeEx(u32 vk, u32 sc, const u8 *st, u16 *out, i32 cch, u32 fl, u64 hkl){ (void)cch; return w_ToAsciiEx(vk, sc, st, out, fl, hkl); }
 static i32 WINAPI w_ToUnicode(u32 vk, u32 sc, const u8 *st, u16 *out, i32 cch, u32 fl){ (void)cch; return w_ToAsciiEx(vk, sc, st, out, fl, 0); }
 static i32 WINAPI w_ScreenToClient(u64 h, i32 *pt){ struct wnd *w = get(h); if(!w) return 0; int cx, cy; client_origin(w, &cx, &cy); pt[0] -= cx; pt[1] -= cy; return 1; }
@@ -559,7 +594,9 @@ static i32 WINAPI w_GetUserObjectInformationW(u64 h, i32 idx, u32 *info, u32 len
   {"user32","DestroyCaret",w_Caret0}, {"user32","HideCaret",w_Caret0}, {"user32","ShowCaret",w_Caret0}, {"user32","SetCaretPos",w_Caret0}, {"user32","GetCaretBlinkTime",w_GetCaretBlinkTime}, {"user32","GetDoubleClickTime",w_GetDoubleClickTime}, \
   {"user32","GetMessageTime",w_GetMessageTime}, {"user32","GetKeyboardLayout",w_GetKeyboardLayout}, {"user32","GetForegroundWindow",w_GetForegroundWindow}, {"user32","SetForegroundWindow",w_SetForegroundWindow}, {"user32","SetActiveWindow",w_SetActiveWindow}, \
   {"user32","FlashWindow",w_FlashWindow}, {"user32","FindWindowA",w_FindWindowA}, {"user32","IsIconic",w_IsIconic}, {"user32","IsZoomed",w_IsZoomed}, {"user32","GetKeyboardState",w_GetKeyboardState}, {"user32","SetKeyboardState",w_SetKeyboardState}, \
-  {"user32","ToAsciiEx",w_ToAsciiEx}, {"user32","ToUnicodeEx",w_ToUnicodeEx}, {"user32","ToUnicode",w_ToUnicode}, {"user32","ScreenToClient",w_ScreenToClient}, {"user32","ClientToScreen",w_ClientToScreen}, {"user32","MapWindowPoints",w_MapWindowPoints}, {"user32","GetMessagePos",w_GetMessagePos},{"user32","GetMessageExtraInfo",w_GetMessageExtraInfo}, \
+  {"user32","ToAsciiEx",w_ToAsciiEx}, {"user32","ToUnicodeEx",w_ToUnicodeEx}, \
+  {"user32","MapVirtualKeyExW",w_MapVirtualKeyExW}, {"user32","MapVirtualKeyExA",w_MapVirtualKeyExW}, {"user32","MapVirtualKeyW",w_MapVirtualKeyW}, {"user32","MapVirtualKeyA",w_MapVirtualKeyW}, \
+  {"user32","GetKeyboardLayoutList",w_GetKeyboardLayoutList}, {"user32","ToUnicode",w_ToUnicode}, {"user32","ScreenToClient",w_ScreenToClient}, {"user32","ClientToScreen",w_ClientToScreen}, {"user32","MapWindowPoints",w_MapWindowPoints}, {"user32","GetMessagePos",w_GetMessagePos},{"user32","GetMessageExtraInfo",w_GetMessageExtraInfo}, \
   {"user32","WindowFromPoint",w_WindowFromPoint}, {"user32","TrackMouseEvent",w_TrackMouseEvent}, {"user32","_TrackMouseEvent",w_TrackMouseEvent}, {"user32","GetWindowDC",w_GetWindowDC}, {"user32","GetWindow",w_GetWindow}, {"user32","RedrawWindow",w_RedrawWindow}, {"user32","SetWindowPos",w_SetWindowPos}, {"user32","GetWindowPlacement",w_GetWindowPlacement}, \
   {"user32","SetWindowPlacement",w_SetWindowPlacement}, {"user32","SystemParametersInfoA",w_SystemParametersInfoA}, {"user32","SystemParametersInfoW",w_SystemParametersInfoW}, {"user32","SystemParametersInfoForDpi",w_SystemParametersInfoForDpi},{"user32","SetScrollInfo",w_SetScrollInfo}, {"user32","GetScrollInfo",w_GetScrollInfo}, {"user32","SetClassLongPtrA",w_SetClassLongPtrA}, \
   {"user32","MsgWaitForMultipleObjects",w_MsgWaitForMultipleObjects}, {"user32","MsgWaitForMultipleObjectsEx",w_MsgWaitForMultipleObjectsEx}, {"user32","GetQueueStatus",w_GetQueueStatus}, {"comctl32","InitCommonControls",w_InitCommonControls}, {"comctl32","InitCommonControlsEx",w_InitCommonControls}, \

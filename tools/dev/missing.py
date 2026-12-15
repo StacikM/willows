@@ -4,17 +4,17 @@
   tools/dev/missing.py path/to/app.exe [more.exe ...]       (DLLs are looked up next to each exe, like Willows does)
 
 Follows the whole dependency tree: imports satisfied by a DLL file in the program's folder are checked against that DLL's exports;
-everything else must be built into Willows (src/*.c export tables). Delay-load imports are included (Willows binds them eagerly).
+everything else must be built into Willows (export tables in src/*.c, *.inc, *.cpp). Delay-load imports are included (Willows binds them eagerly).
 Prints the missing functions grouped by DLL, plus DLLs that are neither files nor built in."""
 import glob, os, re, struct, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 def builtin_names():
-    src = "".join(open(f, errors="replace").read() for f in glob.glob(os.path.join(ROOT, "src/*.c")) + glob.glob(os.path.join(ROOT, "src/*.inc")))
+    src = "".join(open(f, errors="replace").read() for ext in ("c", "inc", "cpp") for f in glob.glob(os.path.join(ROOT, "src/*." + ext)))
     have = set(re.findall(r'\b[A-Z][A-Z0-9]{0,2}\((?:"[\w-]+",)?(\w+)\)', src))
-    have |= set(re.findall(r'\{"[\w.-]+","(\w+)"', src))
+    have |= set(re.findall(r'\{"[\w.-]+", ?"(\w+)"', src))
     have |= set(re.findall(r'CX\("(\w+)"', src))
-    dlls = set(d.lower() for d in re.findall(r'\{"([\w.-]+)","\w+"', src)) | set(d.lower() for d in re.findall(r'#define \w+\(n\) \{"([\w.-]+)"', src))
+    dlls = set(d.lower() for d in re.findall(r'\{"([\w.-]+)", ?"\w+"', src)) | set(d.lower() for d in re.findall(r'#define \w+\(n\) \{"([\w.-]+)"', src))
     return have, dlls
 
 class PE:

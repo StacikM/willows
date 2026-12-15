@@ -19,20 +19,18 @@ static int has_autostart(const char *cmd, const char *name){      /* kernel comm
 static int has_autostart_any(const char *cmd){ for(const char *p=cmd;*p;p++) if(p[0]=='a'&&p[1]=='u'&&p[2]=='t'&&p[3]=='o'&&p[4]=='s') return 1; return 0; }
 
 void kmain(u32 magic, u32 mbi_addr){
-  struct mb_info *mbi=(struct mb_info*)(u64)mbi_addr;
+  struct mb_info *mbi=boot_info(magic,mbi_addr);                /* copied first: GRUB on UEFI leaves it where the heap will be */
   console_init();
-  if(magic==0x2BADB002 && gfx_init(mbi)) console_init();   /* restart console on the framebuffer */
+  if(mbi && gfx_init(mbi)) console_init();                       /* restart console on the framebuffer */
   kputs("Willows 0.3 (x86-64) - a tiny OS that wants to run Windows programs\n");
-  if(magic!=0x2BADB002){ kprintf("Not booted by a Multiboot loader (magic=%x)\n",magic); return; }
+  if(!mbi){ kprintf("Not booted by a Multiboot loader (magic=%x)\n",magic); return; }
   kernel_end_addr=(u64)&kernel_end;
-  idt_init(); timer_init(); keyboard_init();
+  idt_init(); lapic_virtual_wire(); timer_init(); keyboard_init();
   int mouse=mouse_init(); if(mouse && gfx_ok) gfx_cursor_enable(mouse_x,mouse_y);
 
   struct mb_module *mods=(void*)(u64)mbi->mods_addr; u32 nmods=(mbi->flags&8)?mbi->mods_count:0;
-  u64 top=kernel_end_addr;
-  for(u32 i=0;i<nmods;i++){ if(mods[i].start<mod_lo) mod_lo=mods[i].start; if(mods[i].end>mod_hi) mod_hi=mods[i].end; if(mods[i].end>top) top=mods[i].end; }
-  u64 memtop=0x100000+(u64)mbi->mem_upper*1024; if(memtop>0xC0000000ull) memtop=0xC0000000ull;
-  u64 heap=(top+0xFFFFF)&~0xFFFFFull; if(heap<0x1000000) heap=0x1000000;
+  for(u32 i=0;i<nmods;i++){ if(mods[i].start<mod_lo) mod_lo=mods[i].start; if(mods[i].end>mod_hi) mod_hi=mods[i].end; }
+  u64 heap, memtop; boot_heap_range(mbi,kernel_end_addr,&heap,&memtop);
   mm_init(heap,memtop);
   /* GRUB drops the modules right behind the kernel, which blocks the usual low load addresses (0x400000 ...).
      Move them up into the heap so programs that cannot be relocated can load at their preferred base. */
@@ -51,8 +49,9 @@ void kmain(u32 magic, u32 mbi_addr){
     if(blen) mm_high_init(best,blen);
   }
   if(gfx_ok) kprintf("Video: %ux%u framebuffer\n",gfx_w,gfx_h);
-  kprintf("Mouse: %s\n",mouse? (mouse_has_wheel()? "PS/2 detected (with scroll wheel)" : "PS/2 detected") : "none");
-  kprintf("Memory: %u KB upper, %u MB above 4 GB, heap at %p, %u module(s)\n",mbi->mem_upper,(u32)(mm_high_total()>>20),heap,nmods);
+  if(gfx_ok && boot_fb_red_pos!=16) kdbg("  [video!] the framebuffer is RGB, not BGR (red at bit %u): red and blue are swapped\n",boot_fb_red_pos);
+  kprintf("Mouse: %s\n",mouse? (mouse_has_wheel()? "PS/2 detected (with scroll wheel)" : "PS/2 detected") : "no PS/2 mouse");
+  kprintf("Memory: %u MB heap at %p, %u MB above 4 GB, %u module(s)%s\n",(u32)((memtop-heap)>>20),heap,(u32)(mm_high_total()>>20),nmods,boot_uefi? " (Multiboot 2)" : "");
   { extern void cxx_init(void); extern int cxx_selftest(void); extern int rust_selftest(void);     /* the heap exists: C++ globals, then the language self-tests */
     cxx_init(); int c=cxx_selftest(), r=rust_selftest();
     kdbg("Languages: C++ %s, Rust %s\n", c? "ok" : "FAILED", r==1? "ok" : r==0? "FAILED" : "not built in"); }
@@ -69,8 +68,10 @@ void kmain(u32 magic, u32 mbi_addr){
     if(l>4 && stricmp(n+l-4,".exe")==0) app_register(n,(void*)(u64)mods[i].start,mods[i].end-mods[i].start,demo);
     else fs_add(n,(void*)(u64)mods[i].start,mods[i].end-mods[i].start);
   }
+  usb_init();                                                     /* USB keyboards, mice and disks (the stick Willows booted from) */
+  hda_init();                                                     /* sound (HD Audio) */
   if(fs_load_disk()) kputs("Disk: saved files enabled (changes are written to the boot disk)\n");
-  else kputs("Disk: no writable ATA disk, files are RAM-only\n");
+  else kputs("Disk: no Willows disk found: files and settings stay in RAM and are lost at shutdown\n");
   settings_load();
   kprintf("Programs: %d, files: %d\n",app_count(),fs_count());
 
@@ -94,7 +95,9 @@ void kmain(u32 magic, u32 mbi_addr){
       else if(procs_alive()==0 && next>=app_count()){ kputs("\nNothing left to run. System idle.\n"); seq=0; }
     }
     if(debug_dump_request){ debug_dump_request=0; debug_dump(); }   /* Ctrl+F12 */
+    reg_service();                                                  /* registry changes go to C:\System\registry.dat */
     fs_service();                                                   /* deferred saving of changed files (at most every 2 s) */
+    usb_service();                                                  /* USB devices plugged in or out */
     { extern void panic_service(void); panic_service(); }           /* a test panic asked for by WillowsTestPanic */
     wm_service();
     idle_wait();

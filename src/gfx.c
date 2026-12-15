@@ -89,9 +89,10 @@ void gfx_cursor_move(int x,int y){ mx=x; my=y; if(!cur_en||busy) return; cur_hid
 void gfx_cursor_show(int on){ cur_on=on; if(!on) cur_hide(); else if(!busy) cur_show(); }
 
 int gfx_init(struct mb_info *m){
-  if(!(m->flags&(1<<12)) || m->fb_type!=1 || m->fb_bpp!=32 || m->fb_addr_hi) return 0;
-  fb=(u8*)(u64)m->fb_addr_lo; pitch=m->fb_pitch; gfx_w=m->fb_w; gfx_h=m->fb_h; gfx_ok=1;
-  if((u64)fb>=0xC0000000ull) mm_set_wc((u64)fb,(u64)pitch*gfx_h);          /* video memory: write-combining instead of uncached */
+  if(!(m->flags&(1<<12)) || m->fb_type!=1 || m->fb_bpp!=32) return 0;
+  u64 a=m->fb_addr_lo|((u64)m->fb_addr_hi<<32);                          /* above 4 GB on some PCs with UEFI (a graphics card's big BAR) */
+  fb=mm_map_dev(a,(u64)m->fb_pitch*m->fb_h,1); if(!fb) return 0;          /* video memory: write-combining */
+  pitch=m->fb_pitch; gfx_w=m->fb_w; gfx_h=m->fb_h; gfx_ok=1;
   return 1;
 }
 void gfx_pixel(int x,int y,u32 c){ begin(x,y,1,1); rawput(x,y,c); end(); }
@@ -245,6 +246,55 @@ void gfx_round_rect(int x,int y,int w,int h,int r,u32 c){
     int a=corner_cov(r,i,j); if(!a) continue;
     int px[4]={x+i, x+w-1-i, x+i, x+w-1-i}, py[4]={y+j, y+j, y+h-1-j, y+h-1-j};
     for(int k=0;k<4;k++) if((u32)px[k]<gfx_w && (u32)py[k]<gfx_h){ u32 *d=(u32*)(fb+(u64)py[k]*pitch)+px[k]; *d= a==255? c : blend(*d,c,a); }
+  }
+  end();
+}
+/* shape coverage of pixel (px,py) in a w x h rounded rectangle of radius r (255 inside, 0 outside, partial on the corner edges) */
+static int rr_cov(int px,int py,int w,int h,int r){
+  int i= px<r? px : px>=w-r? w-1-px : -1, j= py<r? py : py>=h-r? h-1-py : -1;
+  return (i<0||j<0)? 255 : corner_cov(r,i,j);
+}
+void gfx_round_rect_alpha(int x,int y,int w,int h,int r,u32 c,int a){            /* translucent rounded rectangle */
+  if(w<=0||h<=0||a<=0) return; if(r*2>h) r=h/2; if(r*2>w) r=w/2;
+  begin(x,y,w,h);
+  for(int j=0;j<h;j++){ int yy=y+j; if((u32)yy>=gfx_h) continue; u32 *d=(u32*)(fb+(u64)yy*pitch);
+    for(int i=0;i<w;i++){ int xx=x+i; if((u32)xx>=gfx_w) continue; int cv=rr_cov(i,j,w,h,r); if(!cv) continue; d[xx]=blend(d[xx],c,a*cv/255); } }
+  end();
+}
+/* Frosted glass: the matching part of a blurred copy of the screen background (bg, full-screen, stride bgs), tinted, inside a
+   rounded rectangle with smooth corners. The desktop's panels (dock, Start menu) use it over a blurred wallpaper. */
+void gfx_glass(int x,int y,int w,int h,int r,const u32 *bg,int bgs,u32 tint,int ta){
+  if(w<=0||h<=0) return; if(r*2>h) r=h/2; if(r*2>w) r=w/2;
+  begin(x,y,w,h);
+  for(int j=0;j<h;j++){ int yy=y+j; if((u32)yy>=gfx_h) continue; u32 *d=(u32*)(fb+(u64)yy*pitch); const u32 *s=bg+(u64)yy*bgs;
+    for(int i=0;i<w;i++){ int xx=x+i; if((u32)xx>=gfx_w) continue; int cv=rr_cov(i,j,w,h,r); if(!cv) continue;
+      u32 g=blend(s[xx],tint,ta); d[xx]= cv==255? g : blend(d[xx],g,cv); } }
+  end();
+}
+/* A soft drop shadow around a rounded rectangle: alpha falls off smoothly (quadratically) over `spread` pixels outside the shape,
+   shifted down by `dy`. Only the band around the shape is touched (the window covers the rest). */
+void gfx_shadow(int x,int y,int w,int h,int r,int spread,int maxa,int dy){
+  if(w<=0||h<=0||spread<=0) return; if(spread>48) spread=48; if(r*2>h) r=h/2; if(r*2>w) r=w/2; if(r>16) r=16;
+  static u8 sqt[64*64*2+1]; static int sqt_ok;                                   /* isqrt for every squared distance that can occur */
+  if(!sqt_ok){ sqt_ok=1; for(int v=0,s=0;v<=64*64*2;v++){ while((s+1)*(s+1)<=v) s++; sqt[v]=(u8)s; } }
+  static u8 lut[48*48*2+1]; static int lut_s=-1, lut_a=-1; int lmax=2*spread*spread;
+  if(lut_s!=spread || lut_a!=maxa){ lut_s=spread; lut_a=maxa;                     /* alpha by squared distance */
+    for(int d2=0;d2<=lmax;d2++){ int d=isqrt(d2*16)/4; int t= d>=spread? 0 : (spread-d); lut[d2]=(u8)(maxa*t*t/(spread*spread)); } }
+  int wy=y; y+=dy; int X0=x-spread, Y0=y-spread, X1=x+w+spread, Y1=y+h+spread;   /* the shadow's shape is the window's, moved down by dy */
+  int ix0=x+r, iy0=y+r, ix1=x+w-1-r, iy1=y+h-1-r;                               /* the inner rectangle the rounded shape is grown from */
+  begin(X0,Y0,X1-X0,Y1-Y0);
+  for(int yy=Y0;yy<Y1;yy++){ if((u32)yy>=gfx_h) continue; u32 *d=(u32*)(fb+(u64)yy*pitch);
+    int dyy= yy<iy0? iy0-yy : yy>iy1? yy-iy1 : 0;
+    int covered= yy>=wy+r && yy<wy+h-r;                                          /* rows where the window itself hides the middle */
+    for(int xx=X0;xx<X1;xx++){
+      if(covered && xx>=x && xx<x+w){ xx=x+w-1; continue; }                     /* (skip what the window covers) */
+      if((u32)xx>=gfx_w) continue;
+      int dxx= xx<ix0? ix0-xx : xx>ix1? xx-ix1 : 0; int d2=dxx*dxx+dyy*dyy;      /* distance to the inner rectangle; within r: inside the shape */
+      int a;
+      if(d2<=r*r) a=maxa;                                                        /* under the shape (the strip below the window): full shadow */
+      else { if(d2>64*64*2) continue; int e=sqt[d2]-r; int e2=e*e; if(e2>lmax) continue; a=lut[e2]; }
+      if(a) d[xx]=blend(d[xx],0,a);
+    }
   }
   end();
 }

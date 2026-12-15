@@ -1,20 +1,25 @@
 #!/bin/sh
 # Generate iso/boot/grub/grub.cfg. Every entry loads ALL programs (user/*.exe, apps/*.exe) and files (files/*) as modules;
 # the programs show up in the Start menu. "autostart=" entries additionally launch one program at boot.
+# Multiboot 2 (multiboot2/module2): it works with GRUB for BIOS and for UEFI, and passes the ACPI tables' address and the memory
+# map, which UEFI PCs need (src/bootinfo.c). The kernel still accepts Multiboot 1 (QEMU -kernel, make run).
 OUT=iso/boot/grub/grub.cfg
 MODS=""
-for f in user/*.dll; do [ -f "$f" ] && MODS="$MODS    module /apps/$(basename $f) $(basename $f)\n"; done
-for f in user/*.exe; do [ -f "$f" ] && MODS="$MODS    module /apps/$(basename $f) $(basename $f)\n"; done
-for f in apps/*.dll; do [ -f "$f" ] && MODS="$MODS    module /apps/$(basename $f) $(basename $f)\n"; done
-for f in apps/*.exe; do [ -f "$f" ] || continue; b=$(basename $f); tag=" demo"; { [ "$b" = "browser.exe" ] || [ "$b" = "terminal.exe" ] || [ "$b" = "files.exe" ] || [ "$b" = "notes.exe" ] || [ "$b" = "settings.exe" ]; } && tag=""; MODS="$MODS    module /apps/$b $b$tag\n"; done
-for f in $(cd files 2>/dev/null && find . -type f | sed "s|^\./||" | sort); do MODS="$MODS    module /files/$f $f\n"; done
+for f in user/*.dll; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
+for f in user/*.exe; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
+for f in apps/*.dll; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
+for f in apps/*.exe; do [ -f "$f" ] || continue; b=$(basename $f); tag=" demo"; { [ "$b" = "browser.exe" ] || [ "$b" = "terminal.exe" ] || [ "$b" = "files.exe" ] || [ "$b" = "notes.exe" ] || [ "$b" = "settings.exe" ]; } && tag=""; MODS="$MODS    module2 /apps/$b $b$tag\n"; done
+for f in $(cd files 2>/dev/null && find . -type f | sed "s|^\./||" | sort); do MODS="$MODS    module2 /files/$f $f\n"; done
 {
 echo "set timeout=5"; echo "set default=0"
+# UEFI: firmware numbers disks in its own order and GRUB found this file by searching; use the disk GRUB itself was started from
+# ($cmdpath is like "(hd1,msdos2)/EFI/BOOT") when it has Willows, so that a second Willows disk cannot get mixed in
+echo 'if [ "$grub_platform" = "efi" ]; then regexp --set=1:wd '"'"'^\(([^,)]+)'"'"' "$cmdpath"; if [ -n "$wd" -a -f ($wd,msdos1)/boot/willows.disk ]; then set root=($wd,msdos1); fi; fi'
 for v in "1280x720:kernel.elf" "1920x1080:kernel-1080p.elf" "1600x900:kernel-900p.elf" "1024x768:kernel-768.elf"; do
   res=${v%%:*}; k=${v##*:}
-  echo "menuentry \"Willows desktop ($res)\" {"; echo "    multiboot /boot/$k"; printf "$MODS"; echo "}"
+  echo "menuentry \"Willows desktop ($res)\" {"; echo "    multiboot2 /boot/$k"; printf "$MODS"; echo "}"
 done
 for f in user/*.exe; do [ -f "$f" ] || continue; b=$(basename $f)
-  echo "menuentry \"Willows desktop + start $b\" {"; echo "    multiboot /boot/kernel.elf autostart=$b"; printf "$MODS"; echo "}"
+  echo "menuentry \"Willows desktop + start $b\" {"; echo "    multiboot2 /boot/kernel.elf autostart=$b"; printf "$MODS"; echo "}"
 done
 } > $OUT

@@ -66,7 +66,13 @@ static void apply_sgr(int code){
   else if(code == 49) obg = 0;
   else if(code == 100) obg = 8; else if(code >= 101 && code <= 107) obg = code - 100;
 }
+/* terminal --stdio: no window; command lines come from stdin and everything goes to stdout as it is (escape sequences included).
+   The SSH server (sshd) runs it as the remote shell; programs started from it inherit the same stdin/stdout. */
+static int stdio_mode;
+IMP(kernel32, HANDLE, GetStdHandle, (DWORD))
+static void std_write(const char *s, int n){ DWORD w; API(kernel32, WriteFile)(API(kernel32, GetStdHandle)((DWORD)-11), s, (DWORD)n, &w, 0); }
 static void term_write(const char *s){                /* interprets ESC[..m colour codes; other escape sequences are skipped whole */
+  if(stdio_mode){ std_write(s, (int)strlen(s)); return; }
   for(; *s; s++){
     if(*s == 27 && s[1] == '['){
       s += 2; int code = 0, any = 0; int params[16], np = 0;
@@ -86,6 +92,7 @@ static void term_write(const char *s){                /* interprets ESC[..m colo
 static char *cap; static int caplen, capmax;
 static void cap_add(const char *s, int n){
   if(caplen + n + 1 > capmax){ capmax = (caplen + n + 1) * 2 + 256; cap = realloc(cap, capmax); }
+  if(!cap) return;                                                  /* (out of memory) */
   memcpy(cap + caplen, s, n); caplen += n; cap[caplen] = 0;
 }
 static void outp(const char *fmt, ...){
@@ -140,6 +147,10 @@ static void c_help(int argc, char **argv, const char *in){
   outp("  " GRN "ipconfig" RST "          network address     " GRN "ps" RST ", " GRN "kill" RST " <pid>    processes\n");
   outp("  " GRN "run" RST " <app> [args]  start a program     " GRN "date" RST ", " GRN "uptime" RST ", " GRN "free" RST "   system info\n");
   outp("  " GRN "calc" RST " 2+3*(4-1)    calculator          " GRN "neofetch" RST "          about this system\n");
+  outp("  " GRN "reg" RST " query|add|delete <key> [/v name /t type /d data]   the registry, e.g. reg query HKCU\\Software\n");
+  outp("  " GRN "ssh" RST " user@host     log in to another computer (" GRN "ssh -keygen" RST ": make a key)\n");
+  outp("  " GRN "play" RST " <file.wav>   play a sound        " GRN "beep" RST " [Hz] [ms]     a tone\n");
+  outp("  " GRN "sshd -password" RST ", then " GRN "run sshd" RST "   let others log in here with ssh\n");
   outp("  " GRN "history" RST ", " GRN "clear" RST ", " GRN "exit" RST ", " GRN "reboot" RST ", " GRN "shutdown" RST "\n");
   outp(GRY "Tab completes, Up/Down browse history, PgUp/PgDn scroll, Ctrl+L clears, Ctrl+C cancels the line.\n" RST);
 }
@@ -445,6 +456,14 @@ static long long atom(void){
 }
 static long long term(void){ long long v = atom(); for(;;){ while(*cp == ' ') cp++; if(*cp == '*'){ cp++; v *= atom(); } else if(*cp == '/' || *cp == '%'){ char o = *cp++; long long d = atom(); if(!d){ calc_err = 2; return 0; } v = o == '/' ? v / d : v % d; } else return v; } }
 static long long expr(void){ long long v = term(); for(;;){ while(*cp == ' ') cp++; if(*cp == '+'){ cp++; v += term(); } else if(*cp == '-'){ cp++; v -= term(); } else return v; } }
+/* sound: beep [Hz] [ms] (kernel32 Beep), play <file.wav> (winmm PlaySound) */
+IMP(kernel32, BOOL, Beep, (DWORD, DWORD))
+IMP(winmm, BOOL, PlaySoundA, (const char*, HANDLE, DWORD))
+static void c_beep(int argc, char **argv, const char *in){ (void)in; int f = argc > 1 ? atoi(argv[1]) : 880, ms = argc > 2 ? atoi(argv[2]) : 300;
+  if(!API(kernel32, Beep)((DWORD)f, (DWORD)ms)) outp(RED "beep: the tone must be 37-32767 Hz\n" RST); }
+static void c_play(int argc, char **argv, const char *in){ (void)in;
+  if(argc < 2){ API(winmm, PlaySoundA)(0, 0, 0); outp("usage: play <file.wav>   (play with no file stops the sound)\n"); return; }
+  if(!API(winmm, PlaySoundA)(argv[1], 0, 0x20001)) outp(RED "play: %s: not a WAV file Willows can play\n" RST, argv[1]); }   /* SND_FILENAME | SND_ASYNC */
 static void c_calc(int argc, char **argv, const char *in){
   (void)in; char e[300] = ""; for(int i = 1; i < argc; i++){ int l = (int)strlen(e); snprintf(e + l, sizeof e - l, "%s ", argv[i]); }
   if(!e[0]){ outp("usage: calc 2+3*(4-1)\n"); return; }
@@ -468,7 +487,7 @@ static void c_exit(int argc, char **argv, const char *in){ (void)argc; (void)arg
 static void c_sleep(int argc, char **argv, const char *in){                /* sleep SECONDS (scripts: wait for the network, ...) */
   (void)in; int s = argc > 1 ? atoi(argv[1]) : 1; if(s < 0) s = 0; if(s > 3600) s = 3600; API(kernel32, Sleep)((unsigned)s * 1000);
 }
-static void c_clear(int argc, char **argv, const char *in){ (void)argc; (void)argv; (void)in; head = 0; nl = 1; ocol = 0; view_off = 0; memset(LINE(0), 0, sizeof LINE(0)); }
+static void c_clear(int argc, char **argv, const char *in){ (void)argc; (void)argv; (void)in; if(stdio_mode){ term_write("\x1b[2J\x1b[H"); return; } head = 0; nl = 1; ocol = 0; view_off = 0; memset(LINE(0), 0, sizeof LINE(0)); }
 static char history[64][200]; static int nhist;
 static void c_history(int argc, char **argv, const char *in){ (void)argc; (void)argv; (void)in; for(int i = 0; i < nhist; i++) outp("%4d  %s\n", i + 1, history[i]); }
 
@@ -490,11 +509,77 @@ static void c_sort(int argc, char **argv, const char *in){
   qsort_(ls, n); for(int i = 0; i < n; i++) outp("%s\n", ls[i]); free(copy);
 }
 
+/* reg query|add|delete, with the options of Windows' reg.exe: reg add HKCU\Software\Test /v Name /t REG_DWORD /d 5 */
+static unsigned long long reg_root(const char *k, const char **rest){
+  static const struct { const char *s; unsigned long long h; } r[] = {{"HKCR",0x80000000ull},{"HKEY_CLASSES_ROOT",0x80000000ull},{"HKCU",0x80000001ull},{"HKEY_CURRENT_USER",0x80000001ull},
+    {"HKLM",0x80000002ull},{"HKEY_LOCAL_MACHINE",0x80000002ull},{"HKU",0x80000003ull},{"HKEY_USERS",0x80000003ull},{"HKCC",0x80000005ull},{"HKEY_CURRENT_CONFIG",0x80000005ull}};
+  for(unsigned i = 0; i < sizeof r / sizeof *r; i++){ size_t n = strlen(r[i].s);
+    if(!strncasecmp_(k, r[i].s, (int)n) && (k[n] == 0 || k[n] == '\\' || k[n] == '/')){ *rest = k[n] ? k + n + 1 : ""; return r[i].h; } }
+  return 0;
+}
+static DWORD reg_num(const char *s){                                   /* decimal or 0x hex, as reg.exe takes /d for REG_DWORD */
+  DWORD v = 0; int hex = s[0] == '0' && (s[1] == 'x' || s[1] == 'X'); if(hex) s += 2;
+  for(; *s; s++){ int c = tolower((unsigned char)*s), d = c >= '0' && c <= '9' ? c - '0' : hex && c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; if(d < 0) break; v = v * (hex ? 16 : 10) + (DWORD)d; }
+  return v;
+}
+static const char *reg_tname(DWORD t){ static const char *n[] = {"REG_NONE","REG_SZ","REG_EXPAND_SZ","REG_BINARY","REG_DWORD"}; return t < 5 ? n[t] : t == 7 ? "REG_MULTI_SZ" : t == 11 ? "REG_QWORD" : "REG_?"; }
+static void reg_show(const char *name, DWORD t, const unsigned char *d, DWORD n){
+  outp("    %-24s %-14s ", *name ? name : "(Default)", reg_tname(t));
+  if(t == 4 && n >= 4){ DWORD v; memcpy(&v, d, 4); outp("0x%x (%u)", v, v); }
+  else if(t == 1 || t == 2) outp("%.*s", (int)n, (const char *)d);
+  else for(DWORD i = 0; i < n && i < 32; i++) outp("%02X", d[i]);
+  outp("\n");
+}
+static void c_reg(int argc, char **argv, const char *in){
+  (void)in; const char *op = argc > 1 ? argv[1] : "", *path = argc > 2 ? argv[2] : 0, *vname = 0, *type = "REG_SZ", *data = "";
+  for(int i = 3; i < argc; i++){
+    if(!stricmp_(argv[i], "/v") && i + 1 < argc) vname = argv[++i];
+    else if(!stricmp_(argv[i], "/ve")) vname = "";
+    else if(!stricmp_(argv[i], "/t") && i + 1 < argc) type = argv[++i];
+    else if(!stricmp_(argv[i], "/d") && i + 1 < argc) data = argv[++i];
+  }
+  const char *sub; unsigned long long root = path ? reg_root(path, &sub) : 0, k = 0; long e;
+  if(!root || (stricmp_(op, "query") && stricmp_(op, "add") && stricmp_(op, "delete"))){
+    outp("usage: reg query <key> [/v name]\n       reg add <key> [/v name | /ve] [/t REG_SZ|REG_DWORD] [/d data]\n       reg delete <key> [/v name]\n"
+         "keys start with HKLM, HKCU, HKCR, HKU or HKCC, e.g. HKCU\\Software\\Test. Changes are kept across reboots.\n"); return; }
+  if(!stricmp_(op, "add")){
+    if((e = API(advapi32, RegCreateKeyExA)(root, sub, 0, 0, 0, 0xF003F, 0, &k, 0))){ outp(RED "reg: cannot create the key (error %ld)\n" RST, e); return; }
+    if(vname){
+      if(!stricmp_(type, "REG_DWORD")){ DWORD v = reg_num(data); e = API(advapi32, RegSetValueExA)(k, vname, 0, 4, (const unsigned char *)&v, 4); }
+      else if(!stricmp_(type, "REG_SZ") || !stricmp_(type, "REG_EXPAND_SZ")) e = API(advapi32, RegSetValueExA)(k, vname, 0, stricmp_(type, "REG_SZ") ? 2 : 1, (const unsigned char *)data, (DWORD)strlen(data) + 1);
+      else { outp(RED "reg: type %s is not supported here (REG_SZ, REG_EXPAND_SZ, REG_DWORD)\n" RST, type); e = -1; }
+      if(e > 0) outp(RED "reg: cannot set the value (error %ld)\n" RST, e);
+    }
+    if(!e) outp("The operation completed successfully.\n");
+    API(advapi32, RegCloseKey)(k); return;
+  }
+  if((e = API(advapi32, RegOpenKeyExA)(root, sub, 0, 0x20019, &k))){ outp(RED "reg: the key %s was not found (error %ld)\n" RST, path, e); return; }
+  if(!stricmp_(op, "delete")){
+    e = vname ? API(advapi32, RegDeleteValueA)(k, vname) : 0;
+    API(advapi32, RegCloseKey)(k);
+    if(!vname){ const char *slash = strrchr(sub, '\\'); char parent[260] = ""; unsigned long long pk = root;
+      if(!*sub){ outp(RED "reg: a root key cannot be deleted\n" RST); return; }
+      if(slash){ size_t n = (size_t)(slash - sub); if(n >= sizeof parent) n = sizeof parent - 1; memcpy(parent, sub, n); parent[n] = 0; }
+      if(*parent && API(advapi32, RegOpenKeyExA)(root, parent, 0, 0xF003F, &pk)){ outp(RED "reg: cannot open the parent key\n" RST); return; }
+      e = API(advapi32, RegDeleteTreeA)(pk, slash ? slash + 1 : sub); if(pk != root) API(advapi32, RegCloseKey)(pk); }
+    if(e) outp(RED "reg: cannot delete (error %ld)\n" RST, e); else outp("The operation completed successfully.\n");
+    return;
+  }
+  outp("\n%s\n", path);
+  static unsigned char d[4096]; char name[260]; DWORD t, nl, dl;
+  for(DWORD i = 0; ; i++){ nl = sizeof name; dl = sizeof d;
+    if(API(advapi32, RegEnumValueA)(k, i, name, &nl, 0, &t, d, &dl)) break;
+    if(!vname || !stricmp_(vname, name)) reg_show(name, t, d, dl); }
+  if(!vname){ outp("\n");
+    for(DWORD i = 0; ; i++){ nl = sizeof name; if(API(advapi32, RegEnumKeyExA)(k, i, name, &nl, 0, 0, 0, 0)) break; outp("%s\\%s\n", path, name); } }
+  API(advapi32, RegCloseKey)(k);
+}
+
 static const struct { const char *name; cmdfn fn; } cmds[] = {
   {"help",c_help},{"?",c_help},{"echo",c_echo},{"ls",c_ls},{"dir",c_ls},{"cat",c_cat},{"type",c_cat},{"rm",c_rm},{"del",c_rm},{"cp",c_cp},{"copy",c_cp},
   {"mv",c_mv},{"ren",c_mv},{"touch",c_touch},{"pwd",c_pwd},{"cd",c_cd},{"mkdir",c_mkdir},{"md",c_mkdir},{"rmdir",c_rmdir},{"open",c_open},{"whoami",c_whoami},{"hostname",c_hostname},{"uname",c_uname},{"ver",c_uname},{"date",c_date},
   {"set",c_set},{"export",c_set},{"uptime",c_uptime},{"free",c_free},{"mem",c_free},{"ps",c_ps},{"kill",c_kill},{"run",c_run},{"start",c_run},{"ping",c_ping},{"nslookup",c_nslookup},{"host",c_nslookup},
-  {"ipconfig",c_ipconfig},{"ifconfig",c_ipconfig},{"curl",c_curl},{"wget",c_wget},{"unzip",c_unzip},{"getlibrewolf",c_getlibrewolf},{"panic",c_panic},{"calc",c_calc},{"neofetch",c_neofetch},{"about",c_neofetch},{"reboot",c_reboot},
+  {"ipconfig",c_ipconfig},{"ifconfig",c_ipconfig},{"curl",c_curl},{"wget",c_wget},{"unzip",c_unzip},{"getlibrewolf",c_getlibrewolf},{"panic",c_panic},{"reg",c_reg},{"calc",c_calc},{"beep",c_beep},{"play",c_play},{"neofetch",c_neofetch},{"about",c_neofetch},{"reboot",c_reboot},
   {"shutdown",c_shutdown},{"poweroff",c_shutdown},{"exit",c_exit},{"sleep",c_sleep},{"clear",c_clear},{"cls",c_clear},{"history",c_history},
   {"grep",c_grep},{"wc",c_wc},{"head",c_head},{"tail",c_tail},{"sort",c_sort},
 };
@@ -528,12 +613,17 @@ static void watch_job(unsigned pid){
     else {
       int st = API(kernel32, WillowsProcessRunning)(pid);
       if(!(st & 1)) break;
-      if(!(st & 2) && API(kernel32, GetTickCount64)() - last > 1500){ API(kernel32, WillowsReadOutput)(pid, 0, 0); break; }   /* a program that reads the keyboard keeps the terminal */
+      if(!(st & 2) && !job_capture && API(kernel32, GetTickCount64)() - last > 1500){ API(kernel32, WillowsReadOutput)(pid, 0, 0); break; }   /* a program that reads the keyboard keeps the terminal;
+                                                                                    redirected or piped output is waited for to the end (it used to be cut off after 1.5 s of quiet) */
     }
     MSG msg;
     while(API(user32, PeekMessageA)(&msg, 0, 0, 0, 1)){
       if(msg.message == 0x12){ ztop = -1; ovr = -1; return; }
-      if(msg.message == WM_KEYDOWN){ API(kernel32, WillowsSendKey)((int)msg.wParam, 0); continue; }      /* keys go to the running program, not to the prompt */
+      if(msg.message == WM_KEYDOWN){                                     /* keys go to the running program, not to the prompt */
+        int ch = (int)((unsigned long long)msg.lParam >> 32 & 0xFFFF);  /* Willows passes the typed character with the key (TranslateMessage would make WM_CHAR of it) */
+        if(ch == 3){ API(kernel32, WillowsReadOutput)(pid, 0, 0); term_write("^C\n"); ztop = -1; ovr = -1; return; }   /* Ctrl+C: give the prompt back */
+        API(kernel32, WillowsSendKey)((int)msg.wParam, ch); continue;    /* one event with both, as on Windows */
+      }
       if(msg.message == WM_CHAR){
         if((int)msg.wParam == 3){ API(kernel32, WillowsReadOutput)(pid, 0, 0); term_write("^C\n"); ztop = -1; ovr = -1; return; }   /* Ctrl+C: give the prompt back */
         API(kernel32, WillowsSendKey)(0, (int)msg.wParam); continue;
@@ -546,10 +636,23 @@ static void watch_job(unsigned pid){
 }
 /* Not a built-in command: treat it as a program. Looks in the typed path, then Downloads, Documents and Desktop, with and without ".exe". */
 static int launch_bad_format;                                  /* set when a matching file exists but is not a runnable 64-bit Windows program */
+IMP(kernel32, BOOL, PeekNamedPipe, (HANDLE, void*, DWORD, DWORD*, DWORD*, DWORD*))
 static int launch_path(const char *path, int argc, char **argv){
   char cmd[360]; int n = snprintf(cmd, sizeof cmd, "%s", path);
   for(int i = 1; i < argc && n < 340; i++) n += snprintf(cmd + n, sizeof cmd - n, " %s", argv[i]);
   PROCESS_INFORMATION pi;
+  if(stdio_mode && !job_capture){                                  /* --stdio: the program gets our stdin/stdout; we wait for it (Ctrl+C stops it) */
+    unsigned char si[104]; memset(si, 0, sizeof si); *(DWORD*)si = 104; *(DWORD*)(si + 60) = 0x100;
+    HANDLE in = API(kernel32, GetStdHandle)((DWORD)-10), o = API(kernel32, GetStdHandle)((DWORD)-11);
+    *(HANDLE*)(si + 80) = in; *(HANDLE*)(si + 88) = o; *(HANDLE*)(si + 96) = o;
+    if(!API(kernel32, CreateProcessA)(0, cmd, 0, 0, 1, 0, 0, 0, si, &pi)){ if(API(kernel32, GetLastError)() == 193) launch_bad_format = 1; return 0; }
+    while(API(kernel32, WillowsProcessRunning)(pi.pid) & 1){
+      DWORD avail = 0; char c;
+      if(API(kernel32, PeekNamedPipe)(in, &c, 1, 0, &avail, 0) && avail && c == 3){ DWORD g; API(kernel32, ReadFile)(in, &c, 1, &g, 0); API(kernel32, TerminateProcess)(pi.hProcess, 130); term_write("^C\n"); break; }
+      API(kernel32, Sleep)(20);
+    }
+    return 1;
+  }
   if(API(kernel32, CreateProcessA)(0, cmd, 0, 0, 0, 0x40000000, 0, 0, 0, &pi)){ watch_job(pi.pid); return 1; }
   if(API(kernel32, GetLastError)() == 193) launch_bad_format = 1;                    /* the file was found but cannot be run */
   return 0;
@@ -576,7 +679,7 @@ static void run_stage(char *stage, const char *in){
 }
 static void run_line(char *line){
   /* redirection: last '>' or '>>' outside quotes */
-  char *redir = 0; int append = 0; { int q = 0; for(char *p = line; *p; p++){ if(*p == '"') q = !q; if(!q && *p == '>'){ redir = p; append = p[1] == '>'; } } }
+  char *redir = 0; int append = 0; { int q = 0; for(char *p = line; *p; p++){ if(*p == '"') q = !q; if(!q && *p == '>'){ redir = p; append = p[1] == '>'; if(append) p++; } } }   /* (">>": skip the second '>', which used to reset append) */
   char *target = 0; if(redir){ *redir = 0; target = redir + 1 + append; while(*target == ' ') target++; char *e = target + strlen(target); while(e > target && e[-1] == ' ') *--e = 0; }
   char *stages[8]; int ns = 0; { int q = 0; stages[ns++] = line; for(char *p = line; *p; p++){ if(*p == '"') q = !q; if(!q && *p == '|' && ns < 8){ *p = 0; stages[ns++] = p + 1; } } }
   char *in = 0;
@@ -593,10 +696,13 @@ static void run_line(char *line){
 
 /* ---------------------------------------------------------------- line editor */
 static char inbuf[200]; static int inlen, incur, prompting, prompt_len, hpos = -1, blink = 1, completing_shown;
+static void prompt_dir(char *shown, int max){                     /* the current folder as the prompt shows it (~ = C:\Documents) */
+  char cwd[200]; API(kernel32, GetCurrentDirectoryA)(sizeof cwd, cwd); const char *p = cwd + 3; char u[200]; int k = 0; for(; p[k] && k < 190; k++) u[k] = p[k] == '\\' ? '/' : p[k]; u[k] = 0;
+  if(!strcmp(u, "Documents")) snprintf(shown, max, "~"); else if(!strncmp(u, "Documents/", 10)) snprintf(shown, max, "~/%s", u + 10); else snprintf(shown, max, "/%s", u);
+}
 static void show_prompt(void){
   if(ocol) put_char('\n');
-  { char cwd[200], shown[200]; API(kernel32, GetCurrentDirectoryA)(sizeof cwd, cwd); const char *p = cwd + 3; char u[200]; int k = 0; for(; p[k] && k < 190; k++) u[k] = p[k] == '\\' ? '/' : p[k]; u[k] = 0;
-    if(!strcmp(u, "Documents")) snprintf(shown, sizeof shown, "~"); else if(!strncmp(u, "Documents/", 10)) snprintf(shown, sizeof shown, "~/%s", u + 10); else snprintf(shown, sizeof shown, "/%s", u);
+  { char shown[200]; prompt_dir(shown, sizeof shown);
     ocolor = 2; term_write("user@willows"); ocolor = 0; term_write(":"); ocolor = 4; term_write(shown); ocolor = 0; term_write("$ "); }
   prompt_len = ocol; prompting = 1; inlen = incur = 0; inbuf[0] = 0; hpos = -1; view_off = 0;
 }
@@ -702,7 +808,26 @@ static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
   return API(user32, DefWindowProcA)(h, m, wp, lp);
 }
 
+static int stdio_main(int argc, char **argv){                      /* terminal --stdio [-c command] (see stdio_mode) */
+  stdio_mode = 1; API(kernel32, SetCurrentDirectoryA)("/Documents");  HANDLE in = API(kernel32, GetStdHandle)((DWORD)-10);
+  if(argc > 3 && !strcmp(argv[2], "-c")){                         /* one command (ssh host command), then exit */
+    char l[1000]; int n = 0; l[0] = 0; for(int i = 3; i < argc && n < 990; i++) n += snprintf(l + n, sizeof l - n, i > 3 ? " %s" : "%s", argv[i]);
+    run_line(l); return 0;
+  }
+  term_write(CYN "Willows Terminal" RST " over SSH  -  type " GRN "help" RST " for commands, " GRN "exit" RST " to log out.\n\n");
+  for(;;){
+    char shown[200], pr[300]; prompt_dir(shown, sizeof shown);
+    snprintf(pr, sizeof pr, GRN "user@willows" RST ":" BLU "%s" RST "$ ", shown); term_write(pr);
+    char line[200]; int n = 0;
+    for(;;){ char c; DWORD got = 0; if(!API(kernel32, ReadFile)(in, &c, 1, &got, 0) || !got) return 0;   /* the connection closed */
+      if(c == '\n') break; if(c == '\r' || c == 3) continue; if(n < (int)sizeof line - 1) line[n++] = c; }
+    line[n] = 0;
+    char *p = line; while(*p == ' ') p++;
+    if(*p){ if(nhist == 64){ memmove(history[0], history[1], 63 * 200); nhist--; } snprintf(history[nhist++], 200, "%s", p); run_line(p); }
+  }
+}
 int main(int argc, char **argv){
+  if(argc > 1 && !strcmp(argv[1], "--stdio")) return stdio_main(argc, argv);
   HANDLE hi = API(kernel32, GetModuleHandleA)(0);
   WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = wndproc; wc.hInstance = hi; wc.lpszClassName = "WTERMINAL"; wc.hCursor = API(user32, LoadCursorA)(0, (const char*)32512ull);
   API(user32, RegisterClassA)(&wc);

@@ -93,6 +93,13 @@ u64 mm_total(void){ return hlimit_+hi_len; }
    Header (16 bytes before the payload): [0]=capacity, [1]=requested size. Memory is always returned zeroed. */
 #define HCLASSES 24
 static void *hfree_[HCLASSES]; static void *hbig_;                 /* free lists: hbig_ holds big blocks linked through their first payload word */
+/* big blocks by caller (the Ctrl+F12 dump: who holds the memory); the caller is kept in the block's header page */
+static struct { void *who; i64 bytes; u32 n; } kwho[32];
+static void kbig_note(u8 *k, void *who, i64 d){
+  if(d>0) *(void**)k=who;
+  for(int i=0;i<32;i++) if(kwho[i].who==who){ kwho[i].bytes+=d; kwho[i].n+= d>0? 1 : -1; return; }
+  if(d>0) for(int i=0;i<32;i++) if(!kwho[i].who || !kwho[i].n){ kwho[i].who=who; kwho[i].bytes=d; kwho[i].n=1; return; }
+}
 static int hclass(u64 n){ int c=5; while(((u64)1<<c)<n) c++; return c; }
 void *heap_alloc(u64 n){
   if(!n) n=1;
@@ -101,7 +108,9 @@ void *heap_alloc(u64 n){
   else cap=(n+4095)&~4095ull;
   void *blk=NULL;
   if(cl>=0){ if(hfree_[cl]){ blk=hfree_[cl]; hfree_[cl]=*(void**)blk; heap_free_bytes-=cap; } }
-  else { void **pp=&hbig_; while(*pp){ u64 c=((u64*)*pp)[-2]; if(c>=cap && c<=cap*2){ blk=*pp; *pp=*(void**)blk; cap=c; heap_free_bytes-=c; break; } pp=(void**)*pp; } }
+  else { extern struct proc *cur; u8 *k= cur && cur->teb32? 0 : vmem_kbig_alloc(cap+4096);   /* pool pages (vmem.c): header in the first page, zeroed already; 32-bit programs need memory below 4 GB */
+    if(k){ u64 *h=(u64*)(k+4096)-2; h[0]=cap; h[1]=n; kbig_note(k,__builtin_return_address(0),(i64)cap); return k+4096; }
+    void **pp=&hbig_; while(*pp){ u64 c=((u64*)*pp)[-2]; if(c>=cap && c<=cap*2){ blk=*pp; *pp=*(void**)blk; cap=c; heap_free_bytes-=c; break; } pp=(void**)*pp; } }
   if(!blk){ u64 *h=kmalloc(cap+16,16);
     if(!h && hi_len){ u64 need=(cap+16+4095)&~4095ull; if(hi_cur+need<=hi_len-hi_top){ h=(u64*)(HWIN+hi_cur); hi_cur+=need; } }   /* low heap full: RAM above 4 GB */
     if(!h) return NULL; h[0]=cap; blk=h+2; }
@@ -114,7 +123,8 @@ void *heap_alloc(u64 n){
 #define PROG_TAG 0x50524F4700000000ull                               /* "PROG" in the high half: no real capacity is that big */
 static u64 *plist[64];                                              /* per process (index = pid) */
 static int is_prog(void *p){ return (((u64*)p)[-2]&0xFFFFFFFF00000000ull)==PROG_TAG; }
-void *heap_alloc_prog(u64 n){ extern struct proc *cur; return heap_alloc_for(cur? cur->pid : 0,n); }
+void *heap_alloc_prog(u64 n){ extern struct proc *cur; void *p=heap_alloc_for(cur? cur->pid : 0,n);
+  if(!p) kdbg("  [heap!] %u bytes for pid %d: out of memory\n",(u32)n,cur? cur->pid : 0); return p; }
 void *heap_alloc_for(int pid, u64 n);
 void *heap_alloc_for64(int pid, u64 n){ u8 *p=heap_alloc_for(pid,n+64); return p? (void*)(((u64)p+63)&~63ull) : 0; }   /* 64-byte aligned (TLS blocks); freed only with the process */
 void *heap_alloc_for(int pid, u64 n){                               /* owned by process pid (0: the kernel's, never freed automatically) */
@@ -135,7 +145,9 @@ void heap_free_process(int pid){                                    /* a process
 void heap_free(void *p){
   if(!p) return;
   if(is_prog(p)){ u64 *b=(u64*)p-4; prog_unlink(b); b[2]=0; heap_free(b); return; }
-  u64 cap=((u64*)p)[-2]; heap_free_bytes+=cap;
+  u64 cap=((u64*)p)[-2];
+  if(vmem_is_kbig(p)){ u8 *k=(u8*)p-4096; kbig_note(k,*(void**)k,-(i64)cap); vmem_kbig_free(k,cap+4096); return; }
+  heap_free_bytes+=cap;
   if(cap<=(256u<<10)){ int cl=hclass(cap); *(void**)p=hfree_[cl]; hfree_[cl]=p; }
   else { *(void**)p=hbig_; hbig_=p; }
 }
@@ -153,17 +165,31 @@ void *heap_realloc(void *p, u64 n){
   void *q=heap_alloc(n); if(!q) return NULL; memcpy(q,p,old<n?old:n); heap_free(p); return q;
 }
 
-/* Make [phys, phys+len) write-combining (video memory). The 3-4 GB range is uncached for device registers, which is far too slow for copying a
-   frame once the CPU honours it (KVM, real hardware). PAT entry 1 becomes WC; only the 2 MB pages covering the framebuffer use it. */
-void mm_set_wc(u64 phys, u64 len){
+/* Device memory: PCI registers (the USB controller's) and the framebuffer. Below 4 GB it is the identity map, with the 2 MB pages
+   that cover it made uncached (registers) or write-combining (video memory): the 3-4 GB range already is uncached, but on PCs with
+   less RAM, devices also sit lower, where the map is write-back. Above 4 GB (64-bit PCI BARs; a graphics card's framebuffer when
+   the firmware maps it high, as with "Above 4G decoding" / resizable BAR) it is mapped into a window in the top half of the address
+   space, which programs never use. The tables are static because the framebuffer is mapped before the kernel heap exists. */
+extern u64 pml4[];
+#define DEVWIN 0xFFFFFF0000000000ull                                   /* pml4[510]: 4 GB of device mappings */
+static u64 devpdpt[512] __attribute__((aligned(4096))), devpd[4][512] __attribute__((aligned(4096))); static u64 dev_next;
+void *mm_map_dev(u64 phys, u64 len, int wc){
+  if(!len) return 0;
   u32 lo, hi; __asm__ volatile("rdmsr":"=a"(lo),"=d"(hi):"c"(0x277));
-  lo=(lo&~0xFF00u)|0x0100u;                                       /* entry 1 (PWT=1, PCD=0, PAT=0): write-combining */
-  __asm__ volatile("wrmsr"::"a"(lo),"d"(hi),"c"(0x277));
-  for(u64 a=phys&~0x1FFFFFull; a<phys+len; a+=0x200000){
-    unsigned i3=(a>>30)&511, i2=(a>>21)&511; u64 pd=pdpt[i3]; if(!(pd&1)) continue;
-    u64 *e=&((u64*)(pd&~0xFFFull))[i2]; if(!(*e&0x80)) continue; *e=(*e&~0x18ull)|0x08;     /* PWT only */
+  lo=(lo&~0xFF00u)|0x0100u; __asm__ volatile("wrmsr"::"a"(lo),"d"(hi),"c"(0x277));           /* PAT entry 1 (PWT only): write-combining */
+  u64 fl= wc? 0x08 : 0x18, b=phys&~0x1FFFFFull, e=(phys+len+0x1FFFFF)&~0x1FFFFFull; void *r;
+  if(e<=0x100000000ull){
+    for(u64 a=b; a<e; a+=0x200000){ unsigned i3=(a>>30)&511, i2=(a>>21)&511; u64 pd=pdpt[i3]; if(!(pd&1)) continue;
+      u64 *pe=&((u64*)(pd&~0xFFFull))[i2]; if(*pe&0x80) *pe=(*pe&~0x18ull)|fl; }                   /* (the first 2 MB are small pages: RAM) */
+    r=(void*)phys;
+  } else {
+    if(dev_next+(e-b)>(4ull<<30)) return 0;
+    if(!(pml4[510]&1)){ for(int i=0;i<4;i++) devpdpt[i]=(u64)devpd[i]|3; pml4[510]=(u64)devpdpt|3; }
+    for(u64 a=b, o=dev_next; a<e; a+=0x200000, o+=0x200000) devpd[o>>30][(o>>21)&511]=a|0x83|fl;
+    r=(void*)(DEVWIN+dev_next+(phys-b)); dev_next+=e-b;
   }
   u64 cr3; __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3":"=r"(cr3)::"memory");
+  return r;
 }
 
 /* Unmap the first 4 KB so that NULL pointer reads, writes and calls fault (and are reported) instead of silently using the BIOS data
@@ -184,4 +210,19 @@ void mm_report(void){
   u64 big=0; for(void *p=hbig_;p;p=*(void**)p) big+=((u64*)p)[-2];
   kdbg("  RAM: low heap used up to %u MB of %u (free lists hold %u MB + %u MB big blocks); above 4 GB: %u MB pages, %u MB image chunks in use, %u MB chunks free, %u MB untouched\n",
        (u32)(hcur>>20),(u32)(limit>>20),(u32)(fl>>20),(u32)(big>>20),(u32)(hi_cur>>20),(u32)(hi_top>>20)-(u32)((u64)nchunk_free*2),(u32)nchunk_free*2,(u32)((hi_len-hi_top-hi_cur)>>20));
+  kdbg("  RAM: big heap blocks %u MB (paged), page pool holds %u MB free\n",(u32)(vmem_kbig_bytes()>>20),(u32)(vmem_free_pages()>>8));
+  for(int pid=1;pid<64;pid++) if(plist[pid]){                        /* program heaps (HeapAlloc, malloc ...): what each process holds, and in blocks of which size */
+    u64 tot=0, big=0; u32 n=0, nbig=0, hist[8]={0}; for(u64 *b=plist[pid];b;b=(u64*)b[1]){ tot+=b[3]; n++; if(b[3]>(256u<<10)){ big+=b[3]; nbig++; int c=0; while(c<7 && (b[3]>>(19+c))) c++; hist[c]++; } }
+    kdbg("  heap of pid %d: %u MB in %u blocks; %u MB in %u blocks over 256 KB (<512K %u, <1M %u, <2M %u, <4M %u, <8M %u, <16M %u, <32M %u, more %u)\n",
+         pid,(u32)(tot>>20),n,(u32)(big>>20),nbig,hist[0],hist[1],hist[2],hist[3],hist[4],hist[5],hist[6],hist[7]);
+  }
+  for(int i=0;i<32;i++) if(kwho[i].n && kwho[i].bytes>=(4<<20)) kdbg("  big blocks from k%x: %u MB in %u blocks\n",(u32)(u64)kwho[i].who,(u32)(kwho[i].bytes>>20),kwho[i].n);
+  { extern void ipc_report(void); ipc_report(); }
+  { u64 t=0, tc=0, tmp=0; int n=0; struct ramfile *top[3]={0};                 /* the RAM file system: file contents live in the heap too */
+    for(int i=0;i<fs_count();i++){ struct ramfile *f=fs_get(i); if(!f || !f->used || f->isdir) continue; n++; t+=f->size; if(f->heapd) tc+=f->cap;
+      if(!memcmp(f->name,"Temp/",5)) tmp+=f->size;
+      for(int k=0;k<3;k++) if(!top[k] || f->size>top[k]->size){ for(int j=2;j>k;j--) top[j]=top[j-1]; top[k]=f; break; } }
+    kdbg("  files: %d hold %u MB (%u MB heap capacity; %u MB in C:\\Temp); largest:",n,(u32)(t>>20),(u32)(tc>>20),(u32)(tmp>>20));
+    for(int k=0;k<3;k++) if(top[k]) kdbg(" %s (%u MB)",top[k]->name,(u32)(top[k]->size>>20));
+    kdbg("\n"); }
 }

@@ -616,7 +616,7 @@ static u64 W_ u_fread(void *b, u64 sz, u64 n, struct ufile *f){
 }
 static u64 W_ u_fwrite(const void *b, u64 sz, u64 n, struct ufile *f){
   if(!sz || !n) return 0;
-  if(!is_file(f)){ const char *c=b; for(u64 i=0;i<sz*n;i++) kputc(c[i]); return n; }
+  if(!is_file(f)){ const char *c=b; PROG_OUT(for(u64 i=0;i<sz*n;i++) kputc(c[i])); return n; }
   f->nunget=0; int r=u__write(f->fd,b,(u32)(sz*n)); if(r<0){ f->err=1; return 0; } return (u64)r/sz;
 }
 static void file_putc(struct ufile *f, int c){ char ch=(char)c; u_fwrite(&ch,1,1,f); }
@@ -896,6 +896,11 @@ static const char *errtext(int e){
     case 24: return "Too many open files"; case 28: return "No space left on device"; case ERANGE: return "Result too large"; default: return "Unknown error"; }
 }
 static int W_ u_strerror_s(char *b, u64 n, int e){ return u_strcpy_s(b,n,errtext(e)); }
+/* the C library's error table (Python reads it at startup): __sys_nerr() is a pointer to the count, __sys_errlist() to the texts */
+#define NERR 43
+static int *W_ u___sys_nerr(void){ static int n=NERR; return &n; }
+static char **W_ u___sys_errlist(void){ static char *t[NERR]; if(!t[0]) for(int i=0;i<NERR;i++) t[i]=(char *)errtext(i); return t; }
+static int W_ u___fpe_flt_rounds(void){ return 1; }                       /* FLT_ROUNDS: round to nearest (the FPU is never changed) */
 static int W_ u__wcserror_s(wc *b, u64 n, int e){ const char *t=errtext(e); u64 i=0; for(;t[i] && i+1<n;i++) b[i]=(u8)t[i]; if(n) b[i]=0; return 0; }
 static wc *W_ u__wcserror(int e){ static wc b[64]; u__wcserror_s(b,64,e); return b; }
 static int W_ u_fegetround(void){ return 0; }
@@ -1058,7 +1063,7 @@ const struct export ucrt_exports[] = {
   U(_configure_wide_argv), U(_initialize_wide_environment), U(_get_initial_wide_environment), U(__p__wenviron), U(__p___wargv), U(__p___wargc), U(__wgetmainargs),
   U(_get_narrow_winmain_command_line), U(_get_wide_winmain_command_line), U(_get_pgmptr), U(_get_wpgmptr), U(__p__pgmptr), U(__p__wpgmptr),
   U(_initialize_onexit_table), U(_register_onexit_function), U(_execute_onexit_table), U(_register_thread_local_exe_atexit_callback), U(_seh_filter_dll),
-  U(_set_new_handler), U(_query_new_handler), U(_callnewh), U(terminate), U(abort), U(_wassert), U(_assert), U(signal), U(raise), U(strerror_s), U(_wcserror_s), U(_wcserror),
+  U(_set_new_handler), U(_query_new_handler), U(_callnewh), U(terminate), U(abort), U(_wassert), U(_assert), U(signal), U(raise), U(strerror_s), U(__sys_nerr), U(__sys_errlist), U(__fpe_flt_rounds), U(_wcserror_s), U(_wcserror),
   U(fegetround), U(fesetround), U(feclearexcept), U(fetestexcept), U(fegetenv), U(fesetenv), U(feholdexcept), U(_control87), U(_clearfp), U(_statusfp),
   U(_aligned_malloc), U(_aligned_free), U(_aligned_msize), U(_aligned_realloc), U(_aligned_offset_malloc), U(_recalloc), U(_expand),
   U(malloc), U(free), U(calloc), U(realloc), U(_msize), UA("_malloc_base",malloc), UA("_free_base",free), UA("_calloc_base",calloc), UA("_realloc_base",realloc), UA("_msize_base",_msize),

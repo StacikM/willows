@@ -35,8 +35,10 @@ with commands that run in a terminal at boot. `tools/dev/drive.py --reuse` boots
 saves screenshots to `build/dev/*.png`; the serial log goes to `build/dev/serial.txt`.
 
 **Run `./TESTS.sh` before calling a change done.** It builds, boots the test disk once and checks the API suites (apitest 43,
-apitest2 33, apitest3 35 and cxxtest 8 checks), the network, the kernel's C++/Rust self-tests (`Languages: C++ ok, Rust ok` in
-the serial log) and that nothing crashed or panicked; exit status 0 means everything passed. `./TESTS.sh --panic` adds the three
+apitest2 33, apitest3 35 and cxxtest 8 checks), the network, that saved files survive reboots (`fstest`, four boots), that registry changes survive a reboot (two boots), the kernel's C++/Rust self-tests (`Languages: C++ ok, Rust ok` in
+the serial log), sound (Beep, waveOut and PlaySound recorded from an HD Audio card and checked for pitch and length), a UEFI PC
+with only USB input and a USB stick as the disk (`PC=modern`, two boots, one through a hub) and that nothing crashed or panicked;
+exit status 0 means everything passed. `./TESTS.sh --panic` adds the three
 panic paths, `--librewolf` a LibreWolf smoke test, `--all` both (about 4 minutes). Logs and screenshots: `build/dev/tests/`.
 
 The same by hand, for one scenario:

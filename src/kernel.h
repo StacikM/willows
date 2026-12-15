@@ -7,7 +7,7 @@ extern "C" {
 #endif
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef unsigned long long u64;
 struct font;
-typedef signed int i32; typedef signed long long i64; typedef u64 uptr;
+typedef signed int i32; typedef signed long long i64; typedef u64 uptr; typedef signed short i16; typedef signed char i8;
 #ifndef NULL                                   /* (files that include the compiler's stddef.h first already have it) */
 #ifdef __cplusplus
 #define NULL nullptr
@@ -24,6 +24,11 @@ struct mb_info { u32 flags, mem_lower, mem_upper, boot_dev, cmdline, mods_count,
   u32 syms[4], mmap_len, mmap_addr, drives_len, drives_addr, config, loader_name, apm,
       vbe_ctrl, vbe_mode_info; u16 vbe_mode, vbe_seg, vbe_off, vbe_len;
   u32 fb_addr_lo, fb_addr_hi, fb_pitch, fb_w, fb_h; u8 fb_bpp, fb_type; } __attribute__((packed));
+/* bootinfo.c: Multiboot 1 and 2 (UEFI) boot information, copied and converted to the Multiboot 1 layout */
+struct mb_info *boot_info(u32 magic, u32 addr); void boot_heap_range(const struct mb_info *m, u64 kend, u64 *lo, u64 *hi);
+const u8 *boot_rsdp(void); extern int boot_uefi; extern u8 boot_fb_red_pos;
+void lapic_virtual_wire(void);                                   /* idt.c */
+void *mm_map_dev(u64 phys, u64 len, int wc);                     /* mm.c: device memory (PCI BARs, a framebuffer) above or below 4 GB */
 
 static inline void outb(u16 p, u8 v){ __asm__ volatile("outb %0,%1"::"a"(v),"Nd"(p)); }
 static inline void outl(u16 p, u32 v){ __asm__ volatile("outl %0,%1"::"a"(v),"Nd"(p)); }
@@ -32,6 +37,10 @@ static inline u8 inb(u16 p){ u8 v; __asm__ volatile("inb %1,%0":"=a"(v):"Nd"(p))
 
 /* console.c  (printf family is ms_abi so Windows-style varargs can be forwarded) */
 void console_init(void); void kputc(char c); void kputs(const char *s);
+/* a program's own console output (WriteFile to stdout, printf...): a GUI-subsystem program has no console, as on Windows, so unless
+   its output is captured (terminal) or piped, it goes to the serial log only and does not open the Console window */
+extern int prog_out_silent;
+#define PROG_OUT(stmt) do{ prog_out_silent = cur && cur!=&procs[0] && cur->img.gui; stmt; prog_out_silent=0; }while(0)
 void WINAPI kprintf(const char *fmt, ...); void WINAPI kdbg(const char *fmt, ...);   /* kdbg: serial log only */ void WINAPI kvprintf(const char *fmt, margs ap);
 int WINAPI kvsnprintf(char *buf, u32 n, const char *fmt, margs ap); int WINAPI ksnprintf(char *buf, u32 n, const char *fmt, ...);
 /* gfx.c: linear framebuffer (0xRRGGBB colours) */
@@ -48,15 +57,28 @@ const struct font *font_find(int style, int px);
 int ui_width(const struct font *f, const char *s, int n); int ui_lineh(const struct font *f); int ui_ascent(const struct font *f);
 void ui_text(const struct font *f, int x, int y, const char *s, int n, u32 fg);
 void gfx_rect_alpha(int x,int y,int w,int h,u32 rgb,int alpha); void gfx_round_rect(int x,int y,int w,int h,int r,u32 rgb);
+void gfx_round_rect_alpha(int x,int y,int w,int h,int r,u32 rgb,int alpha); void gfx_shadow(int x,int y,int w,int h,int r,int spread,int maxa,int dy);
+void gfx_glass(int x,int y,int w,int h,int r,const u32 *bg,int bgstride,u32 tint,int tint_alpha);
 void gfx_gradient(int x,int y,int w,int h,u32 top,u32 bottom,int horizontal);
 void gfx_line_aa(int x0,int y0,int x1,int y1,int thick16,u32 c); int gfx_corner_cov(int r,int i,int j);
 u32 gfx_blend(u32 d,u32 s,int a); u32 gfx_raw_get(int x,int y); void gfx_raw_put(int x,int y,u32 c);
 /* mouse.c */
 int mouse_init(void); int mouse_has_wheel(void); extern volatile int mouse_x, mouse_y, mouse_buttons, mouse_wheel;
+void mouse_motion(int dx, int dy, int buttons, int wheel); void mouse_attach_usb(void);
 /* keyboard.c */
-void keyboard_init(void); int kb_getc(void); int kb_poll(void); int kb_vk(int vk);
+void keyboard_init(void); int kb_getc(void); int kb_poll(void); int kb_vk(int vk); void keyboard_scancode(u8 sc); int ps2_present(void);
+/* hda.c: the sound card; audio.c: the mixer (timer interrupt); winmm.c: waveOut, PlaySound, Beep */
+void hda_init(void); int hda_present(void); u32 hda_ring_bytes(void); u8 *hda_ring(void); u32 hda_position(void);
+void audio_tick(void); int audio_open(int rate, int ch, int bits, int flt, u64 cap); u64 audio_write(int k, const void *data, u64 n);
+int audio_clip(int k, const void *data, u64 n, int loop); u64 audio_played(int k); u64 audio_queued(int k); u64 audio_space(int k);
+void audio_pause(int k, int p); void audio_volume(int k, u32 l, u32 r); void audio_flush(int k); void audio_close(int k);
+void audio_proc_exit(int pid); void winmm_proc_exit(int pid);
+/* usb.c: xHCI USB controllers - keyboards, mice and hubs, and USB storage as the saved-files disk */
+void usb_init(void); void usb_poll(void); void usb_service(void); int usb_disks(void);
+int usb_disk_read(int d, u32 lba, u32 n, void *buf); int usb_disk_write(int d, u32 lba, u32 n, const void *buf); u64 usb_disk_sectors(int d); const char *usb_disk_name(int d);
 void ci_push(int vk, int ch, int down); void ci_key(int vk, int ch); int ci_count(void); int ci_pop(int *vk, int *ch, int *down, int *st, int remove); void ci_flush(void);   /* console input events */
 int kb_event(int *vk, int *ch); void kb_flush(void);   /* key-down events: virtual-key code + translated char */
+int kb_event2(int *vk, int *ch, int *up);              /* key-downs and releases (the window manager: WM_KEYUP) */
 int kb_readline(char *buf,int max);
 /* string.c */
 void *memcpy(void*, const void*, unsigned long); void *memset(void*, int, unsigned long);
@@ -64,12 +86,12 @@ void *memmove(void*, const void*, unsigned long); int memcmp(const void*, const 
 unsigned long strlen(const char*); int strcmp(const char*, const char*); int stricmp(const char*, const char*);
 /* mm.c / vm.c */
 void mm_init(u64 heap_start, u64 heap_end); void mm_guard_null(void); void *kmalloc(u64 size, u64 align);
-void mm_set_wc(u64 phys, u64 len); void *heap_alloc(u64 n); void *heap_alloc_prog(u64 n); void *heap_alloc_for(int pid, u64 n); void *heap_alloc_for64(int pid, u64 n); void heap_free_process(int pid); void heap_free(void *p); u64 heap_size(void *p); void *heap_realloc(void *p, u64 n);
+void *heap_alloc(u64 n); void *heap_alloc_prog(u64 n); void *heap_alloc_for(int pid, u64 n); void *heap_alloc_for64(int pid, u64 n); void heap_free_process(int pid); void heap_free(void *p); u64 heap_size(void *p); void *heap_realloc(void *p, u64 n);
 int vm_map(u64 virt, u64 phys, u64 len);       /* 2MB-granular mapping above 4GB */
 /* idt.c */
 void idt_init(void); void timer_init(void); extern volatile u32 ticks;
 /* pe.c / win32.c */
-struct pe_image { u64 base, entry, stack_top, stack_lo, tls_start, tls_end, tls_index, tls_callbacks; u32 tls_zero, exp_rva, exp_size, size; u8 is32; };   /* size: SizeOfImage */   /* is32: a 32-bit (PE32) program, run in compatibility mode */
+struct pe_image { u64 base, entry, stack_top, stack_lo, tls_start, tls_end, tls_index, tls_callbacks; u32 tls_zero, exp_rva, exp_size, size; u8 is32, gui; };   /* size: SizeOfImage */   /* is32: a 32-bit (PE32) program, run in compatibility mode; gui: Windows subsystem (no console) */
 int pe_load(const void *file, u64 size, struct pe_image *out); int pe_load_ex(const void *file, u64 size, struct pe_image *out, int dll); void pe_unload(u64 base); extern int pe_owner;
 /* dll.c: real DLL loading (LoadLibrary / static imports of DLLs found in the file system) */
 void *dll_import(const char *dll, const char *fn, int owner); void dll_init_owner(int owner); void dll_exit(int owner); void dll_cleanup(int owner);
@@ -108,7 +130,7 @@ void thread_kill_all(int pid); int kobj_close(u64 h); int kobj_addref(u64 h); in
 int thread_runnable(int i); void thread_free_zombies(void); u64 thread_main_handle(int pid);
 extern volatile int debug_dump_request; void debug_dump(void); void thread_note_wait(const char *what, u64 arg, u64 ra); void thread_end_wait(void);   /* Ctrl+F12: every process and thread, what it waits for, and its stack, to the serial log */
 /* vmem.c: VirtualAlloc & co. */
-void vmem_cleanup(int pid); int vmem_owns(u64 a); void *vmem_alloc(u64 n); void *vmem_alloc_stack(u64 n); int vmem_grow_stack(u64 addr); void vmem_release(void *p); u64 vmem_committed(void); u64 vmem_reserved(void); u64 vmem_free_pages(void);
+void vmem_cleanup(int pid); int vmem_owns(u64 a); void *vmem_alloc(u64 n); void *vmem_alloc_stack(u64 n); int vmem_grow_stack(u64 addr); void vmem_release(void *p); void *vmem_kbig_alloc(u64 n); void vmem_kbig_free(void *p, u64 n); int vmem_is_kbig(const void *p); u64 vmem_kbig_bytes(void);u64 vmem_committed(void); u64 vmem_reserved(void); u64 vmem_free_pages(void);
 void win32_set_last_error(u32 e); u32 win32_get_last_error(void); u64 *win32_cur_teb(void);
 /* wow.c: 32-bit (PE32) programs in compatibility mode */
 int pe32_load(const void *file, u64 size, struct pe_image *out); void wow_init_proc(struct proc *p, const struct pe_image *img); void wow_load_fs(struct proc *p);
@@ -212,7 +234,9 @@ void desktop_draw(void); void desktop_ctx_draw(void); int desktop_ctx_click(int 
 void desktop_hover(int mx,int my); void desktop_click(int mx,int my); void desktop_rclick(int mx,int my);
 void desktop_defocus(void); int desktop_has_focus(void); int desktop_key(int vk,int ch);
 void fs_flush(void); void fs_service(void);   /* fs_service: deferred save, called by the main loop */
+void reg_service(void); void reg_flush(void);  /* registry.cpp: saving the registry (main loop; shutdown) */
 #ifdef __cplusplus
 }
 #undef export
+typedef export_t_ kexport;                     /* C++ files define export tables as kexport (struct export in C) */
 #endif

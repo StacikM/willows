@@ -5,10 +5,11 @@ static int strncmp_ci(const char *a,const char *b,unsigned n){ for(;n;n--,a++,b+
 extern void ctx_switch(u64 *save, u64 next); extern void proc_start(void);
 struct proc procs[MAXPROC]; struct proc *cur=&procs[0]; int proc_last_exit[MAXPROC];
 struct app { char name[32]; const void *data; u64 size; int demo; };
-static struct app apps[32]; static int napps;
+#define MAXAPPS 128                      /* (it was 32, and the 33rd program, the terminal, was dropped without a word) */
+static struct app apps[MAXAPPS]; static int napps;
 
 void app_register(const char *name, const void *data, u64 size, int demo){
-  if(napps>=32) return; unsigned i=0; for(;name[i]&&i<31;i++) apps[napps].name[i]=name[i]; apps[napps].name[i]=0;
+  if(napps>=MAXAPPS){ kprintf("Programs: no room for %s (at most %d)\n",name,MAXAPPS); return; } unsigned i=0; for(;name[i]&&i<31;i++) apps[napps].name[i]=name[i]; apps[napps].name[i]=0;
   apps[napps].data=data; apps[napps].size=size; apps[napps].demo=demo; napps++;
 }
 int app_count(void){ return napps; }
@@ -77,6 +78,7 @@ void proc_exit(int code){
   p->cap_on=0;                                        /* the exit note belongs on the Console, not in the terminal output */
   con_quiet++; kprintf("\n< %s exited with code %u (0x%x)\n",p->name,(u32)code,(u32)code); con_quiet--;
   wm_cleanup(p->pid);
+  winmm_proc_exit(p->pid); audio_proc_exit(p->pid);   /* its sound devices and streams (before its memory goes) */
   thread_kill_all(p->pid);
   int detach=!p->exiting && !p->crashed; p->exiting=1;            /* DllMain(DETACH) runs once, and not after a crash (as on Windows) */
   if(detach) dll_exit(p->pid); else dll_cleanup(p->pid);

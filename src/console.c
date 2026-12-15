@@ -4,7 +4,7 @@ static int cx, cy, cols=80, rows=25; static const u8 attr = 0x07;
 #define FG 0xC0C0C0
 #define BG 0x000000
 
-char con_buf[CON_ROWS][CON_COLS]; int con_cx, con_cy, con_on, con_quiet;
+char con_buf[CON_ROWS][CON_COLS]; int con_cx, con_cy, con_on, con_quiet, prog_out_silent;
 void console_desktop(int on){ con_on=on; memset(con_buf,' ',sizeof con_buf); con_cx=con_cy=0; }
 static void con_put(char c){
   static int esc, par[4], np, have;                     /* ANSI escapes: cursor moves and erase are honoured, colours and the rest are swallowed */
@@ -53,6 +53,7 @@ void kputc(char c){
   if(cur && cur->out_h){ pipe_write(cur->out_h,&c,1,0); return; }                                                                         /* stdout redirected into a pipe by its parent */
   if(cur && cur->cap_on && cur->cap){ u32 w=cur->cap_w; if(w-cur->cap_r<CAPSZ){ cur->cap[w%CAPSZ]=c; cur->cap_w=w+1; } return; }          /* a program started from the terminal: its output goes there */
   while(!(inb(0x3FD)&0x20)); outb(0x3F8,c);          /* serial mirror */
+  if(prog_out_silent) return;                          /* (prog_putc: a GUI program's own output) */
   if(con_on){ con_put(c); return; }                    /* desktop mode: text goes to the Console window */
   if(c=='\n'){ cx=0; cy++; }
   else if(c=='\r') cx=0;

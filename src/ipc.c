@@ -213,6 +213,13 @@ struct fmap { u8 used, write, borrowed; int refs, views;                /* borro
 struct view { u8 *p; u64 len; int map; };
 static struct fmap M[MAXMAP]; static struct view V[MAXVIEW];
 int map_is_handle(u64 h){ return h>=MAPBASE && h<MAPBASE+MAXMAP && M[h-MAPBASE].used; }
+void ipc_report(void){                                                       /* Ctrl+F12: what pipes and shared memory hold (memory leaks) */
+  u64 pb=0; int np=0; for(int i=0;i<MAXPIPE;i++) if(P[i].used){ np++; pb+=P[i].cap[0]+(P[i].buf[1]? P[i].cap[1] : 0); }
+  u64 mb=0, mo=0; int nm=0, no=0, nv=0; for(int i=0;i<MAXMAP;i++) if(M[i].used && !M[i].borrowed){ nm++; mb+=M[i].size; if(M[i].refs<=0){ no++; mo+=M[i].size; } }
+  for(int i=0;i<MAXVIEW;i++) if(V[i].p) nv++;
+  kdbg("  ipc: %d pipes hold %u MB of buffers; %d mappings %u MB (%d of them, %u MB, only kept by %d views)\n",np,(u32)(pb>>20),nm,(u32)(mb>>20),no,(u32)(mo>>20),nv);
+  for(int i=0;i<MAXMAP;i++) if(M[i].used && !M[i].borrowed && M[i].size>=(8u<<20)) kdbg("    mapping %p: %u MB, refs %d, views %d, \"%s\"\n",(void*)(MAPBASE+(u64)i),(u32)(M[i].size>>20),M[i].refs,M[i].views,M[i].name);
+}
 /* fs.c asks before freeing a deleted file's data: a read-only mapping may be showing that very memory */
 int fmap_borrows(const void *data){ if(!data) return 0; for(int i=0;i<MAXMAP;i++) if(M[i].used && M[i].borrowed && M[i].base==data) return 1; return 0; }
 void map_addref(u64 h){ if(map_is_handle(h)) M[h-MAPBASE].refs++; }                  /* DuplicateHandle */

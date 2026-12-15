@@ -178,6 +178,7 @@ static void post(u64 h, u32 m, u64 wp, i64 lp){
 
 static void set_focus(u64 h){
   if(h==g_focus) return;
+  if(wm_trace()){ struct wnd *w=get(h); kdbg("  [wm] focus -> %p (%s, visible %d, pid %d) from %p\n",(void*)h,w? w->cls : "-",w? w->visible : 0,w? w->owner : -1,__builtin_return_address(0)); }
   u64 old=g_focus; g_focus=h; dirty=1; if(h) desktop_defocus();
   if(get(old)) post(old,WM_KILLFOCUS,h,0);
   if(get(h)) post(h,WM_SETFOCUS,old,0);
@@ -498,13 +499,7 @@ static void frame3d(int x,int y,int w,int h,int sunken){
   gfx_rect(x,y,w,1,hi); gfx_rect(x,y,1,h,hi); gfx_rect(x,y+h-1,w,1,lo); gfx_rect(x+w-1,y,1,h,lo);
 }
 static void outline(int x,int y,int w,int h,u32 c){ gfx_rect(x,y,w,1,c); gfx_rect(x,y+h-1,w,1,c); gfx_rect(x,y,1,h,c); gfx_rect(x+w-1,y,1,h,c); }
-static void shadow(int x,int y,int w,int h){                           /* soft drop shadow: concentric translucent rings */
-  for(int d=1; d<=8; d++){
-    int a=(9-d)*3, ox=x-d, oy=y-d+3, ow=w+2*d, oh=h+2*d;
-    gfx_rect_alpha(ox,oy,ow,1,0,a); gfx_rect_alpha(ox,oy+oh-1,ow,1,0,a);
-    gfx_rect_alpha(ox,oy+1,1,oh-2,0,a); gfx_rect_alpha(ox+ow-1,oy+1,1,oh-2,0,a);
-  }
-}
+static void shadow(int x,int y,int w,int h){ gfx_shadow(x,y,w,h,12,18,80,5); }   /* panels and menus: a soft drop shadow */
 static u32 name_color(const char *n){
   static const u32 pal[8]={0x3B82F6,0x10B981,0xF59E0B,0xEF4444,0x8B5CF6,0x06B6D4,0xEC4899,0x84CC16};
   u32 h=5381; for(;*n;n++) h=h*33+(u8)*n; return pal[h&7];
@@ -649,12 +644,16 @@ static void draw_wnd_inner(struct wnd *w, int ox, int oy){
   int cx, cy, cw, ch;
   if(has_frame(w)){
     int active=(hof(w)==top_visible());
-    gfx_rect(ox,oy,w->w,w->h,active? ACCENT : 0x9CA3AF);                    /* 1px border */
     int dk; u32 tbg=title_color(w,&dk);
-    gfx_rect(ox+1,oy+1,w->w-2,TITLE_H,dk? tbg : (active? 0xFFFFFF : 0xF3F4F6));
+    gfx_rect(ox,oy,w->w,w->h,dk? 0x2A303C : (active? 0xC3C9D3 : 0xD5D9E0));         /* a thin neutral outline (the shadow marks the active window) */
+    u32 bar= dk? tbg : (active? 0xFFFFFF : 0xF4F5F7);
+    gfx_rect(ox+1,oy+1,w->w-2,TITLE_H,bar);
     gfx_rect(ox+1,oy+1+TITLE_H,w->w-2,w->h-2-TITLE_H,CHROME_BG);
-    const struct font *tf=ui(FS_REGULAR,13);
-    if(w->text){ int avail=w->w-2-dots_width(w)-20, k=fit(tf,w->text,w->tlen,avail); ui_text(tf,ox+14,oy+1+(TITLE_H-ui_lineh(tf))/2,w->text,k,dk? (active? 0xE5E7EB : 0x9CA3AF) : (active? TXT_DARK : TXT_MUTED)); }
+    if(!dk) gfx_rect(ox+1,oy+TITLE_H,w->w-2,1,active? 0xE6E8EC : 0xECEEF1);          /* a faint line under a light title bar */
+    const struct font *tf=ui(active? FS_BOLD : FS_REGULAR,13);
+    const char *on=w->kind==K_CONSOLE? "Console" : owner_name(w); int tx=ox+14;
+    if(on && on[0]){ app_icon(ox+12,oy+1+(TITLE_H-16)/2,16,on,0); tx=ox+36; }
+    if(w->text){ int avail=w->w-(tx-ox)-dots_width(w)-12, k=fit(tf,w->text,w->tlen,avail); ui_text(tf,tx,oy+1+(TITLE_H-ui_lineh(tf))/2,w->text,k,dk? (active? 0xF3F4F6 : 0x9CA3AF) : (active? TXT_DARK : TXT_MUTED)); }
     caption_buttons(w,ox,oy);
   }
   client_origin(w,&cx,&cy); client_size(w,&cw,&ch);
@@ -673,14 +672,15 @@ static void draw_wnd_inner(struct wnd *w, int ox, int oy){
 static void draw_wnd(struct wnd *w, int ox, int oy){
   if(!w->visible) return;
   if(!has_frame(w) || w->kind==K_EDIT || w->kind==K_BUTTON || w->kind==K_STATIC || w->kind==K_CTRL){ draw_wnd_inner(w,ox,oy); return; }
-  shadow(ox,oy,w->w,w->h);
-  int R= w->maximized? 0 : 8; u32 sv[4][64];
+  int R= w->maximized? 0 : 10; u32 sv[4][100];
+  { int active=(hof(w)==top_visible());                                          /* the active window floats higher: a deeper shadow */
+    if(!w->maximized) gfx_shadow(ox,oy,w->w,w->h,R,active? 30 : 18,active? 120 : 70,active? 10 : 5); }
   int cxs[4]={ox, ox+w->w-R, ox, ox+w->w-R}, cys[4]={oy, oy, oy+w->h-R, oy+w->h-R};
-  if(R) for(int k=0;k<4;k++) for(int j=0;j<R;j++) for(int i=0;i<R;i++) sv[k][j*8+i]=gfx_raw_get(cxs[k]+i,cys[k]+j);
+  if(R) for(int k=0;k<4;k++) for(int j=0;j<R;j++) for(int i=0;i<R;i++) sv[k][j*R+i]=gfx_raw_get(cxs[k]+i,cys[k]+j);
   draw_wnd_inner(w,ox,oy);
   if(R) for(int k=0;k<4;k++) for(int j=0;j<R;j++) for(int i=0;i<R;i++){        /* smooth the corners: blend the saved background back in */
     int ci=(k&1)? R-1-i : i, cj=(k&2)? R-1-j : j, cov=gfx_corner_cov(R,ci,cj); if(cov==255) continue;
-    int px=cxs[k]+i, py=cys[k]+j; gfx_raw_put(px,py,gfx_blend(sv[k][j*8+i],gfx_raw_get(px,py),cov));
+    int px=cxs[k]+i, py=cys[k]+j; gfx_raw_put(px,py,gfx_blend(sv[k][j*R+i],gfx_raw_get(px,py),cov));
   }
 }
 static void draw_children(u64 parent, int cx, int cy){
@@ -688,10 +688,7 @@ static void draw_children(u64 parent, int cx, int cy){
 }
 
 /* ---- taskbar + Start menu ---- */
-#define TB_H 60
-#define MW 300
-#define MPAD 10
-#define MHEAD 30
+#define TB_H 68                                                   /* the strip at the bottom that belongs to the dock */
 static int tb_y(void){ return (int)gfx_h-TB_H; }
 /* Start menu: real programs on the main panel; demos/tests live behind "Demos & tests" in a side panel.
    Item codes: 0.. main program, 100 demos toggle, 101 restart, 102 shut down, 200.. demo program. */
@@ -735,29 +732,34 @@ static void shortcut_launch(int i){
   u8 si[104]; memset(si,0,sizeof si); *(u32 *)si=104; u8 pi[24];
   if(!cp || !cp(0,cmd,0,0,0,0,0,dir[0]? dir : 0,si,pi)) kprintf("\nStart menu: cannot start %s\n",sc[i].path);
 }
-static int menu_rows(void){ int r=nmain+(ndemo? 1 : 0); return r? r : 1; }
-static int ih(void){                                              /* item height: shrink so the menu always fits on screen */
-  int fixed=2*MPAD+MHEAD+16, avail=(int)gfx_h-TB_H-16-fixed, h=avail/(menu_rows()+2); return h>38? 38 : h<22? 22 : h;
+/* The Start menu: a glass panel centred above the dock, a grid of program tiles (or the demos, behind a "Demos & tests" tile with a
+   way back), and a footer with the user and the power buttons. Codes: 0.. program, 100 demos/back toggle, 101 restart, 102 shut
+   down, 200.. demo program. */
+#define SM_COLS 6
+#define SM_TW 96
+#define SM_PAD 20
+#define SM_HEAD 52
+#define SM_FOOT 64
+#define MW (SM_COLS*SM_TW+2*SM_PAD)
+static int sm_count(void){ return demo_open? 1+ndemo : nmain+(ndemo? 1 : 0); }
+static int sm_rows(void){ int n=sm_count(); return n? (n+SM_COLS-1)/SM_COLS : 1; }
+static int sm_th(void){                                            /* tile height: shrink so the menu always fits on screen */
+  int avail=tb_y()-16-SM_HEAD-SM_FOOT-2*SM_PAD, h=avail/sm_rows(); return h>92? 92 : h<62? 62 : h;
 }
-static int menu_h(void){ return MPAD+MHEAD+menu_rows()*ih()+16+2*ih()+MPAD; }
-static int menu_x(void){ return 8; }
+static int sm_code(int g){ if(demo_open) return g==0? 100 : 200+g-1; return g<nmain? g : 100; }   /* grid position -> item code */
+static int menu_h(void){ return SM_PAD+SM_HEAD+sm_rows()*sm_th()+SM_FOOT; }
+static int menu_x(void){ return ((int)gfx_w-MW)/2; }
 static int menu_dy; static u32 start_t0;
-static int menu_y(void){ return tb_y()-menu_h()-8+menu_dy; }
-#define FW 250                                                    /* side panel width */
-static int fly_ih(void){ int h=((int)gfx_h-TB_H-24-2*MPAD)/(ndemo? ndemo : 1); return h>34? 34 : h<22? 22 : h; }
-static int fly_h(void){ return 2*MPAD+ndemo*fly_ih(); }
-static int fly_x(void){ return menu_x()+MW+6; }
-static int fly_y(void){ int y=menu_y()+MPAD+MHEAD+nmain*ih(); int lim=tb_y()-8-fly_h(); return y<lim? y : lim; }
-static int in_start_btn(int mx,int my){ return mx>=12&&mx<68&&my>=tb_y(); }
+static int menu_y(void){ return tb_y()-menu_h()-6+menu_dy; }
+static int sm_power_x(int k){ return menu_x()+MW-SM_PAD-(2-k)*48+4; }        /* the two round power buttons, bottom right */
 static int start_item_at(int mx,int my){
-  int x0=menu_x(), y0=menu_y(), rows=menu_rows();
-  if(demo_open && ndemo && mx>=fly_x() && mx<fly_x()+FW && my>=fly_y() && my<fly_y()+fly_h()){
-    int j=(my-fly_y()-MPAD)/fly_ih(); return (my>=fly_y()+MPAD && j>=0 && j<ndemo)? 200+j : -1;
-  }
+  int x0=menu_x(), y0=menu_y();
   if(mx<x0||mx>=x0+MW||my<y0||my>=y0+menu_h()) return -1;
-  int y=my-y0-MPAD-MHEAD;
-  if(y>=0 && y<rows*ih()){ int r=y/ih(); if(r<nmain) return r; return ndemo? 100 : -1; }
-  y-=rows*ih()+16; if(y>=0 && y<2*ih()) return 101+y/ih();
+  int gy=y0+SM_PAD+SM_HEAD, th=sm_th();
+  if(my>=gy && my<gy+sm_rows()*th && mx>=x0+SM_PAD && mx<x0+MW-SM_PAD){
+    int g=(my-gy)/th*SM_COLS+(mx-x0-SM_PAD)/SM_TW; return g<sm_count()? sm_code(g) : -1; }
+  int fy=y0+menu_h()-SM_FOOT+14;
+  for(int k=0;k<2;k++){ int bx=sm_power_x(k); if(mx>=bx && mx<bx+40 && my>=fy && my<fy+40) return 101+k; }
   return -1;
 }
 static int tb_windows(u64 *out){                                  /* top-level visible windows in creation order */
@@ -767,12 +769,20 @@ static int tb_windows(u64 *out){                                  /* top-level v
     out[n++]=HW(i); }
   return n;
 }
-#define DK_X 12                                                    /* the dock floats 12px in from the screen edges */
-static int tb_tile_w(int n){ int avail=(int)gfx_w-DK_X-60-190-(net_up()? 150 : 0)-12; int bw=avail/(n? n : 1); return bw>190? 190 : bw; }
+/* The dock: a centred glass pill with the Start button and one icon per window; the tray (network, clock) is a pill of its own at
+   the right. Tiles shrink if many windows would make the dock reach the tray. */
+#define DOCK_H 54
+#define DOCK_T 50
+static int tray_w(void){ return 104+(net_up()? 128 : 0); }
+static int dock_tile(int n){ int room=(int)gfx_w-2*(tray_w()+28)-16-10; int t=room/(n+1); return t>DOCK_T? DOCK_T : t<30? 30 : t; }
+static int dock_w(int n){ int t=dock_tile(n); return 8+t+(n? 10+n*t : 0)+8; }
+static int dock_x(int n){ return ((int)gfx_w-dock_w(n))/2; }
+static int dock_y(void){ return (int)gfx_h-DOCK_H-8; }
+static int in_start_btn(int mx,int my){ u64 ws[16]; int n=tb_windows(ws), x=dock_x(n)+8; return my>=tb_y() && mx>=x && mx<x+dock_tile(n); }
 static int tb_button_at(int mx,int my){
   if(my<tb_y()) return -1;
   u64 ws[16]; int n=tb_windows(ws); if(!n) return -1;
-  int bw=tb_tile_w(n), x=DK_X+60; for(int i=0;i<n;i++,x+=bw) if(mx>=x&&mx<x+bw-4) return i;
+  int t=dock_tile(n), x=dock_x(n)+8+t+10; for(int i=0;i<n;i++,x+=t) if(mx>=x&&mx<x+t) return i;
   return -1;
 }
 static int rtc(int reg){ outb(0x70,reg); return inb(0x71); }
@@ -795,79 +805,100 @@ static void willow_logo(int x,int y,int s,u32 c1,u32 c2){
   }
   gfx_round_rect(cx-s/9,crown-s/9,2*(s/9),2*(s/9),s/9,c1);                       /* crown */
 }
+/* a frosted-glass panel: a faint light outline, the blurred wallpaper tinted dark, a highlight along the top edge */
+static u32 *wp_blur;
+static void panel(int x,int y,int w,int h,int r,int tint_a){
+  gfx_round_rect_alpha(x,y,w,h,r,0xFFFFFF,34);
+  if(wp_blur) gfx_glass(x+1,y+1,w-2,h-2,r-1,wp_blur,gfx_w,0x0C101C,tint_a); else gfx_round_rect(x+1,y+1,w-2,h-2,r-1,0x161B28);
+  gfx_rect_alpha(x+r,y+1,w-2*r,1,0xFFFFFF,30);
+}
+void wm_panel(int x,int y,int w,int h,int r){ panel(x,y,w,h,r,165); }        /* (desktop.c: context menus) */
+static void tooltip(int cx,int by,const char *s){                    /* a small glass label centred at cx, bottom edge at by */
+  const struct font *f=ui(FS_REGULAR,13); int n=strlen(s), k=fit(f,s,n,360), w=ui_width(f,s,k)+24, h=ui_lineh(f)+12, x=cx-w/2;
+  if(x<6) x=6; if(x+w>(int)gfx_w-6) x=(int)gfx_w-6-w;
+  shadow(x,by-h,w,h); panel(x,by-h,w,h,9,190); ui_text(f,x+12,by-h+6,s,k,0xF3F4F6);
+}
 static void draw_taskbar(void){
-  int by=tb_y()+8, H=44, bx=DK_X, bw_=(int)gfx_w-2*DK_X;                         /* the dock: a floating rounded bar */
-  shadow(bx,by,bw_,H);
-  gfx_round_rect(bx,by,bw_,H,16,0x394152); gfx_round_rect(bx+1,by+1,bw_-2,H-2,15,TB_BG);
-  gfx_rect_alpha(bx+16,by+1,bw_-32,1,0xFFFFFF,40);
-  if(start_open) gfx_round_rect(bx+4,by+4,48,H-8,12,TB_ACTIVE); else if(hover_tb==-2) gfx_round_rect(bx+4,by+4,48,H-8,12,TB_HOVER);
-  willow_logo(bx+13,by+9,27,0x5EEAD4,0x4ADE80);
   u64 ws[16]; int n=tb_windows(ws);
-  const struct font *tf=ui(FS_REGULAR,13);
+  int t=dock_tile(n), H=DOCK_H, by=dock_y(), bx=dock_x(n), bw=dock_w(n);
+  gfx_shadow(bx,by,bw,H,18,22,90,6); panel(bx,by,bw,H,18,140);
+  /* Start: the willow on a tile that lights up */
+  int sx=bx+8, iy=by+(H-(t-6))/2;
+  if(start_open) gfx_round_rect_alpha(sx+1,iy,t-2,t-6,12,0xFFFFFF,46); else if(hover_tb==-2) gfx_round_rect_alpha(sx+1,iy,t-2,t-6,12,0xFFFFFF,26);
+  { int ls=t-20; willow_logo(sx+(t-ls)/2,by+(H-ls)/2-1,ls,0x5EEAD4,0x4ADE80); }
   if(n){
-    int bw=tb_tile_w(n), x=bx+60;
-    for(int i=0;i<n;i++,x+=bw){
-      struct wnd *w=get(ws[i]); int act=(ws[i]==top_visible()), hov=(hover_tb==i);
-      if(act) gfx_round_rect(x,by+4,bw-4,H-8,10,TB_ACTIVE); else if(hov) gfx_round_rect(x,by+4,bw-4,H-8,10,TB_HOVER);
-      if(act) gfx_round_rect(x+bw/2-14,by+H-6,28,3,1,ACCENT); else if(!w->minimized) gfx_round_rect(x+bw/2-4,by+H-6,8,3,1,0x6B7280);
-      char dn[48]; const char *on=w->kind==K_CONSOLE? "Console" : owner_name(w); app_display(on,dn,sizeof dn);
-      const char *nm= w->text&&w->text[0]? w->text : dn;
-      app_icon(x+9,by+(H-22)/2,22,on,0);
-      int k=fit(tf,nm,strlen(nm),bw-4-46); ui_text(tf,x+38,by+(H-ui_lineh(tf))/2,nm,k,w->minimized? 0x9CA3AF : 0xF3F4F6);
+    gfx_rect_alpha(sx+t+4,by+14,1,H-28,0xFFFFFF,40);                              /* separator */
+    int x=sx+t+10, is=t-18; const char *tip=0; int tipx=0;
+    for(int i=0;i<n;i++,x+=t){
+      struct wnd *w=get(ws[i]); int act=(ws[i]==top_visible() && !w->minimized), hov=(hover_tb==i);
+      if(act) gfx_round_rect_alpha(x+1,iy,t-2,t-6,12,0xFFFFFF,36); else if(hov) gfx_round_rect_alpha(x+1,iy,t-2,t-6,12,0xFFFFFF,24);
+      const char *on=w->kind==K_CONSOLE? "Console" : owner_name(w);
+      app_icon(x+(t-is)/2,by+(H-is)/2-2,is,on,0);
+      if(w->minimized) gfx_round_rect_alpha(x+(t-is)/2,by+(H-is)/2-2,is,is,is/4,0x0C101C,90);   /* minimized: dimmed */
+      if(act) gfx_round_rect(x+t/2-8,by+H-7,16,3,1,ACCENT); else gfx_round_rect(x+t/2-2,by+H-7,4,3,1,0x9CA3AF);
+      if(hov){ static char dn[48]; app_display(on,dn,sizeof dn); tip= w->text&&w->text[0]? w->text : dn; tipx=x+t/2; }
     }
-  }
-  /* tray: network, then clock + date */
+    if(tip) tooltip(tipx,by-8,tip);
+  } else if(hover_tb==-2 && !start_open) tooltip(sx+t/2,by-8,"Start");
+  /* the tray pill: network, clock and date */
+  int tw=tray_w(), tx=(int)gfx_w-12-tw;
+  gfx_shadow(tx,by,tw,H,18,22,90,6); panel(tx,by,tw,H,18,140);
   char clk[8]; clock_text(clk); int y2,mo,d,h,mi,s,wd; unix_to_civil(time_now(),&y2,&mo,&d,&h,&mi,&s,&wd);
   static const char *const mon[12]={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
-  char date[24]; int dn=0; if(d>=10) date[dn++]='0'+d/10; date[dn++]='0'+d%10; date[dn++]=' '; for(int i=0;i<3;i++) date[dn++]=mon[mo-1][i]; date[dn++]=' ';
-  date[dn++]='0'+(y2/1000)%10; date[dn++]='0'+(y2/100)%10; date[dn++]='0'+(y2/10)%10; date[dn++]='0'+y2%10; date[dn]=0;
-  const struct font *cf=ui(FS_REGULAR,14), *df=ui(FS_REGULAR,11);
-  int tx=(int)gfx_w-DK_X-96; ui_text(cf,tx+(80-ui_width(cf,clk,5))/2,by+5,clk,5,0xF3F4F6); ui_text(df,tx+(80-ui_width(df,date,dn))/2,by+5+ui_lineh(cf)+1,date,dn,0x9CA3AF);
-  if(net_up()){ char ip[20]; net_ip_str(net_ip(),ip); int l=strlen(ip); const struct font *nf=ui(FS_REGULAR,12); int nw=ui_width(nf,ip,l), nx=tx-nw-34;
-    gfx_round_rect(nx+6,by+H/2-4,8,8,4,0x22C55E); ui_text(nf,nx+22,by+(H-ui_lineh(nf))/2,ip,l,0xD1D5DB); }
+  static const char *const wdn[7]={"Sun","Mon","Tue","Wed","Thu","Fri","Sat"};
+  char date[24]; int dn=0; for(int i=0;i<3;i++) date[dn++]=wdn[wd%7][i]; date[dn++]=' '; if(d>=10) date[dn++]='0'+d/10; date[dn++]='0'+d%10; date[dn++]=' '; for(int i=0;i<3;i++) date[dn++]=mon[mo-1][i]; date[dn]=0;
+  const struct font *cf=ui(FS_BOLD,15), *df=ui(FS_REGULAR,11);
+  int cx=tx+tw-14-88, ch=ui_lineh(cf)+ui_lineh(df), cy=by+(H-ch)/2;
+  ui_text(cf,cx+(88-ui_width(cf,clk,5))/2,cy,clk,5,0xF9FAFB); ui_text(df,cx+(88-ui_width(df,date,dn))/2,cy+ui_lineh(cf),date,dn,0xA5B4CB);
+  if(net_up()){ char ip[20]; net_ip_str(net_ip(),ip); int l=strlen(ip); const struct font *nf=ui(FS_REGULAR,12); int nx=tx+16;
+    gfx_round_rect_alpha(nx-2,by+H/2-7,14,14,7,0x22C55E,60); gfx_round_rect(nx+2,by+H/2-3,6,6,3,0x4ADE80);   /* a glowing green dot */
+    ui_text(nf,nx+20,by+(H-ui_lineh(nf))/2,ip,l,0xD1D5DB);
+    gfx_rect_alpha(cx-8,by+14,1,H-28,0xFFFFFF,40); }
 }
-static void power_icon(int x,int y,int kind){                     /* 0 restart, 1 shut down */
-  gfx_round_rect(x,y,22,22,11,kind? 0xEF4444 : 0xF59E0B);
-  gfx_round_rect(x+4,y+4,14,14,7,0xFFFFFF); gfx_round_rect(x+6,y+6,10,10,5,kind? 0xEF4444 : 0xF59E0B);
-  gfx_rect(x+9,y+2,4,8,kind? 0xEF4444 : 0xF59E0B); if(kind) gfx_rect(x+10,y+4,2,8,0xFFFFFF); else gfx_rect(x+14,y+3,5,3,0xFFFFFF);
+static int isin(int t);
+static void arc(int cx,int cy,int r,int a0,int a1,int thick16,u32 c){     /* an arc (angles in 1/4096 turn, 0 = up, clockwise) */
+  int lx=cx+isin(a0)*r/1024, ly=cy-isin(a0+1024)*r/1024;
+  for(int a=a0+128;a<=a1;a+=128){ int x=cx+isin(a)*r/1024, y=cy-isin(a+1024)*r/1024; gfx_line_aa(lx,ly,x,y,thick16,c); lx=x; ly=y; }
+}
+static void power_icon(int cx,int cy,int kind,u32 c){            /* line icons: 0 restart (circular arrow), 1 shut down */
+  if(kind){ arc(cx,cy,8,560,4096-560,30,c); gfx_line_aa(cx,cy-10,cx,cy-2,30,c); }
+  else { arc(cx,cy,8,700,4096,30,c); gfx_line_aa(cx+1,cy-8,cx-3,cy-12,30,c); gfx_line_aa(cx+1,cy-8,cx-3,cy-4,30,c); }   /* clockwise, the arrow at the top points on */
+}
+static void grid_glyph(int x,int y,int s,u32 bg){                 /* the "Demos & tests" tile: a rounded square with four dots */
+  gfx_round_rect(x,y,s,s,s/4,bg); int d=s/5, g=s/10;
+  for(int k=0;k<4;k++) gfx_round_rect(x+s/2-d-g/2+(k&1)*(d+g),y+s/2-d-g/2+(k>>1)*(d+g),d,d,d/3,0xFFFFFF);
 }
 static void draw_start_menu(void){
   if(!start_open) return;
   menu_build();
-  int x0=menu_x(), y0=menu_y(), mh=menu_h(), rows=menu_rows();
-  shadow(x0,y0,MW,mh);
-  gfx_round_rect(x0,y0,MW,mh,8,PANEL_LINE); gfx_round_rect(x0+1,y0+1,MW-2,mh-2,8,PANEL_BG);
-  const struct font *hf=ui(FS_BOLD,11), *nf=ui(FS_REGULAR,14);
-  ui_text(hf,x0+MPAD+8,y0+MPAD+6,"PROGRAMS",8,0x9CA3AF);
-  for(int i=0;i<rows;i++){
-    int iy=y0+MPAD+MHEAD+i*ih();
-    if(i<nmain){
-      int hov=(start_hover==i); const char *an=item_key(main_idx[i]); char nm[48]; item_display(main_idx[i],nm,sizeof nm); int l=strlen(nm);
-      if(hov) gfx_round_rect(x0+MPAD,iy,MW-2*MPAD,ih()-2,6,PANEL_HOVER);
-      app_icon(x0+MPAD+8,iy+(ih()-2-26)/2,26,an,hov); ui_text(nf,x0+MPAD+44,iy+(ih()-2-ui_lineh(nf))/2,nm,l,0xF3F4F6);
-    } else if(ndemo){                                                 /* "Demos & tests" row with a chevron */
-      int hov=(start_hover==100||demo_open);
-      if(hov) gfx_round_rect(x0+MPAD,iy,MW-2*MPAD,ih()-2,6,PANEL_HOVER);
-      gfx_round_rect(x0+MPAD+8,iy+(ih()-2-26)/2,26,26,6,0x4B5563); ui_text(ui(FS_BOLD,14),x0+MPAD+8+8,iy+(ih()-2-ui_lineh(ui(FS_BOLD,14)))/2,"#",1,0xFFFFFF);
-      ui_text(nf,x0+MPAD+44,iy+(ih()-2-ui_lineh(nf))/2,"Demos & tests",13,0xF3F4F6);
-      int cx=x0+MW-MPAD-22, cy=iy+(ih()-2)/2; for(int k=0;k<5;k++){ gfx_rect(cx+k,cy-4+k,1,1,0xD1D5DB); gfx_rect(cx+k,cy+4-k,1,1,0xD1D5DB); }
-    } else if(!nmain) ui_text(nf,x0+MPAD+10,iy+(ih()-2-ui_lineh(nf))/2,"(no programs)",13,0x9CA3AF);
+  int x0=menu_x(), y0=menu_y(), mh=menu_h(), th=sm_th(), n=sm_count();
+  gfx_shadow(x0,y0,MW,mh,20,30,120,10); panel(x0,y0,MW,mh,20,175);
+  const struct font *hf=ui(FS_BOLD,17), *sf=ui(FS_REGULAR,12), *nf=ui(FS_REGULAR,13);
+  const char *title= demo_open? "Demos & tests" : "Programs", *sub= demo_open? "Small programs that show and test what Willows can do" : "Everything installed on this computer";
+  ui_text(hf,x0+SM_PAD+8,y0+SM_PAD+2,title,strlen(title),0xF9FAFB); ui_text(sf,x0+SM_PAD+8,y0+SM_PAD+4+ui_lineh(hf),sub,strlen(sub),0x94A3B8);
+  int gy=y0+SM_PAD+SM_HEAD, is= th>=84? 40 : th>=72? 34 : 28;
+  if(!n) ui_text(nf,x0+SM_PAD+8,gy+8,"(no programs)",13,0x94A3B8);
+  for(int g=0;g<n;g++){
+    int tx=x0+SM_PAD+(g%SM_COLS)*SM_TW, ty=gy+(g/SM_COLS)*th, code=sm_code(g), hov=(start_hover==code);
+    if(hov) gfx_round_rect_alpha(tx+3,ty+2,SM_TW-6,th-4,12,0xFFFFFF,30);
+    int ix=tx+(SM_TW-is)/2, iy=ty+(th-is-ui_lineh(nf)-6)/2; char nm[48]; const char *key=0;
+    if(code==100 && demo_open){ gfx_round_rect(ix,iy,is,is,is/4,0x334155); gfx_line_aa(ix+is*62/100,iy+is*28/100,ix+is*38/100,iy+is/2,36,0xFFFFFF); gfx_line_aa(ix+is*38/100,iy+is/2,ix+is*62/100,iy+is*72/100,36,0xFFFFFF); cpy(nm,"Back",sizeof nm); }
+    else if(code==100){ grid_glyph(ix,iy,is,0x6366F1); cpy(nm,"Demos",sizeof nm); }
+    else if(code>=200){ key=app_name(demo_idx[code-200]); app_display(key,nm,sizeof nm); }
+    else { key=item_key(main_idx[code]); item_display(main_idx[code],nm,sizeof nm); }
+    if(key) app_icon(ix,iy,is,key,0);
+    int l=strlen(nm), k=fit(nf,nm,l,SM_TW-10); ui_text(nf,tx+(SM_TW-ui_width(nf,nm,k))/2,iy+is+6,nm,k,0xE5E7EB);
   }
-  int sy=y0+MPAD+MHEAD+rows*ih()+6; gfx_rect(x0+MPAD+6,sy,MW-2*MPAD-12,1,PANEL_LINE);
+  /* footer: who is signed in, and the power buttons */
+  int fy=y0+mh-SM_FOOT; gfx_rect_alpha(x0+1,fy,MW-2,SM_FOOT-1,0x000000,40); gfx_rect_alpha(x0+1,fy,MW-2,1,0xFFFFFF,22);
+  { int ax=x0+SM_PAD+8, ay=fy+(SM_FOOT-32)/2; gfx_round_rect(ax,ay,32,32,16,0x3B82F6); gfx_round_rect(ax+11,ay+6,10,10,5,0xE0ECFF); gfx_round_rect(ax+6,ay+18,20,12,6,0xE0ECFF);
+    const struct font *uf=ui(FS_BOLD,13); ui_text(uf,ax+42,fy+(SM_FOOT-ui_lineh(uf))/2,"user",4,0xF3F4F6); }
   static const char *const pw[2]={"Restart","Shut down"};
   for(int k=0;k<2;k++){
-    int iy=y0+MPAD+MHEAD+rows*ih()+16+k*ih(), hov=(start_hover==101+k);
-    if(hov) gfx_round_rect(x0+MPAD,iy,MW-2*MPAD,ih()-2,6,PANEL_HOVER);
-    power_icon(x0+MPAD+10,iy+(ih()-2-22)/2,k); ui_text(nf,x0+MPAD+44,iy+(ih()-2-ui_lineh(nf))/2,pw[k],strlen(pw[k]),0xF3F4F6);
-  }
-  if(demo_open && ndemo){                                             /* side panel */
-    int fx=fly_x(), fy=fly_y(), fh=fly_h(), fi=fly_ih();
-    shadow(fx,fy,FW,fh); gfx_round_rect(fx,fy,FW,fh,8,PANEL_LINE); gfx_round_rect(fx+1,fy+1,FW-2,fh-2,8,PANEL_BG);
-    for(int j=0;j<ndemo;j++){
-      int iy=fy+MPAD+j*fi, hov=(start_hover==200+j); const char *an=app_name(demo_idx[j]); char nm[48]; app_display(an,nm,sizeof nm); int l=strlen(nm);
-      if(hov) gfx_round_rect(fx+MPAD-4,iy,FW-2*MPAD+8,fi-2,6,PANEL_HOVER);
-      app_icon(fx+MPAD+2,iy+(fi-2-22)/2,22,an,hov); ui_text(nf,fx+MPAD+34,iy+(fi-2-ui_lineh(nf))/2,nm,l,0xF3F4F6);
-    }
+    int bx=sm_power_x(k), byy=fy+14, hov=(start_hover==101+k);
+    gfx_round_rect_alpha(bx,byy,40,40,20,hov? (k? 0xEF4444 : 0xF59E0B) : 0xFFFFFF,hov? 200 : 22);
+    power_icon(bx+20,byy+20,k,0xF3F4F6);
+    if(hov) tooltip(bx+20,byy-6,pw[k]);
   }
 }
 static u32 *wallpaper; static int wp_theme;
@@ -881,32 +912,85 @@ static const struct { u32 top, bot, g0, g1, g2; } themes[]={
   {0x1A1A1D,0x2B2B31,0x9CA3AF,0x6B7280,0x4B5563},   /* Graphite */
 };
 #define NTHEMES 6
-void wm_set_theme(int t){ if(t<0||t>=NTHEMES) t=0; if(t==wp_theme && wallpaper) return; wp_theme=t; wallpaper=0; dirty=1; }
+static int wp_stale;
+void wm_set_theme(int t){ if(t<0||t>=NTHEMES) t=0; if(t==wp_theme && wallpaper) return; wp_theme=t; wp_stale=1; dirty=1; }   /* (rebuilt in place) */
 int wm_get_theme(void){ return wp_theme; }
-static void wallpaper_build(void){                                       /* gradient + three soft colour glows, rendered once */
-  int W_=gfx_w, H_=gfx_h; wallpaper=kmalloc((u64)W_*H_*4,4096); if(!wallpaper) return;
-  struct { int cx, cy, r; u32 col; int amax; } g[3]={ {W_*18/100,H_*25/100,W_*48/100,themes[wp_theme].g0,105}, {W_*86/100,H_*30/100,W_*52/100,themes[wp_theme].g1,85}, {W_*48/100,H_*100/100,W_*60/100,themes[wp_theme].g2,115} };
-  u32 T=themes[wp_theme].top, B=themes[wp_theme].bot;
+/* ---- the wallpaper: a deep gradient, soft colour glows and two aurora ribbons (rays streaming upwards), a vignette and a little
+   dither against banding. Integer maths only (no floating point in the kernel). Rendered once per theme, with a blurred copy
+   (wp_blur) that the frosted-glass panels show through. ---- */
+static int isin(int t){                                                  /* sine of t/4096 of a turn, as -1024..1024 (Bhaskara's approximation) */
+  t&=4095; int neg=t>=2048; if(neg) t-=2048;
+  i64 p=(i64)t*(2048-t); int s=(int)(1024*16*p/(5ll*2048*2048-4*p)); return neg? -s : s;
+}
+static u32 lerp_rgb(u32 a,u32 b,int t){                                  /* t: 0..256 */
+  int r=(int)((a>>16)&255)+(((int)((b>>16)&255)-(int)((a>>16)&255))*t>>8), g=(int)((a>>8)&255)+(((int)((b>>8)&255)-(int)((a>>8)&255))*t>>8), c=(int)(a&255)+(((int)(b&255)-(int)(a&255))*t>>8);
+  return ((u32)r<<16)|((u32)g<<8)|(u32)c;
+}
+static void blur_pass(const u32 *src,u32 *dst,int W_,int H_,int r,int vert){   /* box blur along rows or columns (running sums) */
+  int n= vert? H_ : W_, lines= vert? W_ : H_; int span=2*r+1;
+  for(int l=0;l<lines;l++){
+    #define PX(i) src[vert? (u64)(i)*W_+l : (u64)l*W_+(i)]
+    int sr=0, sg=0, sb=0;
+    for(int i=-r;i<=r;i++){ int k= i<0? 0 : i>=n? n-1 : i; u32 c=PX(k); sr+=(c>>16)&255; sg+=(c>>8)&255; sb+=c&255; }
+    for(int i=0;i<n;i++){
+      dst[vert? (u64)i*W_+l : (u64)l*W_+i]=((u32)(sr/span)<<16)|((u32)(sg/span)<<8)|(u32)(sb/span);
+      int ko= i-r<0? 0 : i-r, ki= i+r+1>=n? n-1 : i+r+1; u32 o=PX(ko), c=PX(ki);
+      sr+=(int)((c>>16)&255)-(int)((o>>16)&255); sg+=(int)((c>>8)&255)-(int)((o>>8)&255); sb+=(int)(c&255)-(int)(o&255);
+    }
+    #undef PX
+  }
+}
+static void wallpaper_build(void){
+  int W_=gfx_w, H_=gfx_h; u64 n=(u64)W_*H_;
+  if(!wallpaper) wallpaper=heap_alloc(n*4);
+  if(!wallpaper) return;
+  u32 T=themes[wp_theme].top, B=themes[wp_theme].bot, c0=themes[wp_theme].g0, c1=themes[wp_theme].g1, c2=themes[wp_theme].g2;
+  struct { int cx, cy, r; u32 col; int amax; } g[3]={ {W_*12/100,H_*8/100,W_*45/100,c0,90}, {W_*92/100,H_*20/100,W_*42/100,c1,70}, {W_*55/100,H_*112/100,W_*62/100,c2,120} };
+  /* the ribbons: per column, the centre line (two summed waves) and a ray pattern that makes the curtain look */
+  static i16 yc[2][4096]; static u8 ray[2][4096]; int nx= W_<4096? W_ : 4096;
+  for(int k=0;k<2;k++) for(int x=0;x<nx;x++){
+    int base= k? H_*52/100 : H_*36/100, amp= k? H_/12 : H_/9;
+    int wv=isin(x*4096/(W_*(k? 9 : 11)/10)+(k? 1300 : 300))*amp/1024 + isin(x*4096/(W_*3/10)+(k? 700 : 2100))*amp/5/1024;
+    yc[k][x]=(i16)(base+wv);
+    int r1=isin(x*4096/37+k*900), r2=isin(x*4096/91+k*1700), r3=isin(x*4096/(W_/3)+k*500);  /* fine rays, broader bands, slow fade along x */
+    int v=512+(r1>>2)+(r2>>1); if(v<0) v=0; if(v>1024) v=1024; int f=(r3+1024)>>3; ray[k][x]=(u8)(v*f>>10);
+  }
   for(int y=0;y<H_;y++){
-    u32 base=0; { int r=(int)((T>>16)&255)+((int)((B>>16)&255)-(int)((T>>16)&255))*y/H_, gg=(int)((T>>8)&255)+((int)((B>>8)&255)-(int)((T>>8)&255))*y/H_, b=(int)(T&255)+((int)(B&255)-(int)(T&255))*y/H_; base=((u32)r<<16)|((u32)gg<<8)|(u32)b; }
+    u32 base=lerp_rgb(T,B,y*256/H_);
     for(int x=0;x<W_;x++){
       u32 c=base;
       for(int k=0;k<3;k++){
-        int dx=x-g[k].cx, dy=y-g[k].cy; long d2=(long)dx*dx+(long)dy*dy, R2=(long)g[k].r*g[k].r; if(d2>=R2) continue;
-        long t=(R2-d2)*256/R2; int a=(int)((t*t>>8)*g[k].amax>>8); c=gfx_blend(c,g[k].col,a);
+        int dx=x-g[k].cx, dy=y-g[k].cy; i64 d2=(i64)dx*dx+(i64)dy*dy, R2=(i64)g[k].r*g[k].r; if(d2>=R2) continue;
+        i64 t=(R2-d2)*256/R2; c=gfx_blend(c,g[k].col,(int)((t*t>>8)*g[k].amax>>8));
       }
+      if(x<nx) for(int k=0;k<2;k++){                                      /* aurora: a soft glowing band; rays stream up out of it */
+        int d=y-yc[k][x], th= d<0? H_*(k? 18 : 24)/100 : H_*(k? 7 : 9)/100; int ad= d<0? -d : d; if(ad>=th) continue;
+        int t=(th-ad)*256/th; int a=t*t>>8;                               /* smooth falloff on both sides */
+        if(d<0){ int far=256-t; int m=256-(far*(192-ray[k][x]*3/4)>>8); a=a*m>>8; }   /* rays only away from the core: near it, an even glow */
+        a=a*(k? 110 : 140)>>8; if(a<=0) continue;
+        c=gfx_blend(c,lerp_rgb(k? c1 : c0, k? c2 : c1, x*256/W_),a);
+      }
+      { i64 dx=(x-W_/2)*256/(W_/2), dy=(y-H_/2)*256/(H_/2); int v=(int)((dx*dx+dy*dy)>>9); if(v>255) v=255; c=gfx_blend(c,0,v*90>>8); }   /* vignette */
+      { u32 h=(u32)(x*73856093u)^(u32)(y*19349663u); h^=h>>13; h*=0x5bd1e995u; int dz=(int)((h>>28)&3)-1;                      /* dither: +-1 */
+        int r=(int)((c>>16)&255)+dz, gg=(int)((c>>8)&255)+dz, b=(int)(c&255)+dz; r=r<0?0:r>255?255:r; gg=gg<0?0:gg>255?255:gg; b=b<0?0:b>255?255:b;
+        c=((u32)r<<16)|((u32)gg<<8)|(u32)b; }
       wallpaper[(u64)y*W_+x]=c;
     }
   }
+  /* the frosted-glass background: three box blurs (close to a Gaussian), r=20 */
+  if(!wp_blur) wp_blur=heap_alloc(n*4);
+  u32 *tmp=heap_alloc(n*4);
+  if(wp_blur && tmp){ const u32 *s=wallpaper; for(int p=0;p<3;p++){ blur_pass(s,tmp,W_,H_,20,0); blur_pass(tmp,wp_blur,W_,H_,20,1); s=wp_blur; } }
+  else if(wp_blur) memcpy(wp_blur,wallpaper,n*4);
+  heap_free(tmp);
 }
 void wm_dirty(void){ dirty=1; }
 void wm_app_icon(int x,int y,int sz,const char *name){ app_icon(x,y,sz,name,0); }
 void wm_shadow(int x,int y,int w,int h){ shadow(x,y,w,h); }
 static void wm_paint(void){
   int off=gfx_offscreen_begin();
-  if(!wallpaper) wallpaper_build();
+  if(!wallpaper || wp_stale){ wp_stale=0; wallpaper_build(); }
   if(wallpaper) gfx_blit_stride(0,0,gfx_w,gfx_h,wallpaper,gfx_w); else gfx_gradient(0,0,gfx_w,tb_y(),0x0E1B38,0x3E6FB0,0);
-  { const struct font *wf=ui(FS_BOLD,24); const char *t="Willows"; ui_text(wf,gfx_w-ui_width(wf,t,7)-28,tb_y()-ui_lineh(wf)-22,t,7,0x7FA2D6); }
   desktop_draw();
   for(int i=0;i<nz;i++){ struct wnd *w=get(Z[i]); if(w && !w->minimized){ int ox,oy; outer_origin(w,&ox,&oy); draw_wnd(w,ox,oy); } }
   desktop_ctx_draw();
@@ -1012,7 +1096,8 @@ static void create_console(void){
   struct wnd *w=&W[idx]; memset(w,0,sizeof *w); w->used=1; w->owner=0; w->kind=K_CONSOLE; w->proc=4;
   w->style=WS_CAPTION|WS_VISIBLE; w->exstyle=0; cpy(w->cls,"CONSOLE",24);
   mono_init(); w->x=120+20*nz; w->y=60+20*nz; w->w=CON_COLS*cell_w+4+2*FRAME; w->h=CON_ROWS*cell_h+4+FRAME+TITLE_H+FRAME;
-  settext(w,"Console"); w->visible=1; con_win=hof(w); Z[nz++]=con_win; created=1; set_focus(con_win); dirty=1;
+  settext(w,"Console"); w->visible=1; con_win=hof(w); Z[nz++]=con_win; created=1; dirty=1;
+  if(!get(g_focus)) set_focus(con_win);        /* it appears when something prints: the keyboard stays with the window being used */
 }
 void wm_console_dirty(void){
   if(!wm_on) return;
@@ -1077,9 +1162,17 @@ static void start_action(int code){
     else proc_spawn(app_name(idx));
   }
 }
+static u32 WINAPI w_MapVirtualKeyExW(u32 code, u32 type, u64 hkl);
 static void pump_input(void){
-  int vk, ch;
-  while(kb_event(&vk,&ch)){
+  int vk, ch, up;
+  while(kb_event2(&vk,&ch,&up)){
+    if(up){                                                              /* a release: WM_KEYUP (WM_SYSKEYUP for Alt) to the window with the keyboard */
+      if(start_open || desktop_has_focus()) continue;
+      u64 t=g_focus; if(!get(t)) t=top_visible(); struct wnd *tw=get(t); if(!tw || tw->kind==K_CONSOLE) continue;
+      u32 sc=w_MapVirtualKeyExW((u32)vk,4,0); int sys= vk==0x12 || (kb_vk(0x12) && !kb_vk(0x11));
+      post(t,sys? 0x105 : 0x101,vk,(i64)(0xC0000001u|((sc&0xFF)<<16)|((sc&0xE000)? 1u<<24 : 0)));
+      continue;
+    }
     if(start_open && vk==0x1B){ start_open=0; demo_open=0; dirty=1; continue; }
     if(vk==0x54 && kb_vk(0x11) && kb_vk(0x10)){ proc_spawn("terminal"); continue; }          /* Ctrl+Shift+T */
     if(desktop_key(vk,ch)) continue;
@@ -1087,7 +1180,9 @@ static void pump_input(void){
     u64 t=g_focus; if(!get(t)) t=top_visible(); if(!t) continue;
     struct wnd *tw=get(t);
     if(tw->kind==K_CONSOLE){ ci_key(vk,ch); if(ch){ if(ch==13) ch='\n'; if(ch=='\n'||ch==8||ch>=32) { kb_inject(ch); } } continue; }
-    post(t,WM_KEYDOWN,vk,1|((u64)(u16)ch<<32));                       /* the character rides along; TranslateMessage turns it into WM_CHAR like on Windows */
+    if(wm_trace()) kdbg("  [wm] key %x '%c' -> hwnd %p (%s, visible %d, pid %d, tid %x)\n",vk,ch>=32&&ch<127?ch:'.',(void*)t,tw->cls,tw->visible,tw->owner,tw->tid);
+    { u32 sc=w_MapVirtualKeyExW((u32)vk,4,0); int sys= vk==0x12 || (kb_vk(0x12) && !kb_vk(0x11));      /* Alt (not AltGr = Ctrl+Alt): WM_SYSKEYDOWN */
+      post(t,sys? 0x104 : WM_KEYDOWN,vk,(i64)(1|((sc&0xFF)<<16)|((sc&0xE000)? 1u<<24 : 0))|((i64)(u16)ch<<32)); }   /* the character rides along; TranslateMessage turns it into WM_CHAR like on Windows */
   }
   int mx=mouse_x, my=mouse_y, b=mouse_buttons&1;
   static int lb;
@@ -1239,7 +1334,8 @@ static i32 WINAPI w_PostThreadMessageA(u32 tid, u32 m, u64 wp, i64 lp){
   win32_set_last_error(1444); return 0;                                     /* ERROR_INVALID_THREAD_ID */
 }
 static i32 WINAPI w_TranslateMessage(const u8 *msg){
-  if(*(const u32*)(msg+8)==WM_KEYDOWN){ u64 lp=*(const u64*)(msg+24); u32 ch=(u32)((lp>>32)&0xFFFF); if(ch) post(*(const u64*)msg,WM_CHAR,ch,1); }
+  u32 m=*(const u32*)(msg+8);
+  if(m==WM_KEYDOWN || m==0x104){ u64 lp=*(const u64*)(msg+24); u32 ch=(u32)((lp>>32)&0xFFFF); if(ch) post(*(const u64*)msg,m==0x104? 0x106 : WM_CHAR,ch,(i64)(lp&0xFFFFFFFFu)); }   /* WM_SYSCHAR after WM_SYSKEYDOWN */
   return 1;
 }
 static i64 WINAPI w_DispatchMessageA(const u8 *msg){
