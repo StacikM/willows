@@ -613,19 +613,24 @@ static int rw(int ix, u32 lba, u32 n, void *buf, int write){
    A stick can take seconds over one write, or over emptying its own cache (a Lexar takes 2.1 s each time, whatever was written), and the
    kernel cannot do anything else while it waits: browsing froze for 2 s after every save. So writes are copied into a queue, and
    usb_write_pump(), called wherever the kernel waits for something, takes one step at a time: announce the command, send the data, read the
-   answer. Writes reach the stick in the order they were made. The stick is asked to empty its cache at most every 10 s, and before
+   answer. Writes reach the stick in the order they were made. Reads do not wait for all of them: they go in between, as soon as the one
+   under way is done, and what is still in the queue is copied over what the stick said (READ_FIRST: so long are reads preferred,
+   then the next write gets its turn). The stick is asked to empty its cache at most every 10 s, and before
    the PC is turned off (usb_disk_drain; Linux never asks sticks at all). */
 struct wq { struct wq *next; int ix; u32 lba, n; u8 data[]; };
 static struct wq *wq_head, *wq_tail; static u32 wq_bytes; static int wq_failed;
 static u8 wbuf[MSC_MAX*512] __attribute__((aligned(65536)));               /* (not "bounce": another disk may be plugged in meanwhile, and be asked its name through that) */
 static struct { int stage; struct dev *d; u32 k, tag, t, t0; } W;          /* stage: 0 nothing under way, 1 command, 2 data, 3 answer; k: sectors, 0 = emptying the cache */
-static int sync_ix=-1; static u32 sync_t;                                  /* the disk written to since its cache was last emptied, and when that was */
+#define READ_FIRST 1000
+static u32 rd_until, wq_since; static int rd_now;                          /* somebody wants to read until then; since when the first write in the queue waits; reading now: no new write */
+static int reads_first(void){ return rd_now || ((i32)(rd_until-ticks)>0 && (u32)(ticks-wq_since)<READ_FIRST); }
+static int sync_ix=-1; static u32 sync_t;                                /* the disk written to since its cache was last emptied, and when that was */
 static struct dev *disk(int ix){ struct dev *d= ix>=0 && ix<ndisks? disks[ix] : 0; return d && d->msc_ok? d : 0; }
 static void wq_pop(void){ struct wq *w=wq_head; wq_head=w->next; if(!wq_head) wq_tail=0; wq_bytes-=w->n*512; heap_free(w); }
 static void w_begin(struct dev *d, const u8 *cb, u32 k){ W.d=d; W.k=k; W.tag=msc_command(d,cb,10,k*512,0); W.t=W.t0=ticks; W.stage=1; bulk_start(d,d->bout,d->ctl+1024,31); }
 static void w_done(int ok){                                                /* the answer is in, or it went wrong: then once more, waiting for it */
   u32 ms=ticks-W.t0; static int said; if(ms>700 && said<20){ said++; kdbg("  [usb] %s took %u ms to %s\n",W.d->name,ms,W.k? "write" : "empty its cache"); }
-  W.stage=0; if(!W.k){ sync_t=ticks; return; }
+  W.stage=0; wq_since=ticks; if(!W.k){ sync_t=ticks; return; }
   struct wq *w=wq_head; if(!ok && rw(w->ix,w->lba,w->n,w->data,1)) wq_failed=1;
   sync_ix=w->ix; wq_pop();
 }
@@ -642,7 +647,7 @@ void usb_write_pump(void){
     else if(*(u32*)csw!=0x53425355 || *(u32*)(csw+4)!=W.tag || csw[12]==2){ msc_reset(d); w_done(0); }
     else w_done(!csw[12]);                                                 /* (refusing to empty the cache is fine: it has none, then) */
   }
-  if(!W.stage){ u8 cb[16]; memset(cb,0,16); struct dev *d;
+  if(!W.stage && !reads_first()){ u8 cb[16]; memset(cb,0,16); struct dev *d;
     while(wq_head && !disk(wq_head->ix)){ wq_failed=1; wq_pop(); }
     if(wq_head){ struct wq *w=wq_head; cb[0]=0x2A; cb[2]=(u8)(w->lba>>24); cb[3]=(u8)(w->lba>>16); cb[4]=(u8)(w->lba>>8); cb[5]=(u8)w->lba; cb[8]=(u8)w->n;   /* (at most 240 sectors) */
       memcpy(wbuf,w->data,w->n*512); w_begin(disk(w->ix),cb,w->n); }
@@ -653,15 +658,22 @@ u32 usb_write_queued(void){ return wq_bytes; }                             /* by
 int usb_write_busy(void){ return wq_head || W.stage; }
 int usb_write_failed(void){ int r=wq_failed; wq_failed=0; return r; }      /* since the last time this was asked */
 static void wq_wait(u32 most){ while(wq_bytes>most || (!most && W.stage)){ usb_poll(); usb_write_pump(); __asm__ volatile("pause"); } }
-void usb_disk_drain(void){ sync_t=ticks; wq_wait(0); if(sync_ix>=0){ sync_t=ticks-10000; usb_write_pump(); wq_wait(0); } }                 /* everything on the stick for good: before turning off */
+void usb_disk_drain(void){ rd_until=sync_t=ticks; wq_wait(0); if(sync_ix>=0){ sync_t=ticks-10000; usb_write_pump(); wq_wait(0); } }                 /* everything on the stick for good: before turning off */
 int usb_disks(void){ return ndisks; }
 int usb_disk_ok(int d){ return disk(d)!=0; }                              /* (0: unplugged) */
-int usb_disk_read(int d, u32 lba, u32 n, void *buf){ wq_wait(0); return rw(d,lba,n,buf,0); }
+int usb_read_ready(void){ rd_until=ticks+200; return !W.stage; }
+int usb_disk_read(int d, u32 lba, u32 n, void *buf){
+  rd_now=1; while(W.stage){ usb_poll(); usb_write_pump(); __asm__ volatile("pause"); }
+  int r=rw(d,lba,n,buf,0); rd_now=0; if(r) return r;
+  for(struct wq *w=wq_head;w;w=w->next) if(w->ix==d && w->lba<lba+n && lba<w->lba+w->n){          /* not on the stick yet */
+    u32 a= w->lba>lba? w->lba : lba, e= w->lba+w->n<lba+n? w->lba+w->n : lba+n; memcpy((u8*)buf+(u64)(a-lba)*512,w->data+(u64)(a-w->lba)*512,(u64)(e-a)*512); }
+  return 0;
+}
 int usb_disk_write(int ix, u32 lba, u32 n, const void *buf){
   const u8 *p=buf; if(!disk(ix)) return -1;
   while(n){ u32 k= n>MSC_MAX? MSC_MAX : n; wq_wait(16u<<20);                /* (more than that only when everything is saved at once) */
     struct wq *w=heap_alloc(sizeof *w+k*512); if(!w){ wq_wait(0); if(rw(ix,lba,n,(void*)p,1)) return -1; sync_ix=ix; return 0; }
-    w->next=0; w->ix=ix; w->lba=lba; w->n=k; memcpy(w->data,p,k*512); if(wq_tail) wq_tail->next=w; else wq_head=w; wq_tail=w; wq_bytes+=k*512;
+    w->next=0; w->ix=ix; w->lba=lba; w->n=k; memcpy(w->data,p,k*512); if(wq_tail) wq_tail->next=w; else { wq_head=w; wq_since=ticks; } wq_tail=w; wq_bytes+=k*512;
     p+=k*512; lba+=k; n-=k; }
   return 0;
 }

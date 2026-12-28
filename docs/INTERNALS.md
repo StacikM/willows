@@ -9,6 +9,10 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
 - Processes and threads are scheduled cooperatively inside the kernel (they switch when they wait: message loops, `Sleep`, waits on
   objects, I/O). Program code is also preempted by the timer every 10 ms (`timer_preempt` in `src/proc.c`), so a program that spins
   cannot freeze the system. Kernel code is never preempted, so the kernel needs no locks.
+- Who runs next (`schedule` in `src/proc.c`): threads that compute take turns (the "round"); a thread that waits only looks whether its
+  wait is over, so after every turn, and whenever something is woken, each waiting thread gets one look (a "sweep"). A sweep ends after
+  10 ms, because threads that keep waking each other would make it endless, and the desktop (slot 0) gets the CPU at least
+  every 20 ms, or twice as long as it last needed. `latencytest load` checks this.
 - Faults go through an IDT with a TSS; page faults and double faults use their own stack (IST1). CR0.WP is on.
 - Stacks are reserved and committed lazily (`vmem_alloc_stack` / `vmem_grow_stack`). Read-only pages of a DLL are shared between the
   processes that load it, with copy-on-write (`pe_cow_fault`).
@@ -88,8 +92,9 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
   `Downloads` are the user's folders.
 - The contents of saved files stay on the disk until a program opens them: `f->data` is 0 until `fs_load(f)`, so kernel code never uses
   it without calling that first (or `fs_data(f)`, for a pointer that is kept). Programs' reads and starts go through `fs_prepare`, which reads big files in
-  steps of 1 MB and lets the desktop run in between; files over 16 MB are read in pieces and not kept. Files nobody has used for a
-  minute leave memory again (after 5 s when RAM is short) if everything in them is saved. So a stick must stay plugged in while Willows runs.
+  steps of 1 MB and lets the desktop run in between; files over 16 MB are read in pieces and not kept. While less than a third
+  of the RAM is free, saved files nobody has used for a minute leave memory again (5 s when less than a fifth is free), the longest unused first and
+  programs and DLLs last (`fs_forget`). So a stick must stay plugged in while Willows runs.
 - Changes are saved to a data area on the boot disk (from LBA 122880, behind the partitions, to the end of the disk, at most 2 TB), folders and deletions
   included, so they survive reboots. `C:\Temp` is never saved, and a file bigger than half the area stays in RAM only. `make img`
   keeps the data area when it rebuilds the image. `src/disk.c` gives IDE disks (`src/ata.c`), SATA drives (`src/ahci.c`) and USB drives
@@ -107,8 +112,11 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
   written over: saving is switched off instead. `tools/dev/disktest.c` tests all of this with power cuts and lost writes.
 - Background saving must not freeze the desktop on a slow stick: it works in slices of about 60 ms with pauses between them, and of a
   file over 64 KB only the pieces that changed are written (`changed()`, up to 64 pieces per file). A big file in a new place is
-  written first and its record header last, so a power cut in between leaves free space there, not half a file. A `[stall]` line in
-  the log means the desktop stood still; an `[fs]` line names a save that took too long.
+  written first and its record header last, so a power cut in between leaves free space there, not half a file. An `[fs]` line
+  in the log names a save that took too long.
+- A `[stall]` line in the log means the desktop stood still for over a second (`stall_check` in `src/proc.c`). It says how long the
+  kernel waited for a disk, the longest time without a thread switch and where in the code that was (long: one call held everything up;
+  short: too many threads wanted the CPU), and which programs had the CPU.
 - Windows semantics that programs rely on: directory listings return `.` and `..`; a file deleted while open stays readable through
   its open handles; `DuplicateHandle` of a file is a counted reference; names with an alternate data stream (`file:stream`) are
   refused, as on FAT32; `GetDiskFreeSpaceEx` reports the real saved-data space.
@@ -180,6 +188,10 @@ The stick is told to empty its own cache at most every 10 seconds; turning off o
 empty (`usb_disk_drain`). A new save starts only when the previous one is on the stick, and a write that fails makes the next save write
 everything again. SATA drives work the same way with a small ring of buffers the drive reads by itself (`ahci_pump` in `src/ahci.c`),
 because a sleeping hard disk needs seconds to spin up. IDE disks are still written directly.
+
+Reads go before the writes in the queue: a read waits only for the write under way, then takes what is still queued for those sectors
+from memory (a write that has waited a second gets its turn in between). Programs wait for that in `wait_disk` (`src/fs.c`), which asks
+`disk_ready` and lets everything else run, not inside `disk_read`, where the whole system would stand still.
 
 ## Installing and updating
 `src/install.c` copies a Willows disk to another drive and `apps/winstall.c` is its window (`winstall -list` and `winstall -update` in the

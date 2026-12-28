@@ -30,8 +30,27 @@ static void rounds(const char *what, int addr){
   }
   printf("%-44s average %5lld us, worst %6lld us\n", what, (now_us() - t0) / N, worst);
 }
-int main(void){
+/* latencytest load [SECONDS]: a browser playing a video on a slow PC, as far as the scheduler can tell - many threads that compute, and pairs
+   that keep waking each other. The desktop must go on: the kernel log has a [stall] line for every second and more it stood still. */
+static volatile unsigned long long turns[10], sums[40];
+static DWORD WINAPI pair_a(void *a){ HANDLE *e = a; while(!stop){ API(kernel32, SetEvent)(e[0]); API(kernel32, WaitForSingleObject)(e[1], 1000); turns[(int)(long long)e[2]]++; } return 0; }
+static DWORD WINAPI pair_b(void *a){ HANDLE *e = a; while(!stop) if(API(kernel32, WaitForSingleObject)(e[0], 1000) == 0) API(kernel32, SetEvent)(e[1]); return 0; }
+static DWORD WINAPI compute(void *a){ volatile unsigned long long *s = a; while(!stop) (*s)++; return 0; }
+static int load(int seconds){
+  static HANDLE e[10][3];
+  for(int i = 0; i < 10; i++){ e[i][0] = API(kernel32, CreateEventA)(0, 0, 0, 0); e[i][1] = API(kernel32, CreateEventA)(0, 0, 0, 0); e[i][2] = (HANDLE)(long long)i;
+    API(kernel32, CreateThread)(0, 0, pair_a, e[i], 0, 0); API(kernel32, CreateThread)(0, 0, pair_b, e[i], 0, 0); }
+  for(int i = 0; i < 40; i++) API(kernel32, CreateThread)(0, 0, compute, (void*)&sums[i], 0, 0);
+  long long t0 = now_us(), last = t0, worst = 0;
+  while(now_us() - t0 < seconds * 1000000ll){ API(kernel32, Sleep)(10); long long t = now_us(); if(t - last > worst) worst = t - last; last = t; }
+  stop = 1; API(kernel32, Sleep)(300);
+  unsigned long long all = 0, least = ~0ull, most = 0; for(int i = 0; i < 10; i++) all += turns[i]; for(int i = 0; i < 40; i++){ if(sums[i] < least) least = sums[i]; if(sums[i] > most) most = sums[i]; }
+  printf("load: %d hand-offs a second, worst Sleep(10) %d ms, computing threads got between %d and %d %% of the most any got\n", (int)(all / (unsigned)seconds), (int)(worst / 1000), (int)(most ? least * 100 / most : 0), 100);
+  printf("latencytest: done\n"); return 0;
+}
+int main(int argc, char **argv){
   API(kernel32, QueryPerformanceFrequency)(&freq);
+  if(argc > 1 && argv[1][0] == 'l') return load(argc > 2 ? argv[2][0] - '0' : 8);
   long long t0 = now_us(); for(int i = 0; i < 50; i++) API(kernel32, Sleep)(1);
   printf("%-44s average %5lld us\n", "Sleep(1)", (now_us() - t0) / 50);
   HANDLE never = API(kernel32, CreateEventA)(0, 0, 0, 0);

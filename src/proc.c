@@ -29,9 +29,17 @@ static u32 slice_t0;
    Firefox's media pipeline, whose decoder, state machine and audio sink hand work to each other many times a second (sound came
    out with gaps, video stalled). Windows boosts a thread woken from a wait; here, anything that can end a wait sets wake_pending:
    the running program is then preempted at the next tick, the idle loop does not halt the CPU, and schedule() first gives every
-   waiting thread one turn to recheck (a "sweep") before the round goes on. */
+   waiting thread one turn to recheck (a "sweep") before the round goes on.
+   Threads that wake each other all the time (a video playing) keep a sweep going forever. The desktop and the threads that compute are not
+   waiting for anything, so they never got a turn: the desktop stood still for seconds (latencytest load). So the desktop gets the CPU
+   at least every DESK_MS (less often if it needs long itself), and the round goes on when a sweep has taken SLICE_MS. After every
+   turn in the round there is a sweep, for the waits that end by themselves (Sleep, timeouts). */
 volatile int wake_pending;
-static int sweep_end=-1;                                             /* during a sweep: the slot it started from */
+static int sweep, sweep_left, ring, in_ring;                         /* a sweep: the slot looked at last, and how many are left; the slot whose turn it was last in the round, and whether it is its turn now */
+static u32 ring_t, desk_t, desk_in, desk_ms;                         /* when the last turn in the round ended; when the desktop last had the CPU, got it, and how long it kept it */
+#define DESK_MS 20
+static u8 waits[MAXPROC+MAXTHR]; static int from_wait;               /* the thread in this slot last gave the CPU away in idle_wait(), so it only wants to look whether its wait is over
+                                                                        (not thread.c's notes of what a thread waits for: a thread that is ended in a wait leaves one behind for the next in its slot) */
 /* The freeze detector. Kernel code is never preempted, so an endless loop in it stops everything, without a word: the desktop just
    stands still. But the timer goes on, and sees that nobody called schedule() for a long time. After 5 s it logs where the kernel is;
    after FREEZE_MS it gives up: a program whose Windows call never ends is closed, as after a crash; the kernel's own loop (drivers,
@@ -44,7 +52,7 @@ void freeze_watch(int on){ alive_t=ticks; watching=on; }                /* on on
 static void freeze_check(const u64 *fr){                                 /* fr: irq0_stub's saved registers: rbp r11 r10 r9 r8 rdi rsi rdx rcx rax, rip cs rflags rsp */
   static u32 said; u32 stuck=ticks-alive_t; if(!watching || !cur || stuck<5000) return;
   int prog= cur!=&procs[0], user= fr[11]!=0x08;                          /* (user: 32-bit code, which is not preempted either) */
-  if(said!=alive_t){ said=alive_t; kdbg("  [freeze] nothing else has run for 5 s: %s is at %s%p\n",prog? cur->name : "the kernel itself",user? "" : "k",(void*)fr[10]); }
+  if(said!=alive_t){ said=alive_t; kdbg("  [freeze] nothing else has run for 5 s: %s is at %s%p%s%s\n",prog? cur->name : "the kernel itself",user? "" : "k",(void*)fr[10],disk_doing? ", waiting for the disk: " : "",disk_doing? disk_doing : ""); }
   if(user || stuck<FREEZE_MS) return;
   static struct panic_regs r; r.rip=fr[10]; r.rsp=fr[13]; r.rbp=fr[0];
   if(prog){                                                              /* (interrupts stay off here, as after a crash in a kernel function) */
@@ -53,8 +61,27 @@ static void freeze_check(const u64 *fr){                                 /* fr: 
     kdbg("\n"); alive_t=ticks; proc_terminate(0xCFFFFFFF); }               /* (the code Windows gives a program that hung) */
   watching=0; kernel_panic_regs("the kernel is stuck in a loop: nothing else has run for 40 seconds",&r);
 }
+/* Why did the desktop stand still? The main loop calls stall_check() every time round. If the last time was over a second ago, the log
+   says who had the CPU meanwhile (counted here, at every timer tick), how long the kernel waited for a disk, and the longest time without a
+   thread switch, with the place in the code: long means one call held everything up, short that too many threads wanted the CPU. */
+const char *volatile disk_doing;                                         /* disk.c: "reading" or "writing" while the kernel waits for a disk and nothing else can run */
+static struct { u32 ms[MAXPROC], disk, hold; u64 rip; int who; } st;
+static void stall_count(u64 rip){
+  int i=cur? (int)(cur-procs) : 0; u32 hold=ticks-slice_t0; st.ms[i]++; if(disk_doing) st.disk++;
+  if(hold>st.hold){ st.hold=hold; st.rip=rip; st.who=i; }
+}
+void stall_check(void){
+  static u32 seen, said, min_t, min_n, min_ms; u32 gap=ticks-seen;
+  if(seen && gap>1000){ min_n++; min_ms+=gap;
+    if(said<60){ said++; kdbg("  [stall] the desktop stood still for %u ms, until %u s after boot: waiting for the disk %u ms; longest without a switch %u ms (%s at %s%p); CPU:",
+        gap,ticks/1000,st.disk,st.hold,st.who? procs[st.who].name : "the desktop",st.rip<(u64)kernel_text_end? "k" : "",(void*)st.rip);
+      for(int k=0;k<3;k++){ int b=0; for(int i=1;i<MAXPROC;i++) if(st.ms[i]>st.ms[b]) b=i; if(!st.ms[b]) break; kdbg(" %s (%d) %u ms",b? procs[b].name : "desktop",b,st.ms[b]); st.ms[b]=0; }
+      kdbg("\n"); } }
+  if((u32)(ticks-min_t)>=60000){ if(min_n) kdbg("  [stall] in the last minute: %u times, %u ms in all (%u s after boot)\n",min_n,min_ms,ticks/1000); min_t=ticks; min_n=min_ms=0; }
+  memset(&st,0,sizeof st); seen=ticks;
+}
 void timer_preempt(u64 rip, u64 cs, const u64 *frame){
-  freeze_check(frame);
+  stall_count(rip); freeze_check(frame);
   if(cs!=0x08 || !cur || cur==&procs[0]) return;                    /* 64-bit code of a program (not WOW's 32-bit mode, not the kernel's own loop) */
   if(rip<(u64)kernel_text_end) return;                               /* inside the kernel */
   if((u32)(ticks-slice_t0)<SLICE_MS && !wake_pending) return;
@@ -68,17 +95,20 @@ static int slot_runnable(int q){
 void schedule(void){
   slice_t0=alive_t=ticks;
   const int N=MAXPROC+MAXTHR; int pos= cur_thr? MAXPROC+(int)(cur_thr-threads) : (int)(cur-procs);
-  if(wake_pending){ wake_pending=0; sweep_end=pos; }
+  waits[pos]= pos && from_wait; from_wait=0;
+  if(!pos){ desk_t=ticks; desk_ms=ticks-desk_in; if(desk_ms>50) desk_ms=50; }
+  if(in_ring || wake_pending){ if(!sweep_left) sweep=pos; sweep_left=N; wake_pending=0; if(in_ring) ring_t=ticks; in_ring=0; }               /* (woken again during a sweep: it goes on from where it is, so that everybody gets a turn) */
   int pick=-1;
-  if(sweep_end>=0){                                                  /* the next waiting thread before we come round to where the sweep began */
-    for(int k=1;k<=N;k++){ int q=(pos+k)%N; if(q==sweep_end){ sweep_end=-1; break; } if(q!=pos && slot_runnable(q) && thread_slot_waiting(q)){ pick=q; break; } }
-    if(pick<0) sweep_end=-1;
+  if(pos && (u32)(ticks-desk_t)>=(desk_ms*2>DESK_MS? desk_ms*2 : DESK_MS) && slot_runnable(0)) pick=0;
+  while(pick<0 && sweep_left && (u32)(ticks-ring_t)<SLICE_MS){       /* the next waiting thread */
+    sweep=(sweep+1)%N; sweep_left--;
+    if(sweep!=pos && slot_runnable(sweep) && waits[sweep]) pick=sweep; }
+  for(int any=0;any<2 && pick<0;any++) for(int k=1;k<=N && pick<0;k++){                    /* the round: the threads that are not waiting */
+    int q=(ring+k)%N;
+    if(!slot_runnable(q) || (!any && waits[q])) continue;
+    pick=ring=q; in_ring=1;
   }
-  for(int k=1;k<=N && pick<0;k++){
-    int q=(pos+k)%N;
-    if(!slot_runnable(q)) continue;
-    pick=q;
-  }
+  if(!pick) desk_in=ticks;
   {
     int q=pick; if(q<0) return;
     if(q==pos) return;
@@ -96,8 +126,8 @@ void schedule(void){
 void idle_wait(void){
   static u32 last;
   net_poll(); disk_pump();
-  if(procs_alive()==0 || cur==&procs[0]){ if(last==ticks && !wake_pending && sweep_end<0) __asm__ volatile("hlt"); last=ticks; }   /* (not while a woken thread waits for its turn) */
-  schedule();
+  if(procs_alive()==0 || cur==&procs[0]){ if(last==ticks && !wake_pending && !sweep_left) __asm__ volatile("hlt"); last=ticks; }   /* (not while a woken thread waits for its turn) */
+  from_wait=1; schedule();
 }
 
 void proc_main(void){

@@ -20,7 +20,6 @@ static int my_slot(void){ return cur_thr? MAXPROC+(int)(cur_thr-threads) : (int)
 #define DONE_WAITING() (w_what[my_slot()]=0)
 void thread_note_wait(const char *what, u64 arg, u64 ra){ int s=my_slot(); w_what[s]=what; w_arg[s]=arg; w_ra[s]=ra; }   /* for waits in other files */
 void thread_end_wait(void){ DONE_WAITING(); }
-int thread_slot_waiting(int slot){ return w_what[slot]!=0; }        /* (schedule(): woken threads get their turn first) */
 static void dump_stack(u64 rsp, u64 top){
   char nm[64]; int shown=0, ks=0; kdbg("      stack:");
   extern char kernel_text_end[];

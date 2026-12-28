@@ -140,8 +140,7 @@ struct proc {
 struct thread { int used, pid; u64 rsp; u64 *teb; u8 *stack; u32 tid; u8 done, suspended, zombie; u32 code; u64 fn, arg; u64 apc_fn[8], apc_arg[8]; int napc; char name[32]; };   /* name: SetThreadDescription */
 extern struct thread threads[MAXTHR]; extern struct thread *cur_thr; extern u64 *cur_teb;   /* cur_thr: 0 while a main thread runs; cur_teb: TEB of the running thread */
 void thread_kill_all(int pid); int kobj_close(u64 h); int kobj_addref(u64 h); int kobj_addref_for(u64 h, int pid); int kobj_close_for(u64 h, int pid); void kobj_proc_exit(int pid); int kobj_is_handle(u64 h); int kobj_signaled(u64 h); u32 thread_cur_tid(void);
-int thread_runnable(int i); void thread_free_zombies(void); u64 thread_main_handle(int pid); int thread_slot_waiting(int slot);
-/* proc.c: something that can end another thread's wait happened (an event set, WakeByAddress, a message posted...): that thread gets
+int thread_runnable(int i); void thread_free_zombies(void); u64 thread_main_handle(int pid);/* proc.c: something that can end another thread's wait happened (an event set, WakeByAddress, a message posted...): that thread gets
    the CPU soon instead of after the running thread's time slice */
 extern volatile int wake_pending;
 #define SCHED_WAKE() (wake_pending=1)
@@ -173,6 +172,7 @@ u64 mm_chunk_alloc(void); void mm_chunk_free(u64 phys); u64 vm_unmap2m(u64 virt)
 int vm_map_page(u64 virt, u64 phys); int vm_map_page_ro(u64 virt, u64 phys); u64 vm_page_entry(u64 virt); u64 vm_unmap_page(u64 virt);
 int pe_cow_fault(u64 addr);                                                                         /* a write to a shared image page */ u64 vmem_page_alloc(void); void vmem_page_free_phys(u64 phys);   /* 4 KB image pages */
 void proc_exit(int code) __attribute__((noreturn)); void proc_terminate(int code) __attribute__((noreturn));void proc_kill(int pid);
+extern const char *volatile disk_doing; void stall_check(void);
 extern char kernel_text_end[]; void kernel_alive(void); void freeze_watch(int on); void schedule(void); void idle_wait(void); int procs_alive(void);
 void win32_init_proc(struct proc *p, const struct pe_image *img, const char *name);
 void win32_set_context(struct proc *p); void win32_run_tls_callbacks(struct proc *p);
@@ -214,7 +214,7 @@ void ahci_init(void); void ahci_pump(void); void ahci_drain(void); void ahci_off
 u32 ahci_queued(int i); int ahci_failed(int i); int ahci_read(int i, u32 lba, u32 n, void *buf); int ahci_write(int i, u32 lba, u32 n, const void *buf);
 /* disk.c: IDE, SATA and USB disks under one numbering */
 int disk_exists(int d); int disk_next(int d); int disk_is_usb(int d); int disk_read(int d, u32 lba, u32 n, void *b); int disk_write(int d, u32 lba, u32 n, const void *b); u64 disk_sectors(int d);
-const char *disk_name(int d); const char *disk_serial(int d); u32 disk_queued(int d); int disk_busy(int d); int ahci_busy(int i); int usb_write_busy(void); int disk_write_failed(int d); void disk_pump(void); void disk_drain(void);
+const char *disk_name(int d); const char *disk_serial(int d); u32 disk_queued(int d); int disk_busy(int d); int disk_ready(int d); int ahci_busy(int i); int ahci_ready(int i); int usb_write_busy(void); int usb_read_ready(void); int disk_write_failed(int d); void disk_pump(void); void disk_drain(void);
 #define DISK_INFO_LBA 2046
 struct disk_info { u32 id; u64 built; char version[64]; }; int disk_info(int d, struct disk_info *o);
 int fs_load_disk(const char *cmdline); int fs_persistence(void); int fs_disk(void); int fs_willows_disk(int d, const char **why); u32 fs_disk_end(void); void fs_hold(int on); int fs_held(void);

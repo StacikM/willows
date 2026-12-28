@@ -10,7 +10,7 @@ int printf(const char *, ...); int putchar(int); void *calloc(unsigned long, uns
 volatile u32 ticks=1000; struct proc procs[MAXPROC]; struct proc *cur=&procs[0]; static int verbose, short_of_ram;
 void *heap_alloc(u64 n){ u64 *p=calloc(1,n+16); *p=n; return p+2; }
 void heap_free(void *p){ if(p) free((u64*)p-2); }
-u64 mm_free(void){ return short_of_ram? 1 : 90; } u64 mm_total(void){ return 100; }
+u64 mm_free(void){ return short_of_ram? 1 : 30; } u64 mm_total(void){ return 100; }
 int stricmp(const char *a, const char *b){ for(;;a++,b++){ int x=*a, y=*b; if(x>='A'&&x<='Z') x+=32; if(y>='A'&&y<='Z') y+=32; if(x!=y) return x-y; if(!x) return 0; } }
 u64 time_now(void){ return 1800000000ull+ticks/1000; }
 static void out(const char *f, margs ap){ for(;*f;f++){ if(*f!='%'){ putchar(*f); continue; } while(f[1]>='0'&&f[1]<='9') f++; switch(*++f){
@@ -24,13 +24,14 @@ int fmap_borrows(const void *d){ return 0; } int fmap_adopt(const void *d){ retu
 int pipe_is_path(const char *n){ return 0; } u64 pipe_open_client(const char *n){ return 0; }
 int ata_init(void){ return 0; } void ahci_init(void){}
 
+static u32 rnd(u32 n);
 /* ---------- the disk: only the saved-data area really exists ---------- */
 #define ROOM 100000u
 static u8 D[ROOM*512]; static u32 area=3000;                              /* sectors files may use */
 static int cut=-1, dead, failed, fail_in=-1; static u64 nwrites, nreads;   /* cut: the power goes after that many more sectors; fail_in: that write is lost */
 int disk_next(int d){ return d<0? 1 : -1; } const char *disk_name(int d){ return "pretend disk"; } u64 disk_sectors(int d){ return DATA_LBA+DATA_SECTORS; }
 int disk_info(int d, struct disk_info *o){ memset(o,0,sizeof *o); return 1; }
-u32 disk_queued(int d){ return 0; } int disk_busy(int d){ return 0; } void disk_drain(void){} int disk_write_failed(int d){ int r=failed; failed=0; return r; }
+u32 disk_queued(int d){ return 0; } int disk_busy(int d){ return 0; } int disk_ready(int d){ return rnd(3)==0; } void disk_drain(void){} int disk_write_failed(int d){ int r=failed; failed=0; return r; }
 int disk_read(int d, u32 lba, u32 n, void *b){ nreads++;
   if(lba<DATA_LBA){ u8 *m=b; memset(b,0,n*512ull); if(!lba){ m[510]=0x55; m[511]=0xAA; m[450]=0x83; *(u32*)(m+454)=2048; *(u32*)(m+458)=1000; *(u32*)(m+0x1B8)=0x574C5753; } return 0; }
   if((u64)lba-DATA_LBA+n>ROOM){ printf("FAIL: read outside the area: sector %u, %u of them\n",lba,n); exit(1); }

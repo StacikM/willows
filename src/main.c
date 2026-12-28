@@ -104,9 +104,7 @@ void kmain(u32 magic, u32 mbi_addr){
     }
     if(debug_dump_request){ debug_dump_request=0; debug_dump(); }   /* Ctrl+F12 */
     reg_service();                                                  /* registry changes go to C:\System\registry.dat */
-    { static u32 seen, said; u32 gap=ticks-seen;                    /* a freeze (something held the CPU) leaves a trace in the log */
-      if(seen && gap>1000 && said<100){ said++; kdbg("  [stall] the desktop stood still for %u ms, until %u s after boot\n",gap,ticks/1000); }
-      seen=ticks; }
+    stall_check();                                                  /* a freeze (something held the CPU) leaves a trace in the log */
     fs_service();                                                   /* deferred saving of changed files (at most every 2 s) */
     usb_service();                                                  /* USB devices plugged in or out */
     acpi_service();                                                 /* the battery */

@@ -22,14 +22,16 @@ enum { CLB=0, CLBU=1, FB=2, FBU=3, IS=4, IE=5, CMD=6, TFD=8, SIG=9, SSTS=10, SCT
 #define CR (1u<<15)
 #define IS_ERR 0x7D000000u                                                 /* task file, host bus, interface and overflow errors */
 #define RBUF 2048                                                          /* sectors per read */
-#define WBUF 512                                                           /* sectors per write buffer */
-#define NWB 8
+#define WBUF 512                                                           /* sectors per write, at most */
+#define WRING 16384                                                        /* sectors in the ring (8 MB: a time slice of a save, up to 4 MB, always fits) */
+#define NWB 512                                                            /* writes in it: a save makes many small ones */
 #define MAXPORT 8
 struct port {
   volatile u32 *r; u8 *list, *fis, *tab;                                   /* registers; command list, received answers, command table */
   int ok, ssd; u64 sectors; char name[44], serial[24];
   int busy, tries, failed, dirty; u32 t0, wrote;                           /* busy: 1 a queued write, 2 emptying the cache */
-  u8 *wb; struct { u32 lba, n; } q[NWB]; u32 head, tail;                   /* the ring: head is being written, tail is free */
+  u8 *wb; struct { u32 lba, n, at; } q[NWB]; u32 head, tail, wp;           /* the ring: write number head is under way, tail is free; at, wp: sector in wb, of a write and of the next one */
+  int rd_now; u32 rd_until, since;                                         /* reads go before queued writes, as in usb.c: reading now; somebody wants to until then; since when the first write waits */
 };
 static struct port P[MAXPORT]; static int np; static u8 *rbuf;
 
@@ -78,18 +80,19 @@ static int cmd_wait(struct port *p, const char *what, u8 op, u64 lba, u32 n, voi
 static void drop_all(struct port *p){ p->failed=1; p->busy=0; p->head=p->tail; p->dirty=0; }
 static void pump(struct port *p){
   if(p->busy){ int r=cmd_poll(p,30000); if(!r) return;
-    int was=p->busy; p->busy=0; u32 ms=ticks-p->t0; static int said; if(ms>700 && said<20){ said++; kdbg("  [ahci] %s took %u ms to %s\n",p->name,ms,was==1? "write" : "empty its cache"); }
+    int was=p->busy; p->busy=0; p->since=ticks; u32 ms=ticks-p->t0; static int said; if(ms>700 && said<20){ said++; kdbg("  [ahci] %s took %u ms to %s\n",p->name,ms,was==1? "write" : "empty its cache"); }
     if(r<0){ cmd_failed(p,was==1? "writing" : "emptying the cache",was==1? p->q[p->head%NWB].lba : 0);
       if(!p->ok){ drop_all(p); return; }
       if(was==2) p->failed=1;                                              /* (what was in the cache may be lost: everything is saved again) */
       else if(++p->tries>=3){ p->failed=1; p->tries=0; p->head++; } }
     else if(was==1){ p->tries=0; p->head++; p->dirty=1; p->wrote=ticks; } }
-  if(p->head!=p->tail){ u32 i=p->head%NWB; p->busy=1; cmd_start(p,0x35,p->q[i].lba,p->q[i].n,p->wb+i*WBUF*512,p->q[i].n*512,1); }   /* WRITE DMA EXT */
+  if(p->rd_now || ((i32)(p->rd_until-ticks)>0 && (u32)(ticks-p->since)<1000)) return;
+  if(p->head!=p->tail){ u32 i=p->head%NWB; p->busy=1; cmd_start(p,0x35,p->q[i].lba,p->q[i].n,p->wb+(u64)p->q[i].at*512,p->q[i].n*512,1); }   /* WRITE DMA EXT */
   else if(p->dirty && (u32)(ticks-p->wrote)>3000){ p->dirty=0; p->busy=2; cmd_start(p,0xEA,0,0,0,0,0); }                             /* FLUSH CACHE EXT */
 }
 static void settle(struct port *p){ while(p->ok && (p->busy || p->head!=p->tail)){ pump(p); __asm__ volatile("pause"); } }
 void ahci_pump(void){ for(int i=0;i<np;i++) if(P[i].ok && (P[i].busy || P[i].dirty || P[i].head!=P[i].tail)) pump(&P[i]); }
-void ahci_drain(void){ for(int i=0;i<np;i++){ struct port *p=&P[i]; settle(p); if(p->ok && p->dirty){ p->wrote=ticks-10000; pump(p); settle(p); } } }
+void ahci_drain(void){ for(int i=0;i<np;i++){ struct port *p=&P[i]; p->rd_until=ticks; settle(p); if(p->ok && p->dirty){ p->wrote=ticks-10000; pump(p); settle(p); } } }
 /* before the power goes: hard disks park their heads properly instead of having them snatched away from the platters */
 void ahci_off(void){ ahci_drain(); for(int i=0;i<np;i++) if(P[i].ok && !P[i].ssd) cmd_wait(&P[i],"standby",0xE0,0,0,0,0,0,5000); }
 
@@ -101,24 +104,37 @@ const char *ahci_serial(int i){ return i>=0 && i<np? P[i].serial : ""; }
 u32 ahci_queued(int i){ u32 s=0; if(ahci_ok(i)) for(u32 k=P[i].head;k!=P[i].tail;k++) s+=P[i].q[k%NWB].n*512; return s; }
 int ahci_busy(int i){ return ahci_ok(i) && (P[i].busy || P[i].head!=P[i].tail); }
 int ahci_failed(int i){ if(i<0 || i>=np) return 0; int r=P[i].failed; P[i].failed=0; return r; }       /* since the last time this was asked */
+int ahci_ready(int i){ if(!ahci_ok(i)) return 1; P[i].rd_until=ticks+200; return !P[i].busy; }
 int ahci_read(int i, u32 lba, u32 n, void *buf){
   if(!ahci_ok(i)) return -1;
   struct port *p=&P[i]; u8 *b=buf; if((u64)lba+n>p->sectors) return -1;
-  settle(p);
-  while(n){ u32 k= n>RBUF? RBUF : n; int r=-1;
-    for(int t=0;t<3 && r && p->ok;t++) r=cmd_wait(p,"reading",0x25,lba,k,rbuf,k*512,0,15000);        /* READ DMA EXT */
-    if(r) return -1;
-    memcpy(b,rbuf,(u64)k*512); b+=k*512; lba+=k; n-=k; }
+  p->rd_now=1; while(p->ok && p->busy){ pump(p); __asm__ volatile("pause"); }
+  int r=0; for(u32 at=0;at<n && !r;){ u32 k= n-at>RBUF? RBUF : n-at; r=-1;
+    for(int t=0;t<3 && r && p->ok;t++) r=cmd_wait(p,"reading",0x25,lba+at,k,rbuf,k*512,0,15000);     /* READ DMA EXT */
+    if(!r) memcpy(b+(u64)at*512,rbuf,(u64)k*512);
+    at+=k; }
+  p->rd_now=0; if(r) return -1;
+  for(u32 k=p->head;k!=p->tail;k++){ u32 s=k%NWB, wl=p->q[s].lba, we=wl+p->q[s].n; if(wl>=lba+n || lba>=we) continue;          /* what is not on the drive yet */
+    u32 a= wl>lba? wl : lba, e= we<lba+n? we : lba+n; memcpy(b+(u64)(a-lba)*512,p->wb+(u64)(p->q[s].at+(a-wl))*512,(u64)(e-a)*512); }
   return 0;
+}
+/* where the next k sectors go in the ring (each write in one piece), or -1 while it is full */
+static int ring_room(struct port *p, u32 k){
+  if(p->head==p->tail) return 0;
+  if(p->tail-p->head>=NWB) return -1;
+  u32 h=p->q[p->head%NWB].at;
+  if(p->wp>h) return p->wp+k<=WRING? (int)p->wp : k<h? 0 : -1;             /* (never up to h itself: wp==h would look empty) */
+  return p->wp+k<h? (int)p->wp : -1;
 }
 int ahci_write(int i, u32 lba, u32 n, const void *buf){
   if(!ahci_ok(i)) return -1;
   struct port *p=&P[i]; const u8 *b=buf; if((u64)lba+n>p->sectors) return -1;
-  if(!p->wb && !(p->wb=kmalloc(NWB*WBUF*512,4096))) return -1;
-  while(n){ u32 k= n>WBUF? WBUF : n;
-    while(p->ok && p->tail-p->head>=NWB){ pump(p); __asm__ volatile("pause"); }
+  if(!p->wb && !(p->wb=kmalloc(WRING*512,4096))) return -1;
+  while(n){ u32 k= n>WBUF? WBUF : n; int at;
+    while(p->ok && (at=ring_room(p,k))<0){ pump(p); __asm__ volatile("pause"); }
     if(!p->ok) return -1;
-    u32 s=p->tail%NWB; memcpy(p->wb+s*WBUF*512,b,(u64)k*512); p->q[s].lba=lba; p->q[s].n=k; p->tail++; pump(p);
+    if(p->head==p->tail) p->since=ticks;
+    u32 s=p->tail%NWB; memcpy(p->wb+(u64)at*512,b,(u64)k*512); p->q[s].lba=lba; p->q[s].n=k; p->q[s].at=(u32)at; p->wp=(u32)at+k; p->tail++; pump(p);
     b+=k*512; lba+=k; n-=k; }
   return 0;
 }

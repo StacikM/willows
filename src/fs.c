@@ -203,14 +203,15 @@ static int read_at(struct ramfile *f, u64 pos, u8 *buf, u64 n){             /* 0
   return 0;
 }
 static struct { struct ramfile *f; u8 *buf; int pid; } preps[8];           /* the files being read by fs_prepare */
-static void wait_disk(void){ for(u32 t=ticks; disk_busy(dsk) && (u32)(ticks-t)<5000;) idle_wait(); }                /* a stick may take seconds over its writes, and a read has to wait for them */
+static void wait_disk(void){ for(u32 t=ticks; !disk_ready(dsk) && (u32)(ticks-t)<30000;) idle_wait(); }              /* a stick may take seconds over a write, and a read has to wait for the one under way */
 void fs_prepare(struct ramfile *f, int whole){                              /* whole=0: for ReadFile */
   #define NEEDED (f->used && !f->data && f->size && f->disk && !f->isdir)
   if(!f || !NEEDED || !cur || cur==&procs[0]) return;
   if(f->size<=1u<<20 || (f->size>HUGE && !whole)){ wait_disk(); return; }
   int s=-1; for(u32 t=ticks;;){ int busy=0; for(int i=0;i<8;i++) if(preps[i].f==f) busy=1; if(!busy) break; if((u32)(ticks-t)>60000) return; idle_wait(); }
+  if(NEEDED) wait_disk();
   if(!NEEDED) return;
-  for(int i=0;i<8;i++) if(!preps[i].f) s=i;
+  for(int i=0;i<8;i++) if(preps[i].f==f) return; else if(!preps[i].f) s=i;
   u32 lba=f->disk, n=data_sectors(f->size); u64 size=f->size; u8 *b= s>=0? heap_alloc((u64)n*512) : 0; if(!b) return;
   preps[s].f=f; preps[s].buf=b; preps[s].pid=cur->pid; int ok=1;
   for(u32 at=0;at<n && ok;){ u32 k=n-at>2048? 2048 : n-at; ok=!dk_read(lba+at,k,b+(u64)at*512); at+=k; if(at<n && ok){ idle_wait(); wait_disk(); ok= NEEDED && f->disk==lba && f->size==size; } }
@@ -218,13 +219,21 @@ void fs_prepare(struct ramfile *f, int whole){                              /* w
 }
 void fs_proc_exit(int pid){ for(int i=0;i<8;i++) if(preps[i].f && preps[i].pid==pid){ heap_free(preps[i].buf); preps[i].f=0; } }
 static int saved_ok(const struct ramfile *f);
-/* The main loop: files that are on the disk as they are in memory, and that nobody has used for a minute (5 s when RAM is short), leave memory */
+/* The main loop: while less than a third of the RAM is free, files that are on the disk as they are in memory leave memory, the one that nobody
+   has used for the longest time first - at least a minute (5 s when RAM is really short). Programs and DLLs count as used four times
+   as recently: LibreWolf's xul.dll (160 MB) is needed again for every new tab, and takes a stick 5 s. */
 static void fs_forget(void){
   static u32 last; if((u32)(ticks-last)<1000 || disk_busy(dsk)) return; last=ticks;
-  int low=mm_free()<mm_total()/5; u32 idle= low? 5000 : 60000; u64 sum=0;
-  for(int i=0;i<top;i++){ struct ramfile *f=&files[i];
-    if(!f->used || !f->heapd || f->pin || f->dirty || !f->part || f->parts || !f->disk || f->size<(low? 1u : 32768u) || (u32)(ticks-f->used_t)<idle || !saved_ok(f) || fmap_borrows(f->data)) continue;
-    sum+=f->cap; drop_data(f); }
+  u64 sum=0, total=mm_total();
+  for(int n=0;n<64;n++){ u64 left=mm_free(); if(left>=total/3) break;
+    int low=left<total/5; u32 idle= low? 5000 : 60000, most=0; struct ramfile *b=0;
+    for(int i=0;i<top;i++){ struct ramfile *f=&files[i]; u32 age=ticks-f->used_t;
+      if(!f->used || !f->heapd || !f->data || f->pin || f->dirty || !f->part || f->parts || !f->disk || f->size<(low? 1u : 32768u) || age<idle) continue;
+      if(f->size>1 && f->data[0]=='M' && f->data[1]=='Z') age/=4;
+      if((b && age<=most) || !saved_ok(f) || fmap_borrows(f->data)) continue;
+      b=f; most=age; }
+    if(!b) break;
+    sum+=b->cap; drop_data(b); }
   if(sum>>23) kdbg("  [fs] %u MB of files not in use left memory\n",(u32)(sum>>20));
 }
 /* a file bigger than half of the saved-data area stays in RAM only (it would otherwise make every save fail and so lose all the other saved files and settings) */
@@ -410,7 +419,8 @@ static int place_or_move(const char *name, struct ramfile *f, int kind, u64 size
   if(!r){ if(trim()) return -1; r=make_room(need); }
   if(!r && stale_helps(need)){ kdbg("  [fs] the disk is full: old versions of files make room for the new ones\n"); if(free_stale(1)) return -1; r=make_room(need); } kdbg("  [fs] the disk is nearly full: moving files together took %u ms, %s\n",ticks-t,r>0? "there is room" : "no room");
   if(r>0) r=place(name,f,kind,size); else if(!r) r=1;
-  if(r>0) kprintf("fs: no room on the disk for %s (%u MB)\n",name? name : f->name,(u32)(size>>20));
+  if(r>0){ kprintf("fs: no room on the disk for %s (%u MB)\n",name? name : f->name,(u32)(size>>20));
+    for(int k=0;k<nlay;k++) if(lay[k].stale && lay[k].f==f && f && put_head(lay[k].lba,f->name,lay[k].kind,lay[k].size,lay[k].alloc)) return -1; }      /* the old version stays, under the name the file has now */
   return r;
 }
 static int fs_sync(void){
@@ -468,7 +478,7 @@ void fs_service(void){
   if(!disk_ok || held) return;
   if(disk_write_failed(dsk)){ kdbg("  [fs!] %s did not take a write: everything is saved again\n",disk_name(dsk)); write_again(); save_wanted=1; }
   fs_forget();
-  if(!save_wanted || (u32)(ticks-last_save)<(save_more? 60u : 2000u) || disk_queued(dsk)) return;                                       /* (the last save is still on its way to the disk) */
+  if(!save_wanted || (u32)(ticks-last_save)<(save_more? 60u : 2000u) || disk_busy(dsk)) return;                                     /* (the last save is still on its way to the disk) */
   u32 t=ticks; save_wanted=0; sliced=1; slice_end=ticks+60; int r=fs_sync(); sliced=0; last_save=ticks;
   if(!r && save_more) save_wanted=1; else save_more=0;
   if(last_save-t>400) kdbg("  [fs] a save held everything up for %u ms (%u KB)\n",last_save-t,put_sectors/2);
@@ -610,11 +620,12 @@ static void *WINAPI c_fopen(const char *path, const char *mode){
   return alloc_open(f,w,mode[0]=='a');
 }
 static int WINAPI c_fclose(void *fp){ if(!fs_is_file(fp)) return -1; close_kfile(fp); return 0; }
-static u64 WINAPI c_fread(void *buf, u64 sz, u64 n, void *fp){
+static u64 file_read(void *buf, u64 sz, u64 n, void *fp){
   if(!fs_is_file(fp)||!sz) return 0; struct kfile *k=fp;
   u64 want=sz*n, have=k->pos<k->f->size? k->f->size-k->pos : 0; if(want>have) want=have;
   if(want && read_at(k->f,k->pos,buf,want)){ win32_set_last_error(1117); return 0; } k->pos+=want; return want/sz;      /* ERROR_IO_DEVICE */
 }
+static u64 WINAPI c_fread(void *buf, u64 sz, u64 n, void *fp){ if(fs_is_file(fp) && ((struct kfile*)fp)->used) fs_prepare(((struct kfile*)fp)->f,0); return file_read(buf,sz,n,fp); }      /* (the program may have to wait here) */
 static u64 WINAPI c_fwrite(const void *buf, u64 sz, u64 n, void *fp){
   if(!fs_is_file(fp)){ const char *b=buf; for(u64 i=0;i<sz*n;i++) kputc(b[i]); return n; }
   struct kfile *k=fp; if(!k->canwrite) return 0;
@@ -659,7 +670,7 @@ extern void win32_set_last_error(u32 e);
 int fs_is_handle(u64 h){ return h>=H_FILE && h<H_FILE+MAXOPEN && opens[h-H_FILE].used; }
 void fs_hseek(u64 h, u64 pos){ if(fs_is_handle(h)) opens[h-H_FILE].pos=pos; }        /* the position of an OVERLAPPED transfer */
 void fs_hprepare(u64 h, int whole){ if(fs_is_handle(h)) fs_prepare(opens[h-H_FILE].f,whole); }        /* ReadFile and WriteFile, first of all: here the program may have to wait */
-int fs_hread(u64 h, void *buf, u32 n, u32 *got){ struct kfile *k=&opens[h-H_FILE]; int some= n && k->pos<k->f->size && !k->f->isdir; u64 r=c_fread(buf,1,n,k); if(got) *got=(u32)r; return r || !some; }   /* (nothing at the end is fine, nothing before it is an error) */
+int fs_hread(u64 h, void *buf, u32 n, u32 *got){ struct kfile *k=&opens[h-H_FILE]; int some= n && k->pos<k->f->size && !k->f->isdir; u64 r=file_read(buf,1,n,k); if(got) *got=(u32)r; return r || !some; }   /* (nothing at the end is fine, nothing before it is an error) */
 int fs_hwrite(u64 h, const void *buf, u32 n, u32 *wr){ u64 r=c_fwrite(buf,1,n,&opens[h-H_FILE]); if(wr) *wr=(u32)r; return r==n; }
 int fs_hclose(u64 h){
   struct kfile *k=&opens[h-H_FILE]; if(--k->refs>0) return 1;                    /* a DuplicateHandle copy is still open */

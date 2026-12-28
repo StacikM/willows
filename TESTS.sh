@@ -278,6 +278,31 @@ else
   else fail "slow USB stick: files missing after the shutdown" "see $S3"; fi
 fi
 
+# ---- the desktop under load, three machines at once: many busy threads (latencytest load: nobody may wait long, and everybody gets a
+#      share of the CPU), and files read from a slow disk (a write takes a second) while others are still being written to it: the
+#      desktop goes on and the copies are right, on a USB stick and on a SATA drive ----
+echo "Under load"
+LOAD=build/dev/testdata-load; rm -rf "$LOAD"; mkdir -p "$LOAD/Documents"; for n in 1 2 3; do head -c 1500000 /dev/urandom >"$LOAD/Documents/big$n.bin"; done
+loadvm(){ v=$1 p=$2; shift 2; mkdir -p "build/dev/vm-$v"; mv build/dev/test.img "build/dev/vm-$v/test.img"
+  ( PC=$p VM=$v timeout 200 python3 tools/dev/drive.py --reuse "$@" >>"$OUT/drive-$v.log" 2>&1; echo $? >"$OUT/off-$v"; cp "build/dev/vm-$v/serial.txt" "$OUT/serial-$v.txt"
+    python3 tools/dev/datafs.py "build/dev/vm-$v/test.img" extract "$OUT/disk-$v" >/dev/null 2>&1; rm -f "build/dev/vm-$v/test.img"; : >"$OUT/done-$v" ) & }   # loadvm VM PC STEPS: takes the test disk just made
+stood(){ sed '1,/desktop after/d' "$OUT/serial-$1.txt" | grep -q '\[stall\]\|held everything up\|\[freeze'; }
+mk "sleep 2" "latencytest load 8 > /Documents/load.txt" "shutdown" && loadvm load "" off:90
+copies(){ rm -f build/dev/test.img; TESTDATA=$LOAD tools/dev/mktest.sh "sleep 4" "cp /Documents/big1.bin /Documents/copy1.bin" "sleep 4" "cp /Documents/big2.bin /Documents/copy2.bin" "sleep 4" "cp /Documents/big3.bin /Documents/copy3.bin" "shutdown" >>"$OUT/mktest.log" 2>&1; }
+slow="usb sata"; [ -z "$ovmf" ] && slow=sata
+for d in $slow; do case $d in usb) dev=stick pc=modern ;; *) dev=sata0 pc=sata ;; esac
+  if copies; then loadvm slow$d $pc 'until:desktop after:60' "mon:block_set_io_throttle $dev 0 0 0 0 0 1" off:120; else fail "making the slow $d disk" "see $OUT/mktest.log"; fi; done
+for v in load $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+l=$(grep '^load:' "$OUT/disk-load/Documents/load.txt" 2>/dev/null); w=$(echo "$l" | sed -n 's/.*Sleep(10) \([0-9]*\) ms.*/\1/p'); share=$(echo "$l" | sed -n 's/.*between \([0-9]*\) and.*/\1/p')
+if [ -z "$l" ]; then fail "busy threads" "no report: see $OUT/serial-load.txt"
+elif stood load; then fail "busy threads: the desktop stood still" "see $OUT/serial-load.txt"
+elif [ "$w" -le 200 ] && [ "$share" -ge 25 ]; then pass "60 busy threads: the desktop goes on, everybody gets a turn (worst Sleep(10) $w ms)"; else fail "busy threads" "$l"; fi
+for d in $slow; do s="$OUT/serial-slow$d.txt" c="$OUT/disk-slow$d/Documents"; same=1; for n in 1 2 3; do cmp -s "$LOAD/Documents/big$n.bin" "$c/copy$n.bin" || same=0; done
+  if ! grep -q 'took [0-9]* ms to \(write\|empty\)' "$s"; then fail "reading from a slow disk ($d)" "the disk was not slow in this run, so nothing was tested: see $s"
+  elif stood slow$d; then fail "slow disk ($d): the desktop stood still" "see $s"
+  elif [ "$(cat "$OUT/off-slow$d")" = 0 ] && [ $same = 1 ]; then pass "files are read while a slow disk still writes others, the desktop goes on ($d)"
+  else fail "slow disk ($d): wrong copies, or it did not turn off" "see $s and $c"; fi; done
+
 echo "Installing and updating"
 if [ -z "$INSTALL" ]; then skip "installing (OVMF is not installed)"
 else
