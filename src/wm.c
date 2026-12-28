@@ -779,8 +779,7 @@ static int tb_windows(u64 *out){                                  /* top-level v
    the right. Tiles shrink if many windows would make the dock reach the tray. */
 #define DOCK_H 54
 #define DOCK_T 50
-#define TRAY_BAT 78                                               /* the battery's part of the tray, on PCs that have one */
-static int tray_w(void){ return 104+(net_up()? 128 : 0)+(battery.present? TRAY_BAT : 0); }
+static int tray_w(void);
 static int dock_tile(int n){ int room=(int)gfx_w-2*(tray_w()+28)-16-10; int t=room/(n+1); return t>DOCK_T? DOCK_T : t<30? 30 : t; }
 static int dock_w(int n){ int t=dock_tile(n); return 8+t+(n? 10+n*t : 0)+8; }
 static int dock_x(int n){ return ((int)gfx_w-dock_w(n))/2; }
@@ -826,6 +825,7 @@ static void tooltip(int cx,int by,const char *s){                    /* a small 
   if(x<6) x=6; if(x+w>(int)gfx_w-6) x=(int)gfx_w-6-w;
   shadow(x,by-h,w,h); panel(x,by-h,w,h,9,190); ui_text(f,x+12,by-h+6,s,k,0xF3F4F6);
 }
+#include "tray.inc"
 static void draw_taskbar(void){
   u64 ws[16]; int n=tb_windows(ws);
   int t=dock_tile(n), H=DOCK_H, by=dock_y(), bx=dock_x(n), bw=dock_w(n);
@@ -848,9 +848,8 @@ static void draw_taskbar(void){
     }
     if(tip) tooltip(tipx,by-8,tip);
   } else if(hover_tb==-2 && !start_open) tooltip(sx+t/2,by-8,"Start");
-  /* the tray pill: network, clock and date */
-  int tw=tray_w(), tx=(int)gfx_w-12-tw;
-  gfx_shadow(tx,by,tw,H,18,22,90,6); panel(tx,by,tw,H,18,140);
+  /* the tray pill: network and volume (tray.inc), battery, clock and date */
+  int tw=tray_w(), tx=(int)gfx_w-12-tw; draw_tray(by,H);
   char clk[8]; clock_text(clk); int y2,mo,d,h,mi,s,wd; unix_to_civil(time_now(),&y2,&mo,&d,&h,&mi,&s,&wd);
   static const char *const mon[12]={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
   static const char *const wdn[7]={"Sun","Mon","Tue","Wed","Thu","Fri","Sat"};
@@ -858,10 +857,6 @@ static void draw_taskbar(void){
   const struct font *cf=ui(FS_BOLD,15), *df=ui(FS_REGULAR,11);
   int cx=tx+tw-14-88, ch=ui_lineh(cf)+ui_lineh(df), cy=by+(H-ch)/2;
   ui_text(cf,cx+(88-ui_width(cf,clk,5))/2,cy,clk,5,0xF9FAFB); ui_text(df,cx+(88-ui_width(df,date,dn))/2,cy+ui_lineh(cf),date,dn,0xA5B4CB);
-  if(net_up()){ char ip[20]; net_ip_str(net_ip(),ip); int l=strlen(ip); const struct font *nf=ui(FS_REGULAR,12); int nx=tx+16;
-    gfx_round_rect_alpha(nx-2,by+H/2-7,14,14,7,0x22C55E,60); gfx_round_rect(nx+2,by+H/2-3,6,6,3,0x4ADE80);   /* a glowing green dot */
-    ui_text(nf,nx+20,by+(H-ui_lineh(nf))/2,ip,l,0xD1D5DB);
-    gfx_rect_alpha(cx-8-(battery.present? TRAY_BAT : 0),by+14,1,H-28,0xFFFFFF,40); }
   if(battery.present){                                                  /* a battery that fills up, a bolt while charging, and the percentage */
     int p=battery.percent, x=cx-TRAY_BAT+4, y=by+H/2-6; char t[8]; int n= p<0? ksnprintf(t,sizeof t,"?") : ksnprintf(t,sizeof t,"%d%%",p); const struct font *bf=ui(FS_REGULAR,12);
     u32 c= p>=0 && p<=10 && !battery.charging? 0xF87171 : p>=0 && p<=20 && !battery.charging? 0xFBBF24 : 0x4ADE80;
@@ -1011,7 +1006,7 @@ static void wm_paint(void){
   desktop_ctx_draw();
   { int p=(int)(ticks-start_t0)*256/200; if(p>256) p=256; if(p<0) p=0; int q=256-p; int ease=256-(int)((long)q*q*q>>16);   /* ease-out cubic */
     menu_dy= start_open? (256-ease)*(menu_h()+16)/256 : 0; }
-  draw_start_menu(); draw_taskbar();
+  draw_start_menu(); draw_taskbar(); draw_tray_popups();
   if(off) gfx_present();
 }
 
@@ -1182,6 +1177,7 @@ static u32 WINAPI w_MapVirtualKeyExW(u32 code, u32 type, u64 hkl);
 static void pump_input(void){
   int vk, ch, up;
   while(kb_event2(&vk,&ch,&up)){
+    if(vk>=0xAD && vk<=0xAF){ if(!up) volume_key(vk); continue; }        /* the volume keys work everywhere */
     if(up){                                                              /* a release: WM_KEYUP (WM_SYSKEYUP for Alt) to the window with the keyboard */
       if(start_open || desktop_has_focus()) continue;
       u64 t=g_focus; if(!get(t)) t=top_visible(); struct wnd *tw=get(t); if(!tw || tw->kind==K_CONSOLE) continue;
@@ -1191,8 +1187,9 @@ static void pump_input(void){
     }
     if(start_open && vk==0x1B){ start_open=0; demo_open=0; dirty=1; continue; }
     if(vk==0x54 && kb_vk(0x11) && kb_vk(0x10)){ proc_spawn("terminal"); continue; }          /* Ctrl+Shift+T */
+    if(tray_key(vk,ch)) continue;
     if(desktop_key(vk,ch)) continue;
-    if(desktop_has_focus()) continue;                                  /* the desktop has the keyboard: typing goes nowhere */
+    if(desktop_has_focus()) continue;                                 /* the desktop has the keyboard: typing goes nowhere */
     u64 t=g_focus; if(!get(t)) t=top_visible(); if(!t) continue;
     struct wnd *tw=get(t);
     if(tw->kind==K_CONSOLE){ ci_key(vk,ch); if(ch){ if(ch==13) ch='\n'; if(ch=='\n'||ch==8||ch>=32) { kb_inject(ch); } } continue; }
@@ -1203,9 +1200,13 @@ static void pump_input(void){
   int mx=mouse_x, my=mouse_y, b=mouse_buttons&1;
   static int lb;
   if(start_open){ menu_build(); int it=start_item_at(mx,my); if(it!=start_hover){ start_hover=it; dirty=1; } }
+  int over_tray= tray_open? tray_ui(0,mx,my) : T_NONE;                    /* the tray's panel lies over everything */
+  if(tray_open && over_tray!=tray_hover){ tray_hover=over_tray; dirty=1; }
+  if(tray_drag){ static int lx=-1; if(!b) tray_drag=0, dirty=1; else if(mx!=lx) tray_slide(mx); lx=mx; }
+  if(mouse_wheel && (over_tray!=T_NONE || in_tray(mx,my))){ int d=mouse_wheel; mouse_wheel=0; tray_wheel(over_tray,d); }
   desktop_hover(mx,my);
   { static int lrb; static u64 rtarget; int rb=(mouse_buttons>>1)&1;      /* right button: the desktop's context menu, or the program's window */
-    if(rb && !lrb && my<tb_y() && !start_open){ int part=0,ax=0,ay=0; u64 h=hit(mx,my,&part,&ax,&ay);
+    if(rb && !lrb && my<tb_y() && !start_open && !tray_open){ int part=0,ax=0,ay=0; u64 h=hit(mx,my,&part,&ax,&ay);
       if(!h){ if(g_focus) set_focus(0); desktop_rclick(mx,my); }
       else { struct wnd *w=get(h); rtarget=0; if(w && part==0 && w->owner!=0){ int cx,cy; client_origin(w,&cx,&cy); rtarget=h; post(h,0x204,2,((i64)((my-cy)&0xFFFF)<<16)|((mx-cx)&0xFFFF)); } } }   /* WM_RBUTTONDOWN */
     if(!rb && lrb && get(rtarget)){ struct wnd *w=get(rtarget); int cx,cy; client_origin(w,&cx,&cy);
@@ -1214,12 +1215,12 @@ static void pump_input(void){
     lrb=rb; }
   { int nt=-1; u64 nw=0; int np=0;                                      /* hover state for taskbar and caption buttons */
     if(my>=tb_y()){ nt= in_start_btn(mx,my)? -2 : tb_button_at(mx,my); }
-    else if(!(start_open && start_item_at(mx,my)>=0)){ int part=0,ax=0,ay=0; u64 hh=hit(mx,my,&part,&ax,&ay); if(hh && part>=2){ nw=hh; np=part; } }
+    else if(!(start_open && start_item_at(mx,my)>=0) && over_tray==T_NONE){ int part=0,ax=0,ay=0; u64 hh=hit(mx,my,&part,&ax,&ay); if(hh && part>=2){ nw=hh; np=part; } }
     if(nt!=hover_tb || nw!=hover_win || np!=hover_part){ hover_tb=nt; hover_win=nw; hover_part=np; dirty=1; } }
   { static int lmx=-1, lmy=-1; static u64 last_win;                  /* WM_MOUSEMOVE to the window under (or capturing) the pointer */
     if(mx!=lmx||my!=lmy){
       lmx=mx; lmy=my; u64 target=g_capture; int part=0,ax=0,ay=0;
-      if(my>=tb_y() || (start_open && start_item_at(mx,my)>=0)) target=0;
+      if(my>=tb_y() || (start_open && start_item_at(mx,my)>=0) || (!target && over_tray!=T_NONE)) target=0;
       else if(!target) target=hit(mx,my,&part,&ax,&ay);
       if(target!=last_win){ gfx_cursor_shape(0); last_win=target; }
       if(g_track_leave && g_track_leave!=target){ if(get(g_track_leave)) post(g_track_leave,0x2A3,0,0); g_track_leave=0; }   /* TrackMouseEvent(TME_LEAVE): WM_MOUSELEAVE */
@@ -1235,11 +1236,13 @@ static void pump_input(void){
   if(b && !was){                                                      /* button down */
     int handled=0;
     if(desktop_ctx_open()){ handled=desktop_ctx_click(mx,my); }
+    else if(tray_open) handled=tray_click(mx,my);
     else if(start_open){
       menu_build(); int it=start_item_at(mx,my); dirty=1;
       if(it==100){ demo_open=!demo_open; handled=1; }                 /* toggles the side panel, menu stays open */
       else { start_open=0; demo_open=0; if(it>=0){ handled=1; start_action(it); } else if(in_start_btn(mx,my) || my>=tb_y()) handled=1; }   /* closing click is consumed on the taskbar */
     } else if(in_start_btn(mx,my)){ start_open=1; start_t0=ticks; demo_open=0; start_hover=-1; dirty=1; handled=1; }
+    else if(in_tray(mx,my)){ tray_toggle(); handled=1; }
     else if(my>=tb_y()){
       int bi=tb_button_at(mx,my);
       if(bi>=0){ u64 ws[16]; int n=tb_windows(ws); if(bi<n){ struct wnd *tw=get(ws[bi]); if(tw->minimized) restore_and_focus(ws[bi]); else if(ws[bi]==top_visible()) minimize(tw); else restore_and_focus(ws[bi]); } }
@@ -1273,7 +1276,7 @@ void wm_post_msg(u64 hwnd,u32 msg,u64 wp,i64 lp){ post(hwnd,msg,wp,lp); }
 void wm_service(void){
   if(!wm_on) return;
   static u32 blink, clk_sec;
-  pump_input(); timers_service(); ws_async_poll();
+  pump_input(); timers_service(); ws_async_poll(); tray_service();
   struct wnd *f=get(g_focus);
   if(((ticks/500)&1)!=blink && f && (f->kind==K_EDIT||f->kind==K_CONSOLE)){ blink=(ticks/500)&1; dirty=1; }
   if(ticks/1000!=clk_sec){ clk_sec=ticks/1000; dirty=dirty||0; char c[8]; static char last[8]; clock_text(c); if(strcmp(c,last)){ memcpy(last,c,8); dirty=1; } }

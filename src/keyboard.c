@@ -81,7 +81,8 @@ void keyboard_scancode(u8 sc){
   if(e){ switch(sc){ case 0x38: altgr=!up; break; case 0x48: code=0x26; break; case 0x4B: code=0x25; break; case 0x4D: code=0x27; break;
                      case 0x50: code=0x28; break; case 0x1D: code=0x11; break;
                      case 0x47: code=0x24; break; case 0x4F: code=0x23; break; case 0x53: code=0x2E; break;
-                     case 0x49: code=0x21; break; case 0x51: code=0x22; break; } }
+                     case 0x49: code=0x21; break; case 0x51: code=0x22; break;
+                     case 0x20: code=0xAD; break; case 0x2E: code=0xAE; break; case 0x30: code=0xAF; break; } }       /* mute, volume down, up */
   else if(sc==0x2A||sc==0x36){ shift=!up; code=0x10; }
   else if(sc==0x1D){ ctrl=!up; code=0x11; }
   else if(sc==0x38){ code=0x12; }                                          /* (left) Alt */

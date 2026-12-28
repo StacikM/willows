@@ -807,7 +807,69 @@ static int WINAPI p_WillowsWifiConnect(const char *name, const char *pass){ if(!
 static int WINAPI p_WillowsWifiForget(int file){ return wifi_forget(file); }
 static int WINAPI p_WillowsWifiAuto(void){ return wifi_auto(); }
 static int WINAPI p_WillowsWifiStatus(u8 *name, int *chan, int *signal){ return name && chan && signal? wifi_status(name,chan,signal) : 0; }
+
+/* ---- the desktop's Wi-Fi list (tray.inc). Looking around and connecting take seconds, and the desktop must not wait: it leaves a
+   request here, and "wificon -job" carries it out as a program of its own. The password stays in the kernel, off any command line ---- */
+struct wifi_ui wifi_ui;
+static struct { int kind; char name[33], pass[64]; int stored; } ask;
+static int pretend(void){ static int p=-1; if(p<0){ struct ramfile *f=fs_find("/System/wifi-pretend.cfg"); p= f && !f->isdir; } return p; }   /* tests: three networks that do not exist (password: "password") */
+int wifi_present(void){ static int p=-1; u32 s; if(p<0) p= pretend() || found || find(&s); return p; }
+static int net_usable(const struct wifi_bss *b){ return !(b->caps&0x10) || ((b->akm&1) && (b->pairwise&2) && (b->group==1 || b->group==2) && b->mfp<2); }    /* as pick() */
+static void ui_state(void){                                              /* the connected and the remembered network */
+  if(pretend() || !found) return;
+  struct wifi_ui *u=&wifi_ui; int c, s; u8 nm[32]; int n=wifi_status(nm,&c,&s);
+  if(!N.ssid_len && busy_pid<0) cfg_load();
+  u->linked_len=(u8)n; if(n) memcpy(u->linked,nm,32);
+  u->known_len= N.ssid_len && fs_find(CFG)? N.ssid_len : 0; if(u->known_len) memcpy(u->known,N.ssid,32);
+}
+static void ui_list(void){                                               /* one line per name: its strongest access point */
+  struct wifi_ui *u=&wifi_ui; int n=0;
+  for(int i=0;i<nbss && n<WIFI_UI_MAX;i++){ const struct wifi_bss *b=&bss[i]; if(!b->ssid_len || !b->ssid[0]) continue;
+    int k=0; while(k<n && (u->net[k].len!=b->ssid_len || memcmp(u->net[k].name,b->ssid,b->ssid_len))) k++;
+    if(k<n){ if(net_usable(b)) u->net[k].usable=1; continue; }
+    memcpy(u->net[n].name,b->ssid,32); u->net[n].len=b->ssid_len; u->net[n].signal=b->signal; u->net[n].locked=(b->caps&0x10)!=0; u->net[n].usable=(u8)net_usable(b); n++; }
+  u->n=n;
+}
+static void pretend_job(int kind){
+  static const struct { const char *n; int s; u8 l, u; } t[3]={{"Pretend Home",-48,1,1},{"Pretend Cafe",-63,0,1},{"Pretend WPA3",-79,1,0}}; struct wifi_ui *u=&wifi_ui;
+  for(u32 t0=ticks;(u32)(ticks-t0)<700;) idle_wait();
+  if(kind==WIFI_SCAN) for(u->n=0;u->n<3;u->n++){ int i=u->n, l=(int)strlen(t[i].n); memcpy(u->net[i].name,t[i].n,(u64)l); u->net[i].len=(u8)l; u->net[i].signal=t[i].s; u->net[i].locked=t[i].l; u->net[i].usable=t[i].u; }
+  else if(kind==WIFI_JOIN){ int l=(int)strlen(ask.name), home=!strcmp(ask.name,t[0].n);
+    if(home && !ask.stored && strcmp(ask.pass,"password")) ksnprintf(u->err,sizeof u->err,"the access point does not accept the password");
+    else { u->linked_len=u->known_len=(u8)l; memcpy(u->linked,ask.name,(u64)l); memcpy(u->known,ask.name,(u64)l); } }
+  else { u->linked_len=0; if(kind==WIFI_FORGET) u->known_len=0; }
+  kdbg("  [wifi] pretend job %d: %s\n",kind,u->err[0]? u->err : "done");
+}
+void wifi_ui_ask(int kind, const u8 *name, int n, const char *pass){     /* pass: 0 = the remembered network, with its stored key */
+  if(wifi_ui.busy || n>32) return;
+  memset(&ask,0,sizeof ask); ask.kind=kind; if(name) memcpy(ask.name,name,(u64)n); ask.stored=!pass;
+  if(pass) for(int i=0;i<63 && pass[i];i++) ask.pass[i]=pass[i];
+  wifi_ui.busy=kind; wifi_ui.err[0]=0; wifi_ui.since=ticks; wifi_ui.seq++;
+  int pid=proc_spawn_cmd("wificon","wificon -job"); wifi_ui.pid=pid;
+  if(pid<=0){ wifi_ui.busy=0; ksnprintf(wifi_ui.err,sizeof wifi_ui.err,"wificon could not be started"); memset(&ask,0,sizeof ask); }
+}
+void wifi_ui_poll(void){                                                 /* from the desktop: what changed by itself (connected at boot, lost, the program was closed) */
+  static u32 t; if((u32)(ticks-t)<500) return;
+  t=ticks; if(wifi_ui.busy && !alive(wifi_ui.pid)){ wifi_ui.busy=0; wifi_ui.seq++; memset(&ask,0,sizeof ask); }
+  int l=wifi_ui.linked_len, k=wifi_ui.known_len; if(!wifi_ui.busy) ui_state(); if(l!=wifi_ui.linked_len || k!=wifi_ui.known_len) wifi_ui.seq++;
+}
+static int WINAPI p_WillowsWifiJob(void){
+  int kind=ask.kind, ok=1; if(!kind || !wifi_ui.busy) return 0;
+  if(pretend()) pretend_job(kind);
+  else {
+    if(kind==WIFI_SCAN){ static struct wifi_bss none[1]; ok=wifi_scan(none,0)>=0; if(ok) ui_list(); }
+    else if(kind==WIFI_JOIN && !ask.stored) ok=wifi_connect((const u8 *)ask.name,(u32)strlen(ask.name),ask.pass);
+    else if(kind==WIFI_JOIN){ wanted=0; ok=take(); if(ok){ ok=cfg_load() && connect(1); busy_pid=-1; } wanted=1; }
+    else ok=wifi_forget(kind==WIFI_FORGET);
+    if(!ok) ksnprintf(wifi_ui.err,sizeof wifi_ui.err,"%s",msg);
+    ui_state();
+  }
+  memset(&ask,0,sizeof ask); wifi_ui.busy=0; wifi_ui.seq++;
+  if(wanted) proc_spawn_cmd("wificon","wificon -auto");                   /* (ends at once when one is running already) */
+  return ok;
+}
 const struct export wifi_exports[]={ {"kernel32","WillowsWifiScan",(void *)p_WillowsWifiScan}, {"kernel32","WillowsWifiError",(void *)p_WillowsWifiError}, {"kernel32","WillowsWifiConnect",(void *)p_WillowsWifiConnect},
-  {"kernel32","WillowsWifiForget",(void *)p_WillowsWifiForget}, {"kernel32","WillowsWifiAuto",(void *)p_WillowsWifiAuto}, {"kernel32","WillowsWifiStatus",(void *)p_WillowsWifiStatus} };
+  {"kernel32","WillowsWifiForget",(void *)p_WillowsWifiForget}, {"kernel32","WillowsWifiAuto",(void *)p_WillowsWifiAuto}, {"kernel32","WillowsWifiStatus",(void *)p_WillowsWifiStatus},
+  {"kernel32","WillowsWifiJob",(void *)p_WillowsWifiJob} };
 const unsigned wifi_nexports=sizeof wifi_exports/sizeof *wifi_exports;
 #endif

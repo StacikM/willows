@@ -73,6 +73,7 @@ void kmain(u32 magic, u32 mbi_addr){
   usb_init();                                                     /* USB keyboards, mice and disks (the stick Willows booted from) */
   splash_step("Setting up sound...",18);
   hda_init();                                                     /* sound (HD Audio) */
+  backlight_init();                                               /* a laptop screen's brightness */
   splash_step("Looking for your files...",20);
   if(fs_load_disk()) kputs("Disk: saved files enabled (changes are written to the boot disk)\n");
   else kputs("Disk: no Willows disk found: files and settings stay in RAM and are lost at shutdown\n");

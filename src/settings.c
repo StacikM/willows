@@ -9,6 +9,7 @@ const char *settings_get(const char *k){ for(int i=0;i<nset;i++) if(ieq(set[i].k
 static void apply(const char *k, const char *v){
   if(ieq(k,"layout")) kb_set_layout(ieq(v,"azerty")||ieq(v,"fr") ? 1 : 0);
   else if(ieq(k,"theme")){ int t=0; for(const char *p=v;*p>='0'&&*p<='9';p++) t=t*10+(*p-'0'); wm_set_theme(t); }
+  else if(ieq(k,"volume")){ int t=0; for(const char *p=v;*p>='0'&&*p<='9'&&t<=100;p++) t=t*10+(*p-'0'); audio_master= t>100? 100 : t; }
 }
 static void store(const char *k, const char *v){
   int i=0; for(;i<nset;i++) if(ieq(set[i].k,k)) break;

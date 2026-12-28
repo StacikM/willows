@@ -51,6 +51,12 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
   `_BIF`, `_PSR`, every 10 s from the System process's loop. It includes an embedded controller driver (polled; the ACPI interrupt
   stays masked). PCs whose tables mention no battery (PNP0C0A) are left alone: uACPI is not started and ACPI mode stays off. Once
   ACPI mode is on, the power button is watched too and shuts Willows down properly. The tray and `GetSystemPowerStatus` show `battery`.
+- Screen brightness: `src/backlight.c` sets the backlight's duty in the chipset registers of Intel graphics (8 to 200 series, as
+  Linux's i915 does); other laptops go through ACPI (`_BCL`, `_BCM`, `_BQC` in `src/acpi.c`). ACPI also reports the brightness keys
+  (Notify 0x86 and 0x87). It is not saved. Not tried on real hardware yet.
+- The tray's panel (`src/tray.inc`, part of `wm.c`): volume (`audio_master` in the mixer, saved as `volume` in `settings.cfg`),
+  brightness and the Wi-Fi list. One function, `tray_ui`, both draws the panel and says what is at a point. Wi-Fi requests take
+  seconds, so `wifi_ui_ask` leaves them for a program of its own, `wificon -job`; `wifi_ui` holds the list and the result.
 
 - Laptop touchpads on the PS/2 port (`src/touchpad.c`): Synaptics and Elan pads are switched from pretending to be a mouse to reporting
   finger positions, which become pointer movement with acceleration, taps, tap and drag, two-finger scrolling (the page follows the

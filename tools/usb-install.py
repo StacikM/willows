@@ -5,11 +5,13 @@ Lists the USB drives plugged into this computer (never internal disks, never the
 shows what is on it, asks you to type its name to confirm, writes the image (default willows.img; build it with make img) and
 reads it back to check every byte. Writing erases the stick. Only the used part of the image is written: the system
 partitions and the saved files, not the empty rest of the 4 GB data area, so a stick takes about a minute instead of ten.
-The stick then boots BIOS and UEFI PCs (turn Secure Boot off) and Willows saves its files on it.
+A stick that already has Willows can be updated instead: only the system is written (60 MB), and the files, settings and Wi-Fi
+network saved on the stick stay; the image's own saved files are then not copied. The stick then boots BIOS and UEFI PCs (turn Secure Boot off) and Willows saves its files on it.
 
 Options:  --list           only list the USB drives
           --yes DEVICE     no questions (scripts): write to DEVICE, which must still pass every check
           --to-file PATH   write to a file instead of a drive (for testing; no root needed)
+          --erase          replace the files saved on the stick too (--yes and --to-file keep them otherwise)
           --allow-big      allow drives over 300 GB (refused by default: those are usually backup or system drives)
 Writing to a drive needs root: the tool runs dd and cmp with sudo, which asks for your password."""
 import json, os, re, struct, subprocess, sys
@@ -35,6 +37,19 @@ def image_info(path):
         used = struct.unpack_from("<I", hdr, 12)[0] * 512     # sectors in use, header included
     end = DATA_LBA * 512 + max(used, 512)                        # (an image with no saved files: still write the empty header sector)
     return min(end, size), used
+
+def stick_files(img, target, to_file):
+    """bytes of saved files on a stick that already has Willows with the same layout, or None. Only reads the stick"""
+    if FAKE and not os.path.isfile(target): return None            # (a test's drive list may name a file as the drive)
+    sudo = [] if to_file or FAKE or os.geteuid() == 0 else ["sudo"]
+    def sector(path, lba, pre):
+        r = subprocess.run(pre + ["dd", f"if={path}", "bs=512", f"skip={lba}", "count=1", "status=none"], stdout=subprocess.PIPE)
+        if r.returncode: die(f"{path} could not be read, so nothing was written")     # never take "unreadable" for "empty"
+        return r.stdout
+    mbr, hdr = sector(target, 0, sudo), sector(target, DATA_LBA, sudo)
+    if len(mbr) < 512 or len(hdr) < 512 or mbr[0x1B8:] != sector(img, 0, [])[0x1B8:]: return None    # the disk ID and the partition table
+    if hdr[:4] != b"WLFS" or struct.unpack_from("<I", hdr, 4)[0] not in (1, 2, 3): return None
+    return struct.unpack_from("<I", hdr, 12)[0] * 512
 
 # Test mode: USB_INSTALL_FAKE=file.json (lsblk -J output) replaces the real drive list, and nothing is ever written to a drive.
 FAKE = os.environ.get("USB_INSTALL_FAKE")
@@ -99,7 +114,7 @@ def main():
     def opt(name):
         if name in a: i = a.index(name); v = a[i + 1] if i + 1 < len(a) else die(f"{name} needs a value"); del a[i:i + 2]; return v
     global allow_big
-    listonly, allow_big = "--list" in a, "--allow-big" in a; a = [x for x in a if x not in ("--list", "--allow-big")]
+    listonly, allow_big, erase = "--list" in a, "--allow-big" in a, "--erase" in a; a = [x for x in a if x not in ("--list", "--allow-big", "--erase")]
     yes, to_file = opt("--yes"), opt("--to-file")
     img = a[0] if a else "willows.img"
     if not os.path.isfile(img): die(f"no {img}: build it first with: make img")
@@ -108,6 +123,8 @@ def main():
     print(f"Image: {img} ({gb(need)} disk, {nbytes / 1e6:.0f} MB to write, {saved / 1e6:.0f} MB of saved files)")
     if to_file:
         if os.path.exists(to_file) and not os.path.isfile(to_file): die("--to-file must be a regular file")
+        kept = None if erase or not os.path.exists(to_file) else stick_files(img, to_file, True)
+        if kept is not None: print(f"Keeping {kept / 1e6:.0f} MB of files saved on it"); nbytes = DATA_LBA * 512
         with open(to_file, "ab") as f: f.truncate(max(need, os.path.getsize(to_file)))   # a fresh "stick" of the right size (sparse)
         write(img, to_file, nbytes, True); print(f"Done: {to_file}"); return
     ds = drives()
@@ -127,7 +144,15 @@ def main():
             if not d: print(f"There is no drive {ascii(s)} in the list. Type its number, for example {ds.index(ok[0]) + 1}.")
     why = check(d, need)
     if why: die(f"{d['path']} can't be used: {why}")
-    if not yes:
+    kept = None if erase else stick_files(img, d["path"], False)
+    if kept is not None:
+        print(f"\nThis stick already has Willows, with {kept / 1e6:.0f} MB of files saved on it (settings, Wi-Fi, downloads).")
+        if not yes:
+            s = ask("Update Willows and keep those files? (Enter = yes, erase = start over with the files from this PC, c = cancel): ").lower()
+            if s == "erase": kept = None
+            elif s not in ("", "y", "yes"): print("Cancelled: nothing was written."); return
+    if kept is not None: nbytes = DATA_LBA * 512
+    elif not yes:
         print(f"\nEVERYTHING on {d['path']} ({gb(d['size'])} {d['model']}) will be erased:")
         for p in d["parts"] or ["(no partitions)"]: print(f"  {p}")
         name = os.path.basename(d["path"])

@@ -17,7 +17,7 @@ desktop (taskbar, Start menu, file manager, terminal, text editor, settings) and
 |---|---|
 | **LibreWolf / Firefox** | Runs with its usual multi-process setup: HTTPS sites, YouTube pages, extensions (uBlock Origin), downloads with a save dialog, menus and its own title bar. Needs about 6 GB of RAM. Video playback does not work yet. |
 | **Classic Win32 programs** | PuTTY's real configuration dialog and terminal; dialog-based and GDI programs; console programs. |
-| **Desktop** | Taskbar with program icons, Start menu, desktop icons, file manager with search and list/grid views, terminal with pipes and redirection, Notes, Settings (US and French AZERTY keyboards, wallpaper themes). |
+| **Desktop** | Taskbar with program icons, Start menu, a panel with the volume, the screen's brightness and the Wi-Fi networks (brightness: Intel laptops of about 2013 to 2018 or through ACPI; not tried on a real one yet), desktop icons, file manager with search and list/grid views, terminal with pipes and redirection, Notes, Settings (US and French AZERTY keyboards, wallpaper themes). |
 | **Files** | `C:\` file system saved to the boot disk (up to 4 GB: an IDE disk or the USB stick Willows booted from), with the Windows behaviour programs rely on. |
 | **PCs** | Boots on BIOS and UEFI PCs from a USB stick; USB keyboards, mice, touchpads (as a mouse) and hubs (xHCI) or PS/2 ones; a laptop's battery level (ACPI; works on an Acer Aspire E 15). |
 | **Network** | Intel e1000 and Realtek RTL8168 (new, not tried on a real card yet), IPv4 (DHCP, DNS, TCP, UDP, ICMP), Winsock 2, TLS 1.2 with verified certificates, WinINet. |
@@ -53,7 +53,8 @@ Other targets: `make iso` (a BIOS-bootable `willows.iso`), `make run-c SRC=examp
 `make usb` lists only USB drives, never the computer's internal disks, and refuses the drive Linux runs from, drives that are
 too small, and drives over 300 GB (usually backup drives; `--allow-big` overrides). Before erasing it shows what is on the stick
 and asks you to type its name. It writes only the used part of the image (about a minute) and reads it back to check it.
-Writing **erases the stick**. Then boot the PC from the stick (usually F12, F11 or F8 at power-on), with **Secure Boot turned off** in the firmware settings.
+Writing **erases the stick**, except when it already has Willows: then `make usb` offers to update it and keep the files, settings and
+Wi-Fi network saved on it. Then boot the PC from the stick (usually F12, F11 or F8 at power-on), with **Secure Boot turned off** in the firmware settings.
 Willows saves your files on the stick itself. It never writes to the PC's own disks: it saves only to a disk that has Willows'
 partition layout and disk ID (the stick), and other disks are left alone even when it can see them. What works on real hardware: the
 desktop on the firmware's framebuffer, USB and PS/2 keyboards and mice, saving to the stick, power off and restart. The network
@@ -61,7 +62,7 @@ needs a cable and an Intel e1000-family or Realtek RTL8168/8111 port, or a Qualc
 only been tested on a pretend chip so far, so to be safe download LibreWolf in QEMU first (`getlibrewolf`), then write the image to
 the stick. Programs load from the stick into RAM at boot, so a big saved-data area makes booting slower.
 
-For Wi-Fi, type `wifi` in the Terminal to see the networks, then `wifi connect NAME`; it asks for the password. The network is
+For Wi-Fi, click the icons at the bottom right and pick a network (or, in the Terminal, `wifi` and `wifi connect NAME`). The network is
 remembered on the stick (`C:\System\wifi.cfg`, with a key that opens that network, so do not share that file); `wifi forget` removes it.
 
 If a keyboard, touchpad or something else does not work, open **Start → System log** (the mouse is enough): it shows what Willows

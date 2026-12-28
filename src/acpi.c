@@ -2,6 +2,7 @@
 #include <uacpi/tables.h>
 #include <uacpi/acpi.h>
 #include <uacpi/opregion.h>
+#include <uacpi/notify.h>
 #include <uacpi/resources.h>
 #include <uacpi/utilities.h>
 #include "kernel.h"
@@ -168,6 +169,31 @@ static void battery_poll(void){
   battery=b;
 }
 
+/* ---- the screen's brightness, on laptops whose graphics chip backlight.c does not know: a display output with _BCL (the levels it
+   has), _BCM (choose one) and _BQC (which one it is). The desktop only leaves its wish here: firmware code runs in acpi_service ---- */
+static uacpi_namespace_node *lcd; static u32 lvl[64]; static int nlvl, lcd_now=-1; static volatile int lcd_want=-1;
+static uacpi_iteration_decision lcd_found(void *u, uacpi_namespace_node *n, uacpi_u32 d){
+  (void)u;(void)d; u32 v[66]; int k; if(memcmp(uacpi_namespace_node_name(n).text,"_BCL",4)) return UACPI_ITERATION_DECISION_CONTINUE;
+  uacpi_namespace_node *p=uacpi_namespace_node_parent(n), *m; if(uacpi_namespace_node_find(p,"_BCM",&m)!=UACPI_STATUS_OK || (k=pack(p,"_BCL",v,66))<4) return UACPI_ITERATION_DECISION_CONTINUE;
+  nlvl=0; for(int i=2;i<k;i++) if(v[i]<=100) lvl[nlvl++]=v[i];           /* (the first two: what the firmware likes on mains and on battery) */
+  if(nlvl<2) return UACPI_ITERATION_DECISION_CONTINUE;
+  uacpi_u64 q; lcd=p; lcd_now= uacpi_eval_simple_integer(p,"_BQC",&q)==UACPI_STATUS_OK && q<=100? (int)q : (int)v[1]<=100? (int)v[1] : 100;
+  kdbg("  [acpi] screen brightness: %d levels, now %d\n",nlvl,lcd_now); return UACPI_ITERATION_DECISION_BREAK;
+}
+int acpi_backlight_get(void){ return !lcd? -1 : lcd_want>=0? lcd_want : lcd_now<1? 1 : lcd_now; }
+void acpi_backlight_set(int p){ if(lcd) lcd_want=p; }
+static void lcd_apply(void){
+  int w=lcd_want; if(!lcd || w<0) return;
+  u32 best=lvl[0]; for(int i=1;i<nlvl;i++){ int a=(int)lvl[i]-w, b=(int)best-w; if((a<0? -a : a)<(b<0? -b : b)) best=lvl[i]; }
+  uacpi_object *o=uacpi_object_create_integer(best); if(o){ uacpi_object_array a={&o,1}; uacpi_status r=uacpi_execute(lcd,"_BCM",&a); uacpi_object_unref(o);
+    static int said; if(said++<3) kdbg("  [acpi] screen brightness %u: %s\n",best,uacpi_status_to_string(r)); }
+  lcd_now=w; if(lcd_want==w) lcd_want=-1;
+}
+static uacpi_status notified(uacpi_handle c, uacpi_namespace_node *n, uacpi_u64 v){          /* the firmware's news: brightness keys (0x86 brighter, 0x87 darker); the battery is polled anyway */
+  (void)c; if(v==0x86 || v==0x87) tray_brightness_key(v==0x86? 1 : -1);
+  static int said; if(said++<20) kdbg("  [acpi] %.4s reports %x\n",uacpi_namespace_node_name(n).text,(u32)v); return UACPI_STATUS_OK;
+}
+
 /* ---- start and polling ---- */
 static int mentions_battery(void){                                      /* the ID PNP0C0A in the firmware's code, as a compressed ID or as text */
   static const char *const sigs[2]={ACPI_DSDT_SIGNATURE,ACPI_SSDT_SIGNATURE}; int hit=0;
@@ -192,12 +218,16 @@ static int acpi_start(void){
   if(r==UACPI_STATUS_OK){ uacpi_find_devices("PNP0C09",ec_found,0); at="initialize"; r=uacpi_namespace_initialize(); }
   if(r!=UACPI_STATUS_OK){ kdbg("  [acpi!] %s: %s: no battery display\n",at,uacpi_status_to_string(r)); return -1; }
   uacpi_find_devices("PNP0C0A",bat_found,0); uacpi_find_devices("ACPI0003",ac_found,0);
+  uacpi_install_notify_handler(uacpi_namespace_root(),notified,0);
+  if(backlight_get()<0) uacpi_namespace_for_each_child(uacpi_namespace_root(),lcd_found,0,UACPI_OBJECT_METHOD_BIT,UACPI_MAX_DEPTH_ANY,0);
   kdbg("  [acpi] ready in %u ms: %d battery slot(s)%s\n",(u32)(ticks-t),nbat,ac_node? ", power supply" : "");
   return nbat? 0 : -1;
 }
 void acpi_service(void){
   static int state; static u32 next, next_ev;                           /* state: 0 not started, 1 running, -1 nothing to do */
-  if(state<0 || (i32)(ticks-next_ev)<0) return;
+  if(state<0) return;
+  if(state>0) lcd_apply();
+  if((i32)(ticks-next_ev)<0) return;
   if(!state){ if(ticks<3000) return; state=-1; state= acpi_start()? -1 : 1; if(state<0 && !pm1_sts) return; state=1; next=ticks; }   /* once the desktop is up */
   next_ev=ticks+250;
   if(pm1_sts){ u16 s; __asm__ volatile("inw %1,%0":"=a"(s):"Nd"(pm1_sts)); if(s!=0xFFFF && (s&0x100)){ kdbg("  [acpi] power button\n"); power_off(); } }

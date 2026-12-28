@@ -47,6 +47,9 @@ u32 klog_read(char *buf, u32 n);                                  /* the kernel 
 /* acpi.c: the battery, read through the firmware's ACPI code */
 struct battery { int present, percent, charging, ac; };           /* percent: -1 unknown; ac: 1 on mains power, 0 not, -1 unknown */
 extern struct battery battery; void acpi_service(void);           /* acpi_service: called by the main loop */
+/* backlight.c: the brightness of a laptop's screen, 1..100, or -1: cannot be changed here. The acpi_ ones: through the firmware (acpi.c) */
+void backlight_init(void); int backlight_get(void); void backlight_set(int p); int acpi_backlight_get(void); void acpi_backlight_set(int p);
+void tray_brightness_key(int dir);                                /* wm.c: a brightness key was pressed (some only report it through ACPI) */
 /* splash.c: the boot screen */
 extern int splash_on; void splash_start(void); void splash_step(const char *text, int pct); void willow_logo(int x,int y,int s,u32 c1,u32 c2);
 /* gfx.c: linear framebuffer (0xRRGGBB colours) */
@@ -81,6 +84,7 @@ void hda_init(void); int hda_present(void); u32 hda_ring_bytes(void); u8 *hda_ri
 void audio_tick(void); int audio_open(int rate, int ch, int bits, int flt, u64 cap); u64 audio_write(int k, const void *data, u64 n);
 int audio_clip(int k, const void *data, u64 n, int loop); u64 audio_played(int k); u64 audio_queued(int k); u64 audio_space(int k);
 void audio_pause(int k, int p); void audio_volume(int k, u32 l, u32 r); void audio_flush(int k); void audio_close(int k);
+extern volatile int audio_master, audio_muted;                    /* the volume of everything, 0..100 */
 void audio_proc_exit(int pid); void winmm_proc_exit(int pid);
 /* usb.c: xHCI USB controllers - keyboards, mice and hubs, and USB storage as the saved-files disk */
 void usb_init(void); void usb_poll(void); void usb_service(void); int usb_disks(void);
@@ -222,6 +226,11 @@ struct wifi_bss { u8 bssid[6], ssid_len, channel, ssid[32]; u16 caps, interval; 
 int wifi_parse_bss(const u8 *frame, u32 len, struct wifi_bss *out);
 int wifi_scan(struct wifi_bss *out, int max); const char *wifi_error(void); void wifi_poll(void); void wifi_off(void);
 int wifi_link(void); int wifi_send(const void *frame, u32 len); const u8 *wifi_rx(u32 *len); void wifi_rx_done(void); void wifi_mac(u8 out[6]); void wifi_boot(void);
+/* the desktop's Wi-Fi list: wifi_ui_ask starts one of these in the background, busy says which is going on, seq changes with everything */
+enum { WIFI_SCAN=1, WIFI_JOIN, WIFI_LEAVE, WIFI_FORGET };
+#define WIFI_UI_MAX 32
+struct wifi_ui { int busy, pid, n; u32 since, seq; char err[160]; u8 linked[32], known[32], linked_len, known_len; struct { u8 name[32], len, locked, usable; i32 signal; } net[WIFI_UI_MAX]; };
+extern struct wifi_ui wifi_ui; int wifi_status(u8 name[32], int *chan, int *signal); int wifi_present(void); void wifi_ui_ask(int kind, const u8 *name, int n, const char *pass); void wifi_ui_poll(void);
 /* the WPA2 key exchange: messages read by src/rust/src/wifi.rs (the same layouts), arithmetic in wpa.c */
 struct wpa_key { u16 info, data_off, data_len, total; u8 replay[8], nonce[32], mic[16]; };
 struct wpa_data { u8 gtk[32], gtk_len, gtk_idx, have_rsn, akm, pairwise, group, mfp, pad; };

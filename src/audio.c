@@ -46,12 +46,14 @@ static int next_frame(struct stream *s, int *l, int *r){
   while(s->phase>=0x10000 && s->wr-s->rd>=(u64)s->fsz){ s->phase-=0x10000; s->rd+=s->fsz; }
   return 1;
 }
+volatile int audio_master=70, audio_muted;                           /* the tray's volume, 0..100: squared, because ears hear loudness that way */
 static void mix(u32 nframes, i16 *out){                              /* out: interleaved stereo, or 0 (no card: consume only) */
+  int gain= audio_muted? 0 : audio_master*audio_master*65536/10000;
   for(u32 i=0;i<nframes;i++){
     int L=0, Rr=0;
     for(int k=0;k<NS;k++){ struct stream *s=&S[k]; if(!s->used || s->paused) continue;
       int l,r; if(next_frame(s,&l,&r)){ L+=(int)(((i64)l*s->vol_l)>>16); Rr+=(int)(((i64)r*s->vol_r)>>16); } }
-    if(out){ if(L>32767) L=32767; if(L<-32768) L=-32768; if(Rr>32767) Rr=32767; if(Rr<-32768) Rr=-32768; out[2*i]=(i16)L; out[2*i+1]=(i16)Rr; }
+    if(out){ L=(int)(((i64)L*gain)>>16); Rr=(int)(((i64)Rr*gain)>>16); if(L>32767) L=32767; if(L<-32768) L=-32768; if(Rr>32767) Rr=32767; if(Rr<-32768) Rr=-32768; out[2*i]=(i16)L; out[2*i+1]=(i16)Rr; }
   }
   frames_out+=nframes;
 }

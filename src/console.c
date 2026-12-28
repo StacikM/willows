@@ -121,6 +121,7 @@ static void WINAPI vfmt(putfn put, void *cx, const char *f, margs ap0){
     if(*f=='-'){ left=1; f++; }
     if(*f=='0'){ pad='0'; f++; }
     while(*f>='0'&&*f<='9') w=w*10+(*f++-'0');
+    int prec=-1; if(*f=='.'){ f++; prec=0; while(*f>='0'&&*f<='9') prec=prec*10+(*f++-'0'); }       /* %.3s: at most 3 characters (numbers ignore it) */
     for(;;){                                   /* length modifiers: ll, I64, z, j, t are 64-bit; l, h are 32-bit */
       if(*f=='l'&&f[1]=='l'){ wide=1; f+=2; }
       else if(*f=='l'||*f=='h'){ f++; }
@@ -141,7 +142,7 @@ static void WINAPI vfmt(putfn put, void *cx, const char *f, margs ap0){
         char rev[24]; for(int k=0;k<n;k++) rev[k]=tmp[n-1-k];
         pad_out(put,cx,rev,n,w,left,pad); break; }
       case 'c': { char c=(char)NEXT(); pad_out(put,cx,&c,1,w,left,' '); break; }
-      case 's': { const char *t=(const char*)NEXT(); if(!t) t="(null)"; pad_out(put,cx,t,strlen(t),w,left,' '); break; }
+      case 's': { const char *t=(const char*)NEXT(); if(!t) t="(null)"; int l=0; while((prec<0 || l<prec) && t[l]) l++; pad_out(put,cx,t,l,w,left,' '); break; }
       case '%': put('%',cx); break;
       case 0: return;
       default: put('%',cx); put(*f,cx);

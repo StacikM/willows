@@ -167,6 +167,23 @@ if mk "sleep 1"; then
   if grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-laptop.txt"; then fail "no crash on the laptop" "see $OUT/serial-laptop.txt"; else pass "no crash on the laptop"; fi
 fi
 
+# ---- the tray's panel on the same laptop: a Wi-Fi network from a pretend list (System\wifi-pretend.cfg; the real driver is wifitest's),
+#      first with a wrong password, the brightness through ACPI (its key, then the slider) and the volume key, saved for the next start ----
+echo "Tray panel"
+TRAY=build/dev/testdata-tray; rm -rf "$TRAY"; mkdir -p "$TRAY/System"; echo on > "$TRAY/System/wifi-pretend.cfg"; rm -f build/dev/test.img
+if TESTDATA=$TRAY tools/dev/mktest.sh "sleep 1" >>"$OUT/mktest.log" 2>&1; then
+  QEMU_EXTRA="-acpitable file=$PWD/tools/dev/battery.aml" boot 'until:screen brightness:40' wait1 at1220,686 mb1 wait0.2 mb0 'until:pretend job 1. done:10' wait0.5 \
+    at1050,520 mb1 wait0.2 mb0 wait0.5 typewrongpass ret 'until:job 2. the access point:10' wait0.5 typepassword ret 'until:job 2. done:10' wait0.5 shot1 \
+    'until:LCDP reports 86:15' wait0.5 at1000,394 mb1 wait0.3 mb0 wait0.5 esc volumeup wait3 mon:system_powerdown off:20
+  T="$OUT/serial-tray.txt"; cp build/dev/serial.txt "$T"; cp build/dev/1.png "$OUT/tray.png" 2>/dev/null
+  python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk-tray" >/dev/null 2>&1
+  if grep -q 'job 2: the access point does not accept' "$T" && grep -q 'job 2: done' "$T"; then pass "Wi-Fi list: a wrong password is reported, the right one connects ($OUT/tray.png)"; else fail "Wi-Fi list" "see $T"; fi
+  if grep -q 'screen brightness 70: no error' "$T" && [ "$(grep -c 'screen brightness [0-9]*: no error' "$T")" -ge 2 ]; then pass "brightness key and slider"; else fail "brightness" "see $T"; fi
+  if grep -q '^volume=75' "$OUT/disk-tray/System/settings.cfg" 2>/dev/null; then pass "the volume key works and the volume is saved"; else fail "volume" "see $OUT/disk-tray/System/settings.cfg"; fi
+  if grep -aq 'wrongpass' "$T"; then fail "Wi-Fi passwords stay out of the log" "see $T"; else pass "Wi-Fi passwords stay out of the log"; fi
+  if grep -q 'CPU exception\|\*\*\* PANIC' "$T"; then fail "no crash in the tray" "see $T"; else pass "no crash in the tray"; fi
+else fail "making the tray test disk" "see $OUT/mktest.log"; fi
+
 # ---- a PC like current ones: UEFI firmware, no PS/2 controller, keyboard, mouse and the boot disk on USB (xHCI). Two boots of
 #      the USB stick: typed text and fstest's files must be saved to it; the second boot has the keyboard and mouse behind a hub ----
 echo "Modern PC (UEFI, USB only)"
