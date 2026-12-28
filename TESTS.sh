@@ -152,12 +152,15 @@ PY
 else fail "making the sound test disk" "see $OUT/mktest.log"; fi
 
 # ---- a laptop: a pretend battery (tools/dev/battery.asl: 64 %, then charging) with an embedded controller that never answers. The
-#      Start menu's System log (with the mouse only) saves the kernel log, and the power button turns the PC off ----
+#      Start menu's System log (with the mouse only) saves the kernel log, and the power button turns the PC off. The keyboard's and
+#      mouse's interrupts are cut off first (masked in the 8259s, which needs QEMU's own instead of KVM's): both must keep working ----
 echo "Laptop"
 if mk "sleep 1"; then
-  QEMU_EXTRA="-acpitable file=$PWD/tools/dev/battery.aml" boot 'until:acpi. battery 0:40' wait1 at610,686 mb1 wait0.3 mb0 wait1 at495,524 mb1 wait0.3 mb0 wait4 shot1 mon:system_powerdown off:20; off=$?
+  QEMU_EXTRA="-machine kernel-irqchip=split -acpitable file=$PWD/tools/dev/battery.aml" boot 'until:acpi. battery 0:40' wait1 'mon:o /b 0x21 0xfa' 'mon:o /b 0xa1 0xff' \
+    'typeecho typed without interrupts > /Documents/ps2.txt' ret wait1 at610,686 mb1 wait0.3 mb0 wait1 at495,524 mb1 wait0.3 mb0 wait4 shot1 mon:system_powerdown off:20; off=$?
   cp build/dev/serial.txt "$OUT/serial-laptop.txt"; cp build/dev/1.png "$OUT/laptop.png" 2>/dev/null
   python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk-laptop" >/dev/null 2>&1; l="$OUT/disk-laptop/Documents/system-log.txt"
+  if grep -q 'interrupt was missed' "$OUT/serial-laptop.txt" && grep -q 'typed without interrupts' "$OUT/disk-laptop/Documents/ps2.txt" 2>/dev/null; then pass "PS/2 keyboard and mouse survive missed interrupts"; else fail "PS/2 keyboard and mouse after a missed interrupt" "see $OUT/serial-laptop.txt"; fi
   if grep -q 'battery 0: state 1, 3200 left of 5000' "$OUT/serial-laptop.txt"; then pass "battery read through ACPI ($OUT/laptop.png)"; else fail "battery" "see $OUT/serial-laptop.txt"; fi
   if grep -aq '^Willows ' "$l" 2>/dev/null && grep -aq 'battery 0: state 1' "$l"; then pass "System log (dmesg) shows and saves the kernel log"; else fail "System log" "no kernel log in $l"; fi
   if [ $off = 0 ] && grep -q 'acpi. power button' "$OUT/serial-laptop.txt"; then pass "the power button shuts down"; else fail "power button" "see $OUT/serial-laptop.txt"; fi

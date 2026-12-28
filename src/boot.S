@@ -424,8 +424,8 @@ irq0_stub:
     pop %rcx
     pop %rax
     iretq
-IRQ irq1_stub, keyboard_irq, 0
-IRQ irq12_stub, mouse_irq, 1
+IRQ irq1_stub, ps2_irq, 0
+IRQ irq12_stub, ps2_irq, 1
 /* spurious IRQ 7 and the local APIC's spurious vector: no end-of-interrupt; spurious IRQ 15: only the first 8259 saw a request */
 .global irq_spurious_stub, irq_spurious15_stub
 irq_spurious_stub:

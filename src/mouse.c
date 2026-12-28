@@ -44,8 +44,7 @@ static int mouse_setup(void){
   outb(0xA1, inb(0xA1)&~0x10);                        /* IRQ12 */
   present=1; return 1;
 }
-void mouse_irq(void){
-  u8 b=inb(0x60);
+void mouse_byte(u8 b){                                /* from the controller's interrupt (keyboard.c) */
   if(touchpad){ tp_byte(b); return; }
   if(ticks-pk_at>100) idx=0;                          /* a byte got lost: a pause always ends a packet */
   pk_at=ticks;

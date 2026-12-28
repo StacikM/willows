@@ -81,7 +81,7 @@ void klog_service(void){
 }
 void klog_write(void){                                  /* (also at shutdown, power.c: what happened after the last of those) */
   klog_save=0; if(!fs_persistence()) return;
-  usb_log_state(); nic_log_state(); hda_log_state(); tp_log_state();
+  usb_log_state(); nic_log_state(); hda_log_state(); ps2_log_state(); tp_log_state();
   u32 len=klog_read(0,0); char *b=heap_alloc(len+1); if(!b) return;
   len=klog_read(b,len); fs_mkdir("/System"); struct ramfile *f=fs_create("/System/boot-log.txt");
   if(f){ fs_append(f,b,len); fs_commit(f); } heap_free(b);

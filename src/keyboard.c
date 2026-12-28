@@ -33,14 +33,46 @@ void kb_flush(void){ tail=head; etail=ehead; }
 /* A PC without a PS/2 controller (most new ones; their keyboards are USB, usb.c) reads 0xFF from its ports: the status register
    then always says "data waiting", and draining it never ends. */
 int ps2_present(void){ return inb(0x64)!=0xFF; }
+static int ps2_on, ps2_alive=1, ps2_full; static u32 ps2_rescued, ps2_bytes[2];      /* see ps2_drain */
 void keyboard_init(void){
   if(!ps2_present()){ kdbg("  [kbd] no PS/2 controller\n"); return; }
   for(int i=0;i<64 && (inb(0x64)&1);i++) inb(0x60);
   outb(0x21, inb(0x21)&~2);              /* unmask IRQ1 */
+  ps2_on=1;
 }
 static void push(char c){ u32 n=(head+1)&63; if(n!=tail){ buf[head]=c; head=n; } }
 
-void keyboard_irq(void){ keyboard_scancode(inb(0x60)); }
+/* The keyboard and the mouse or touchpad share one controller with one byte of room, and its interrupts are edges: the controller sends
+   nothing more, from either device, until that byte is read. One missed interrupt therefore silenced both for good (seen on an Acer
+   laptop, in the middle of a finger movement). So every interrupt reads whatever is there, for whichever device it is (status bit 5),
+   and the timer looks for a byte left behind. */
+static int ps2_drain(void){
+  int n=0;
+  for(;n<32;n++){
+    u8 s=inb(0x64); if(!(s&1) || s==0xFF) break;
+    u8 b=inb(0x60); int aux=(s>>5)&1; ps2_bytes[aux]++;
+    if(aux) mouse_byte(b); else keyboard_scancode(b);
+  }
+  return n;
+}
+void ps2_irq(void){ ps2_alive=1; ps2_full=0; ps2_drain(); }
+void ps2_tick(void){                                     /* every millisecond, from the timer interrupt */
+  if(!ps2_on) return;
+  if(!(inb(0x64)&1)){ ps2_full=0; return; }
+  if(ps2_alive && !ps2_full){ ps2_full=1; return; }      /* its interrupt may be about to come; when they stopped coming, do not wait for them */
+  ps2_full=0; ps2_alive=0;
+  if(ps2_drain() && ps2_rescued++<5) kdbg("  [ps2!] a keyboard or touchpad interrupt was missed; carrying on without it\n");
+}
+void ps2_log_state(void){
+  if(!ps2_on) return;
+  u64 fl; __asm__ volatile("pushf; pop %0; cli":"=r"(fl));
+  outb(0x20,0x0B); outb(0xA0,0x0B); u8 s0=inb(0x20), s1=inb(0xA0);       /* in service */
+  outb(0x20,0x0A); outb(0xA0,0x0A); u8 r0=inb(0x20), r1=inb(0xA0);       /* requested */
+  u8 st=inb(0x64), m0=inb(0x21), m1=inb(0xA1);
+  if(fl&0x200) __asm__ volatile("sti");
+  kdbg("  [ps2] %u bytes from the keyboard, %u from the mouse, %u missed interrupts; status %x; 8259s: masked %x %x, requested %x %x, in service %x %x\n",
+       ps2_bytes[0],ps2_bytes[1],ps2_rescued,st,m0,m1,r0,r1,s0,s1);
+}
 /* one byte of scancode set 1: from the PS/2 keyboard, or translated from a USB keyboard's reports (usb.c) */
 void keyboard_scancode(u8 sc){
   if(sc==0xE0){ ext=1; return; }

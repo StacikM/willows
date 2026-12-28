@@ -75,7 +75,7 @@ void mouse_motion(int dx, int dy, int buttons, int wheel); void mouse_absolute(i
 int tp_init(void); void tp_byte(u8 v); void tp_tick(void); void tp_typed(void); void tp_log_state(void); const char *tp_name(void);
 void ps2_aux_write(u8 b); int ps2_aux_read(void);
 /* keyboard.c */
-void keyboard_init(void); int kb_getc(void); int kb_poll(void); int kb_vk(int vk); void keyboard_scancode(u8 sc); int ps2_present(void);
+void keyboard_init(void); int kb_getc(void); int kb_poll(void); int kb_vk(int vk); void keyboard_scancode(u8 sc); int ps2_present(void); void ps2_tick(void); void ps2_log_state(void); void mouse_byte(u8 b);
 /* hda.c: the sound card; audio.c: the mixer (timer interrupt); winmm.c: waveOut, PlaySound, Beep */
 void hda_init(void); int hda_present(void); u32 hda_ring_bytes(void); u8 *hda_ring(void); u32 hda_position(void);
 void audio_tick(void); int audio_open(int rate, int ch, int bits, int flt, u64 cap); u64 audio_write(int k, const void *data, u64 n);

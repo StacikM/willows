@@ -28,6 +28,8 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
   UEFI firmware need not leave it so. Spurious IRQ 7/15 and the APIC's spurious vector have handlers. Power off and restart use
   ACPI (the FADT from the XSDT or RSDT; the reset register, then port 0xCF9), with the PS/2 controller only as a last resort.
 - Input: PS/2 keyboard and mouse when there is a controller (`ps2_present`: PCs without one read 0xFF from its ports), and USB.
+  The two PS/2 devices share one controller that sends nothing more until its byte is read, so a single missed interrupt would silence
+  both; the timer picks such a byte up (`ps2_tick` in `src/keyboard.c`), and the `[ps2]` lines of the kernel log count them.
   `src/usb.c` drives xHCI controllers by polling (the 1 kHz timer reads the event rings): it takes the controller from the firmware
   (BIOS handoff), resets ports, sets devices up (Enable Slot, Address Device, descriptors, Configure Endpoint), and serves HID
   devices, hubs (USB 2 and 3, transaction translators for low/full-speed devices behind high-speed hubs) and bulk-only USB storage
