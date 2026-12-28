@@ -25,9 +25,11 @@ The pointer is PS/2 relative; `at` homes it to the corner first, so it is slow (
 import os, socket, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OUT = os.path.join(ROOT, "build", "dev"); os.makedirs(OUT, exist_ok=True)
+VM = os.environ.get("VM", "")                                # VM=name: a second machine at the same time, in build/dev/vm-name/ (with its own test.img: use --reuse)
+assert VM.replace("-", "").isalnum() or not VM, "VM= letters and digits"
+OUT = os.path.join(ROOT, "build", "dev", *(["vm-" + VM] if VM else [])); os.makedirs(OUT, exist_ok=True)
 IMG = os.path.join(ROOT, "willows.img")
-SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "willows_mon.sock")
+SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"willows_mon{'-' + VM if VM else ''}.sock")
 SHIFTED = {":": "shift-semicolon", "_": "shift-minus", "?": "shift-slash", "!": "shift-1", "@": "shift-2", "#": "shift-3", "(": "shift-9", ")": "shift-0", "+": "shift-equal", '"': "shift-apostrophe",
            "$": "shift-4", "%": "shift-5", "^": "shift-6", "&": "shift-7", "*": "shift-8", "<": "shift-comma", ">": "shift-dot", "{": "shift-bracket_left", "}": "shift-bracket_right",
            "|": "shift-backslash", "~": "shift-grave_accent"}
@@ -54,9 +56,9 @@ accel = ["-enable-kvm", "-cpu", "host"] if os.access("/dev/kvm", os.W_OK) else [
 # keyboard and mouse on USB and the disk a USB stick (xHCI); keys and the mouse then reach Willows through its USB driver.
 # PC=modern-hub: the same with the keyboard and mouse behind a USB hub. PC=bios-usb: BIOS boot from the USB stick, no PS/2.
 PC = os.environ.get("PC", "")
-assert PC in ("", "uefi", "modern", "modern-hub", "bios-usb"), "PC= uefi, modern, modern-hub or bios-usb"
+assert PC in ("", "uefi", "modern", "modern-hub", "bios-usb", "sata", "sata-uefi"), "PC= uefi, modern, modern-hub, bios-usb, sata or sata-uefi"
 fw, disk = [], ["-drive", f"file={IMG},format=raw"]
-if PC in ("uefi", "modern", "modern-hub"):
+if PC in ("uefi", "modern", "modern-hub", "sata-uefi"):
     code = next((p for p in ["/usr/share/edk2/x64/OVMF_CODE.4m.fd", "/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/ovmf/x64/OVMF_CODE.fd"] if os.path.exists(p)), None)
     assert code, "PC=... needs OVMF (the edk2-ovmf package)"
     vars_ = os.path.join(OUT, "ovmf_vars.fd")                # the firmware's settings (boot entries): a private copy
@@ -64,9 +66,21 @@ if PC in ("uefi", "modern", "modern-hub"):
     fw = ["-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"if=pflash,format=raw,file={vars_}"]
 if PC in ("modern", "modern-hub", "bios-usb"):
     disk = ["-machine", "pc,i8042=off", "-device", "qemu-xhci,id=xhci",
-            "-drive", f"if=none,id=stick,file={IMG},format=raw", "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0"]
+            "-drive", f"if=none,id=stick,file={IMG},format=raw", "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0,id=ustick"]
     if PC == "modern-hub": disk += ["-device", "usb-hub,bus=xhci.0,port=4", "-device", "usb-kbd,bus=xhci.0,port=4.1", "-device", "usb-mouse,bus=xhci.0,port=4.2"]
     else: disk += ["-device", "usb-kbd,bus=xhci.0,id=ukbd", "-device", "usb-mouse,bus=xhci.0,id=umouse"]
+# PC=sata / sata-uefi: the disk is a SATA drive (AHCI) instead of an old IDE one. SATA=file.img: one more SATA drive with that image,
+# next to whatever PC= gives, e.g. a pretend internal drive to install Willows on from a USB stick (it is written to!)
+# BADDISK=rules.conf: PC=sata's drive fails as QEMU's blkdebug rules say (docs: qemu blkdebug), e.g. one write to a certain sector
+if PC in ("sata", "sata-uefi"):
+    if os.environ.get("BADDISK"): IMG = f"blkdebug:{os.environ['BADDISK']}:{IMG}"
+    disk =["-device", "ich9-ahci,id=ahci", "-drive", f"if=none,id=sata0,file={IMG},format=raw", "-device", "ide-hd,drive=sata0,bus=ahci.0,model=PRETEND SSD,serial=W0,rotation_rate=1,bootindex=0"]
+if os.environ.get("SATA"):
+    if PC not in ("sata", "sata-uefi"): disk += ["-device", "ich9-ahci,id=ahci"]
+    disk += ["-drive", f"if=none,id=sata1,file={os.environ['SATA']},format=raw", "-device", "ide-hd,drive=sata1,bus=ahci.1,model=PRETEND HARD DISK,serial=W1,rotation_rate=5400"]
+# STICK=file.img: a USB stick with that image plugged into any PC= that has no stick already, e.g. PC=sata, to update from
+if os.environ.get("STICK"):
+    disk += ["-device", "qemu-xhci,id=xhci", "-drive", f"if=none,id=stick,file={os.environ['STICK']},format=raw", "-device", "usb-storage,bus=xhci.0,drive=stick"]
 # AUDIO=1: an HD Audio sound card whose output QEMU records to build/dev/audio.wav (check it with tools/dev/wavcheck.py)
 if os.environ.get("AUDIO"):
     disk += ["-audiodev", f"wav,id=snd,path={OUT}/audio.wav", "-device", "intel-hda", "-device", "hda-output,audiodev=snd"]

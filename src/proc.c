@@ -74,7 +74,7 @@ void schedule(void){
 /* Wait for something to happen: let other processes run; sleep the CPU if nobody else wants it. */
 void idle_wait(void){
   static u32 last;
-  net_poll(); usb_write_pump();
+  net_poll(); disk_pump();
   if(procs_alive()==0 || cur==&procs[0]){ if(last==ticks && !wake_pending && sweep_end<0) __asm__ volatile("hlt"); last=ticks; }   /* (not while a woken thread waits for its turn) */
   schedule();
 }

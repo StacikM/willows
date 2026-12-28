@@ -7,6 +7,7 @@
 //! - [`kernel`]: the C functions and data Rust calls.
 //! - [`log`]: `kprint!`, `kprintln!` and `kdbg!`.
 //! - [`panic`]: the kernel's panic path (`kernel_panic` from C, CPU faults in the kernel, Rust's `panic!`).
+//! - [`parts`]: what is on a drive (partition tables, file systems), for the installer.
 //! - [`symbols`]: kernel function names for addresses (`C:\System\kernel.sym`).
 //! - [`wifi`]: reads the beacons Wi-Fi networks send (untrusted data from the air).
 //!
@@ -20,6 +21,7 @@ pub mod kernel;
 #[macro_use]
 pub mod log;
 pub mod panic;
+pub mod parts;
 pub mod symbols;
 pub mod wifi;
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mkfat.py IMAGE OFFSET_SECTORS SIZE_SECTORS DIR -- write a FAT16 file system holding the files in DIR into IMAGE at the given
 sector (a partition made by tools/mkdisk.sh), without root or mtools. Used for the UEFI system partition (EFI/BOOT/BOOTX64.EFI).
-Short (8.3) upper-case names only, which is all the EFI boot path needs."""
+Names longer than 8.3 get long-name entries (EFI/Microsoft/Boot, see tools/mkdisk.sh)."""
 import os, struct, sys
 
 img, start, total, src = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
@@ -27,6 +27,19 @@ def short(name):
 def entry(name11, attr, clus, size):
     return struct.pack("<11sBBBHHHHHHHI", name11, attr, 0, 0, 0, 0x21, 0, 0, 0, 0x21, clus, size)
 
+def names(name, n):                                        # the entries before an entry, and its 8.3 name: "Microsoft" (9 letters) needs a long name
+    base, _, ext = name.partition(".")
+    if len(base) <= 8 and len(ext) <= 3: return b"", short(name)
+    s = (base[:6] + f"~{n + 1}").upper().ljust(8).encode() + ext[:3].upper().ljust(3).encode()
+    csum = 0
+    for c in s: csum = ((csum >> 1) | (csum & 1) << 7) + c & 0xFF
+    u = name.encode("utf-16-le") + b"\0\0"; parts = (len(u) - 2 + 25) // 26
+    u = u[:parts * 26].ljust(parts * 26, b"\xff"); out = b""
+    for i in range(parts, 0, -1):                          # 13 characters each, the last ones first
+        p = u[(i - 1) * 26:i * 26]
+        out += struct.pack("<B10sBBB12sH4s", i | (0x40 if i == parts else 0), p[:10], 0x0F, 0, csum, p[10:22], 0, p[22:])
+    return out, s
+
 def alloc(blob):                                           # a cluster chain holding blob; its first cluster (0 if empty)
     if not blob: return 0
     n = (len(blob) + SPC * 512 - 1) // (SPC * 512); first = nextc[0]
@@ -38,21 +51,22 @@ def alloc(blob):                                           # a cluster chain hol
 
 def directory(path, parent_clus, is_root):                 # the entries of a directory (its subdirectories written first)
     ents = []
-    for name in sorted(os.listdir(path)):
-        p = os.path.join(path, name)
+    for k, name in enumerate(sorted(os.listdir(path))):
+        p = os.path.join(path, name); before, name11 = names(name, k)
+        if before: ents.append(before)
         if os.path.isdir(p):
-            # a subdirectory needs its own cluster number in "."; reserve one cluster per 64 entries
-            kids = len(os.listdir(p)) + 2; n = (kids * 32 + SPC * 512 - 1) // (SPC * 512)
+            # a subdirectory needs its own cluster number in "."; reserve one cluster per 64 entries (long names take more than one)
+            kids = 2 + sum(1 + len(names(x, 0)[0]) // 32 for x in os.listdir(p)); n = (kids * 32 + SPC * 512 - 1) // (SPC * 512)
             me = nextc[0]; nextc[0] += n
             for i in range(n): fat[me + i] = me + i + 1 if i < n - 1 else 0xFFFF
             body = entry(b".          ", 0x10, me, 0) + entry(b"..         ", 0x10, 0 if is_root else parent_clus, 0)
             body += directory(p, me, False)
             body = body.ljust(n * SPC * 512, b"\0")
             for i in range(n): data[me + i] = body[i * SPC * 512:(i + 1) * SPC * 512]
-            ents.append(entry(short(name), 0x10, me, 0))
+            ents.append(entry(name11, 0x10, me, 0))
         else:
             blob = open(p, "rb").read()
-            ents.append(entry(short(name), 0x20, alloc(blob), len(blob)))
+            ents.append(entry(name11, 0x20, alloc(blob), len(blob)))
     return b"".join(ents)
 
 root = directory(src, 0, True)

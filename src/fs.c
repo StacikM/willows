@@ -156,13 +156,12 @@ static int fs_write(struct ramfile *f, u64 pos, const void *buf, u64 n){
 /* ---- persistence: records = [512B header: path[128], flags@128 (1=dir, 2=deleted), size@136][data padded to 512], format version 2 ---- */
 static int disk_ok;
 int fs_persistence(void){ return disk_ok; }
-/* The disk the files are saved on: the IDE disk (ata.c: QEMU, older PCs) or a USB stick or drive (usb.c), whichever is a Willows
-   disk; see willows_disk(). */
-static int dsk=-1;                                                        /* -1: the IDE disk, otherwise a USB disk */
-static int dk_read(u32 lba, u32 n, void *b){ return dsk<0? ata_read(lba,n,b) : usb_disk_read(dsk,lba,n,b); }
-static int dk_write(u32 lba, u32 n, const void *b){ return dsk<0? ata_write(lba,n,b) : usb_disk_write(dsk,lba,n,b); }
-static u64 dk_sectors(void){ return dsk<0? ata_sectors() : usb_disk_sectors(dsk); }
-static const char *dk_name(void){ return dsk<0? "IDE disk" : usb_disk_name(dsk); }
+/* The disk the files are saved on (disk.c's number): an IDE, SATA or USB one, whichever is the Willows disk this PC was started from;
+   see fs_load_disk(). */
+static int dsk=-1;
+int fs_disk(void){ return disk_ok? dsk : -1; }
+static int dk_read(u32 lba, u32 n, void *b){ return disk_read(dsk,lba,n,b); }
+static int dk_write(u32 lba, u32 n, const void *b){ return disk_write(dsk,lba,n,b); }
 static u32 data_sectors(u64 size){ return (size+511)/512; }
 /* a file bigger than half of the saved-data area stays in RAM only (it would otherwise make every save fail and so lose all the other saved files and settings) */
 static int is_temp(const struct ramfile *f){ const char *n=f->name; return (n[0]|32)=='t' && (n[1]|32)=='e' && (n[2]|32)=='m' && (n[3]|32)=='p' && (n[4]=='/' || n[4]==0); }   /* C:\Temp is never saved */
@@ -216,7 +215,7 @@ static int write_slot(struct slot *s){ return s->kind==R_FREE? put_record(s->lba
 /* Everything waits while a save runs. The deferred ones (fs_service) therefore stop after a time slice, between two files or two pieces
    of a big one, and carry on a moment later: what is left stays marked as changed. */
 static int sliced, save_more; static u32 slice_end;
-static int slice_over(void){ if(!sliced || ((i32)(ticks-slice_end)<0 && usb_write_queued()<4u<<20)) return 0;                          /* (or enough for the stick to do for now) */ save_more=1; return 1; }
+static int slice_over(void){ if(!sliced || ((i32)(ticks-slice_end)<0 && disk_queued(dsk)<4u<<20)) return 0;                          /* (or enough for the disk to do for now) */ save_more=1; return 1; }
 #define BIG_SECTORS 128                                                            /* files over 64 KB are written in pieces */
 static void saved(struct ramfile *f){ f->dirty=0; f->part=!f->isdir; f->parts=0; f->pshift=PSHIFT; while(f->size>>f->pshift>=64) f->pshift++; }
 /* the changed pieces of a file into its record: 0 done, 1 the time slice ended first, -1 failed */
@@ -326,11 +325,13 @@ done:
 }
 /* Saving is deferred: a change asks for a save, and the kernel's main loop (fs_service) does it at most every 2 seconds.
    fs_flush() still saves at once (settings, explicit requests, shutdown). */
-static int save_wanted; static u32 last_save;
+static int save_wanted, held; static u32 last_save, held_t;               /* held: see fs_hold */
 static int fs_sync_soon(void){ if(!disk_ok) return -1; save_wanted=1; return 0; }
 void fs_service(void){
-  if(dsk>=0 && usb_write_failed()){ kdbg("  [fs!] the USB drive did not take a write: everything is saved again\n"); lay_ok=0; hdr_n=-1; save_wanted=1; }
-  if(!save_wanted || (u32)(ticks-last_save)<(save_more? 60u : 2000u) || usb_write_queued()) return;                                     /* (the last save is still on its way to the stick) */
+  if(held && (u32)(ticks-held_t)>10000) held=0;
+  if(!disk_ok || held) return;
+  if(disk_write_failed(dsk)){ kdbg("  [fs!] %s did not take a write: everything is saved again\n",disk_name(dsk)); lay_ok=0; hdr_n=-1; save_wanted=1; }
+  if(!save_wanted || (u32)(ticks-last_save)<(save_more? 60u : 2000u) || disk_queued(dsk)) return;                                       /* (the last save is still on its way to the disk) */
   u32 t=ticks; save_wanted=0; sliced=1; slice_end=ticks+60; int r=fs_sync(); sliced=0; last_save=ticks;
   if(!r && save_more) save_wanted=1; else save_more=0;
   if(last_save-t>400) kdbg("  [fs] a save held everything up for %u ms (%u KB)\n",last_save-t,put_sectors/2);
@@ -341,28 +342,41 @@ void fs_service(void){
    into the data area; a GPT disk has one that covers the whole disk), or, for disks made before the ID existed, a saved-data
    header already there. Anything else is left alone and the files stay in RAM. */
 #define WILLOWS_DISK_ID 0x574C5753u                                       /* tools/mkdisk.sh: label-id */
-static int willows_disk(void){
-  static u8 mbr[512], hdr[512];
-  if(dk_sectors()<DATA_LBA+DATA_SECTORS){ kprintf("Disk: %s is too small for saved files\n",dk_name()); return 0; }
-  if(dk_read(0,1,mbr) || mbr[510]!=0x55 || mbr[511]!=0xAA){ kprintf("Disk: %s has no partition table: not a Willows disk, not touched\n",dk_name()); return 0; }
+int fs_willows_disk(int d, const char **why){                             /* (also asked by install.c) */
+  static u8 mbr[512], hdr[512]; const char *w; if(!why) why=&w;
+  if(disk_sectors(d)<DATA_LBA+DATA_SECTORS){ *why="is too small for saved files"; return 0; }
+  if(disk_read(d,0,1,mbr) || mbr[510]!=0x55 || mbr[511]!=0xAA){ *why="has no partition table: not a Willows disk, not touched"; return 0; }
   for(int i=0;i<4;i++){
     const u8 *p=mbr+446+16*i; u8 type=p[4]; u32 start=*(const u32*)(p+8), n=*(const u32*)(p+12);
     if(!type) continue;
-    if(type==0xEE || (u64)start+n>DATA_LBA){ kprintf("Disk: %s has a partition over Willows' saved-files area: not a Willows disk, not touched\n",dk_name()); return 0; }
+    if(type==0xEE || (u64)start+n>DATA_LBA){ *why="has a partition over Willows' saved-files area: not a Willows disk, not touched"; return 0; }
   }
-  if(mbr[446+4]!=0x83 || *(const u32*)(mbr+446+8)!=2048){                 /* (446: the partition table) */ kprintf("Disk: %s is not a Willows disk, not touched\n",dk_name()); return 0; }
+  if(mbr[446+4]!=0x83 || *(const u32*)(mbr+446+8)!=2048){ *why="is not a Willows disk, not touched"; return 0; }          /* (446: the partition table) */
   if(*(const u32*)(mbr+0x1B8)==WILLOWS_DISK_ID) return 1;
-  if(!dk_read(DATA_LBA,1,hdr) && *(const u32*)hdr==0x53464C57) return 1;     /* "WLFS": a disk made before the ID */
-  kprintf("Disk: %s does not carry the Willows disk ID: not touched (rebuild the image with make img)\n",dk_name()); return 0;
+  if(!disk_read(d,DATA_LBA,1,hdr) && *(const u32*)hdr==0x53464C57) return 1;     /* "WLFS": a disk made before the ID */
+  *why="does not carry the Willows disk ID: not touched (rebuild the image with make img)"; return 0;
 }
-int fs_load_disk(void){
-  int found=0;
-  if(ata_init()){ dsk=-1; found=willows_disk(); }
-  for(int d=0; !found && d<usb_disks(); d++){ dsk=d; found=willows_disk(); }
+u32 fs_disk_end(void){ return lay_ok? lay_end : DATA_LBA+1; }              /* the sector after the last saved record */
+/* The kernel's command line names the disk it was loaded from (disk=1A2B3C4D, see disk_info in disk.c). With Willows both on the
+   PC's own drive and on a stick, the files must come from, and go to, the one that was started; never to the other. */
+static int wanted_id(const char *cmd, u32 *id){
+  for(const char *p=cmd;p && *p;p++) if((p==cmd || p[-1]==' ') && p[0]=='d' && p[1]=='i' && p[2]=='s' && p[3]=='k' && p[4]=='='){
+    u32 v=0; int n=0; for(p+=5;;p++,n++){ int c=*p|32, x= *p>='0' && *p<='9'? *p-'0' : c>='a' && c<='f'? c-'a'+10 : -1; if(x<0) break; v=v<<4|(u32)x; }
+    *id=v; return n>0; }
+  return 0;
+}
+int fs_load_disk(const char *cmd){
+  u32 want=0; int have=wanted_id(cmd,&want), found=0; struct disk_info di;
+  ata_init(); ahci_init();
+  for(int d=disk_next(-1); d>=0 && !found; d=disk_next(d)){ const char *why;
+    if(!fs_willows_disk(d,&why)){ kprintf("Disk: %s %s\n",disk_name(d),why); continue; }
+    disk_info(d,&di);
+    if(have && di.id!=want){ kprintf("Disk: %s has another copy of Willows: left alone\n",disk_name(d)); continue; }
+    dsk=d; found=1; }
   if(!found) return 0;
-  disk_ok=1;
-  { u64 avail=dk_sectors()-DATA_LBA; data_max= avail>DATA_SECTORS_MAX? DATA_SECTORS_MAX : (u32)avail;
-    kprintf("Disk: %u MB for saved files on the %s\n",data_max>>11,dk_name()); }
+  disk_ok=1; kdbg("  [disk] started from %s (disk %d, number %x, version %s)\n",disk_name(dsk),dsk,di.id,di.version);
+  { u64 avail=disk_sectors(dsk)-DATA_LBA; data_max= avail>DATA_SECTORS_MAX? DATA_SECTORS_MAX : (u32)avail;
+    kprintf("Disk: %u MB for saved files on the %s\n",data_max>>11,disk_name(dsk)); }
   static u8 hdr[512]; if(dk_read(DATA_LBA,1,hdr)) return 0;
   u32 ver=*(u32*)(hdr+4);
   if(*(u32*)hdr!=0x53464C57 || ver<1 || ver>3) return 1;                   /* nothing saved yet */
@@ -402,7 +416,10 @@ int fs_load_disk(void){
   fs_gen++; return 1;
 }
 
-void fs_flush(void){ fs_sync(); }
+/* install.c copies the saved-data area while programs go on running: until it is done, nothing is saved, so that the copy fits together */
+void fs_hold(int on){ if(on && !held) fs_sync(); held=on; held_t=ticks; }
+int fs_held(void){ held_t=ticks; return held; }                            /* install.c asks before every step; if it stops asking (its program was closed), saving goes on */
+void fs_flush(void){ if(held) save_wanted=1; else fs_sync(); }
 struct ramfile *fs_open_write(const char *name){ return fs_create(name); }
 int fs_append(struct ramfile *f, const void *d, u64 n){ return fs_write(f,f->size,d,n); }
 void fs_commit(struct ramfile *f){ if(f && f->dirty && !is_temp(f)) fs_sync_soon(); }

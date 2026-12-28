@@ -578,6 +578,7 @@ static const struct export *tab(int t, unsigned *n){
     case 24: { extern const struct export winmm_exports[]; extern const unsigned winmm_nexports; *n=winmm_nexports; return winmm_exports; }   /* sound (winmm.c): before win32x's silent Beep */
     case 25: { extern const struct export wasapi_exports[]; extern const unsigned wasapi_nexports; *n=wasapi_nexports; return wasapi_exports; }   /* avrt (wasapi.cpp) */                   /* musl math (crtfloat.c) before the simple versions in crtmath.c */
     case 26: *n=wifi_nexports; return wifi_exports;                     /* WillowsWifiScan (wifi.c) */
+    case 27: *n=install_nexports; return install_exports;               /* WillowsInstallStart (install.c) */
     case 1: *n=sizeof exports/sizeof *exports; return exports;
     case 2: *n=fs_nexports; return fs_exports;
     case 3: *n=net_nexports; return net_exports;
@@ -595,8 +596,8 @@ static const struct export *tab(int t, unsigned *n){
     default: *n=inet_nexports; return inet_exports;
   }
 }
-static const signed char tab_order[27]={0,24,25,22,16,17,19,20,18,21,23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,26};   /* lookup order: first match wins */
-#define FOR_ALL(e) for(int _o=0,_t;_o<27 &&(_t=tab_order[_o],1);_o++) for(unsigned _n, _i=(tab(_t,&_n),0); _i<_n; _i++) for(const struct export *e=tab(_t,&_n)+_i; e; e=0)
+static const signed char tab_order[28]={0,24,25,22,16,17,19,20,18,21,23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,26,27};   /* lookup order: first match wins */
+#define FOR_ALL(e) for(int _o=0,_t;_o<28 &&(_t=tab_order[_o],1);_o++) for(unsigned _n, _i=(tab(_t,&_n),0); _i<_n; _i++) for(const struct export *e=tab(_t,&_n)+_i; e; e=0)
 static void *resolve_exact(const char *dll, const char *name){
   FOR_ALL(e) if(dll_eq(dll,e->dll) && strcmp(name,e->name)==0) return e->fn;
   return NULL;

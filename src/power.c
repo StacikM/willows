@@ -76,8 +76,9 @@ static void shutdown_screen(const char *title, const char *step){
 }
 void power_off(void){
   shutdown_screen("Shutting down","Saving your files and settings...");
-  klog_write(); reg_flush(); fs_flush(); usb_disk_drain();                        /* changes not saved yet (saving is deferred up to 2 s), and what is still on its way to the stick */
+  fs_hold(0); klog_write(); reg_flush(); fs_flush(); disk_drain();               /* changes not saved yet (saving is deferred up to 2 s), and what is still on its way to the disk */
   shutdown_screen("Shutting down","Turning off...");
+  ahci_off();                                                                    /* (hard disks park; needs the clock, so before cli) */
   __asm__ volatile("cli"); wifi_off();
   acpi_off();
   outw(0x604,0x2000); outw(0xB004,0x2000); outw(0x4004,0x3400);     /* QEMU / Bochs / VirtualBox */
@@ -87,7 +88,7 @@ void power_off(void){
 }
 void power_restart(void){
   shutdown_screen("Restarting","Saving your files and settings...");
-  klog_write(); reg_flush(); fs_flush(); usb_disk_drain();
+  fs_hold(0); klog_write(); reg_flush(); fs_flush(); disk_drain();
   shutdown_screen("Restarting","See you in a moment...");
   __asm__ volatile("cli"); wifi_off();                               /* (its chip must not write into the next system's memory) */
   const u8 *t=find_fadt();                                           /* the ACPI reset register (what Windows uses) */

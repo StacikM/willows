@@ -8,7 +8,7 @@ MODS=""
 for f in user/*.dll; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
 for f in user/*.exe; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
 for f in apps/*.dll; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
-for f in apps/*.exe; do [ -f "$f" ] || continue; b=$(basename $f); tag=" demo"; { [ "$b" = "browser.exe" ] || [ "$b" = "terminal.exe" ] || [ "$b" = "files.exe" ] || [ "$b" = "notes.exe" ] || [ "$b" = "settings.exe" ]; } && tag=""; MODS="$MODS    module2 /apps/$b $b$tag\n"; done
+for f in apps/*.exe; do [ -f "$f" ] || continue; b=$(basename $f); tag=" demo"; { [ "$b" = "browser.exe" ] || [ "$b" = "terminal.exe" ] || [ "$b" = "files.exe" ] || [ "$b" = "notes.exe" ] || [ "$b" = "settings.exe" ] || [ "$b" = "winstall.exe" ]; } && tag=""; MODS="$MODS    module2 /apps/$b $b$tag\n"; done
 ./tools/wififw.sh                                                          # build/firmware: copied over files/ in the image (mkdisk.sh, make iso)
 for f in $( (cd files 2>/dev/null && find . -type f; cd "$OLDPWD" && cd build/firmware 2>/dev/null && find . -type f) | sed "s|^\./||" | sort -u); do MODS="$MODS    module2 /files/$f $f\n"; done
 {
@@ -17,11 +17,13 @@ echo "set timeout_style=hidden"; echo "set timeout=2"; echo "set default=0"; ech
 # UEFI: firmware numbers disks in its own order and GRUB found this file by searching; use the disk GRUB itself was started from
 # ($cmdpath is like "(hd1,msdos2)/EFI/BOOT") when it has Willows, so that a second Willows disk cannot get mixed in
 echo 'if [ "$grub_platform" = "efi" ]; then regexp --set=1:wd '"'"'^\(([^,)]+)'"'"' "$cmdpath"; if [ -n "$wd" -a -f ($wd,msdos1)/boot/willows.disk ]; then set root=($wd,msdos1); fi; fi'
+# this disk's own number (disk.cfg, written by mkdisk.sh; the installer changes it), so that the kernel knows which disk it came from
+echo 'if [ -f /boot/grub/disk.cfg ]; then source /boot/grub/disk.cfg; export wdisk; fi'
 for v in "1280x720:kernel.elf" "1920x1080:kernel-1080p.elf" "1600x900:kernel-900p.elf" "1024x768:kernel-768.elf"; do
   res=${v%%:*}; k=${v##*:}
-  echo "menuentry \"Willows desktop ($res)\" {"; echo "    multiboot2 /boot/$k"; printf "$MODS"; echo "}"
+  echo "menuentry \"Willows desktop ($res)\" {"; echo "    multiboot2 /boot/$k disk=\$wdisk"; printf "$MODS"; echo "}"
 done
 for f in user/*.exe; do [ -f "$f" ] || continue; b=$(basename $f)
-  echo "menuentry \"Willows desktop + start $b\" {"; echo "    multiboot2 /boot/kernel.elf autostart=$b"; printf "$MODS"; echo "}"
+  echo "menuentry \"Willows desktop + start $b\" {"; echo "    multiboot2 /boot/kernel.elf disk=\$wdisk autostart=$b"; printf "$MODS"; echo "}"
 done
 } > $OUT

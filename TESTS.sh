@@ -62,6 +62,62 @@ if echo 'int main(void){ return 0; }' | gcc -fsanitize=address,undefined -x c -o
   elif wait $p4; then pass "Wi-Fi driver with a pretend chip and access point (wifitest)"; else fail "wifitest" "see $OUT/wifitest.txt and wifitest-rust.txt"; fi
 else skip "hidtest, rtltest, tptest, tcptest, wifitest (gcc's address sanitizer is not installed)"; fi
 
+if command -v rustc >/dev/null; then
+  if rustc --edition 2021 -O --test -o build/dev/partstest src/rust/src/parts.rs >"$OUT/partstest.txt" 2>&1 && build/dev/partstest >>"$OUT/partstest.txt" 2>&1; then pass "reading (damaged) partition tables (parts.rs)"; else fail "parts.rs" "see $OUT/partstest.txt"; fi
+else skip "parts.rs (Rust is not installed)"; fi
+
+# ---- installing Willows on a drive inside the PC, and updating it. This runs beside the sections below, in machines of its own
+#      (drive.py's VM=), and reports at the end. A stick with files on it is installed, by clicking, on a pretend SATA drive that has a
+#      Linux on it; then, on copies of the result: the drive alone, with a newer stick plugged in to update from, and started from that
+#      stick. Also a drive that cannot be written to, and one that fails once while saving ----
+INST=build/dev/tests-install; rm -rf "$INST"; mkdir -p "$INST"
+note(){ printf '%s|%s|%s\n' "$1" "$2" "${3-}" >>"$INST/results"; }          # note PASS|FAIL WHAT [DETAIL]
+vm(){ v=$1; shift; VM=$v timeout 200 python3 tools/dev/drive.py --reuse "$@" >>"$INST/drive-$v.log" 2>&1; r=$?; cp "build/dev/vm-$v/serial.txt" "$INST/serial-$v.txt" 2>/dev/null; return $r; }
+disk(){ mkdir -p "build/dev/vm-$2"; cp --sparse=always "$1" "build/dev/vm-$2/test.img"; }                                                # disk IMAGE VM
+files(){ rm -rf "$INST/files-$2"; python3 tools/dev/datafs.py "$1" extract "$INST/files-$2" >/dev/null 2>&1; }                            # files IMAGE NAME
+version(){ dd if="$1" bs=512 skip=2046 count=1 status=none | tail -c +17 | tr -d '\0'; }
+fst(){ [ "$(grep -c 'ALL TESTS PASSED' "$INST/files-$1/Documents/fstest.txt" 2>/dev/null)" = "$2" ]; }                                   # fst NAME BOOTS
+savedarea(){ dd if="$1" bs=1M skip=60 count=100 status=none | cksum; }
+UP='until:Starting winstall.exe[^!]*Starting winstall.exe:90'               # (the disks run fstest, winstall -update, winstall)
+CLICK="at713,331 mb1 wait0.2 mb0 wait1"
+install_tests(){
+  truncate -s 20G "$INST/linux.img"; printf 'label: gpt\nsize=200M, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\nsize=6G\nsize=2G\n' | sfdisk -q "$INST/linux.img"
+  mke2fs -q -F -t ext4 -E offset=$((411648*512)) "$INST/linux.img" 6G >/dev/null 2>&1
+  cp --sparse=always "$INST/linux.img" "$INST/pc.img"; cp --sparse=always "$INST/linux.img" "$INST/badpc.img"
+  printf '[inject-error]\nevent = "none"\niotype = "write"\nerrno = "5"\nsector = "50000"\nonce = "off"\n' >"$INST/bad.conf"
+  printf '[inject-error]\nevent = "none"\niotype = "write"\nerrno = "5"\nsector = "122880"\nonce = "on"\n' >"$INST/once.conf"
+  disk "$INST/stick1.img" install; disk "$INST/stick1.img" baddrive
+  ( PC=modern SATA="$INST/pc.img" vm install "$UP" wait3 $CLICK typeeras ret wait1 shot1 typee wait0.5 ret 'until:install. done|install!:60' wait1 shot2 at750,587 mb1 off:20; echo $? >"$INST/off" ) &
+  ( PC=modern SATA="blkdebug:$INST/bad.conf:$INST/badpc.img" vm baddrive "$UP" wait3 $CLICK typeerase ret 'until:install. done|install!:60' wait1 shot1 ) &
+  wait
+  L="$INST/serial-install.txt"
+  if grep -q 'install. done' "$L" && [ "$(cat "$INST/off")" = 0 ]; then note PASS "Install Willows: from a stick to a SATA drive"; else note FAIL "Install Willows" "see $L and build/dev/vm-install/*.png"; return; fi
+  if grep -q 'install!. The drive did not take' "$INST/serial-baddrive.txt" && [ -z "$(dd if="$INST/badpc.img" bs=512 count=1 status=none | tr -d '\0')" ]; then note PASS "a broken drive is reported, and nothing starts from it"
+  else note FAIL "installing on a broken drive" "see $INST/serial-baddrive.txt"; fi
+  disk "$INST/pc.img" bios; disk "$INST/pc.img" uefi; disk "$INST/pc.img" once; disk "$INST/stick2.img" both
+  cp --sparse=always "$INST/pc.img" "$INST/pc-both.img"; cp --sparse=always "$INST/stick2.img" "$INST/stick-bios.img"
+  ( PC=sata STICK="$INST/stick-bios.img" vm bios "$UP" wait4; cp "$INST/serial-bios.txt" "$INST/serial-bios1.txt"; PC=sata vm bios "$UP" wait4 ) &      # updates itself from the stick; then starts the new version, alone
+  ( PC=sata-uefi vm uefi "$UP" wait4 ) &
+  ( PC=sata BADDISK="$INST/once.conf" vm once "$UP" wait6; cp "$INST/serial-once.txt" "$INST/serial-once1.txt"; PC=sata vm once "$UP" wait4 ) &
+  ( PC=modern SATA="$INST/pc-both.img" vm both "$UP" wait4 ) &                                                                                         # started from the newer stick, which updates the drive
+  wait
+  new=$(version "$INST/stick2.img"); for v in bios uefi once both; do files "build/dev/vm-$v/test.img" $v; done
+  if grep -q 'started from PRETEND SSD' "$INST/serial-uefi.txt" && fst uefi 2; then note PASS "the drive starts by itself (UEFI), with the files from the stick"; else note FAIL "starting from the installed drive (UEFI)" "see $INST/serial-uefi.txt"; fi
+  if grep -q 'install. updating' "$INST/serial-bios1.txt" && [ "$(version build/dev/vm-bios/test.img)" = "$new" ] && grep -q "version $new" "$INST/serial-bios.txt" && fst bios 3; then note PASS "updating from a stick while running, files kept (BIOS)"
+  else note FAIL "updating from a stick while running" "see $INST/serial-bios1.txt and serial-bios.txt"; fi
+  if grep -q 'another copy of Willows: left alone' "$INST/serial-both.txt" && grep -q 'started from USB' "$INST/serial-both.txt" && [ "$(version "$INST/pc-both.img")" = "$new" ] && fst both 1 \
+     && [ "$(savedarea "$INST/pc.img")" = "$(savedarea "$INST/pc-both.img")" ]; then note PASS "stick and drive in one PC: files go to the right one, the update changes no files"
+  else note FAIL "stick and drive in one PC" "see $INST/serial-both.txt"; fi
+  if ! grep -q 'ahci!.*writing.*failed after' "$INST/serial-once1.txt"; then note FAIL "a SATA write that fails once" "no write failed in this run, so nothing was tested: see $INST/serial-once1.txt"
+  elif fst once 3; then note PASS "a SATA write that fails once is done again"; else note FAIL "a SATA write that fails once" "see $INST/serial-once.txt"; fi
+  c=$(cat "$INST"/serial-*.txt | grep -c 'CPU exception\|\*\*\* PANIC'); if [ "$c" -eq 0 ]; then note PASS "no crash while installing"; else note FAIL "no crash while installing" "$c crash report(s) in $INST/"; fi
+}
+if [ -f /usr/share/edk2/x64/OVMF_CODE.4m.fd ] || [ -f /usr/share/OVMF/OVMF_CODE.fd ] || [ -f /usr/share/ovmf/x64/OVMF_CODE.fd ]; then
+  mk "fstest >> /Documents/fstest.txt" "winstall -update" "winstall" && cp --sparse=always build/dev/test.img "$INST/stick1.img"; sleep 1
+  mk "fstest >> /Documents/fstest.txt" "winstall -update" "winstall" && cp --sparse=always build/dev/test.img "$INST/stick2.img"
+  install_tests >"$INST/log.txt" 2>&1 & INSTALL=$!
+else INSTALL=""; fi
+
 # ---- one boot runs every suite; each writes its report to C:\Documents ----
 echo "API suites and network"
 set -- "sleep 8" "apitest > /Documents/t1.txt" "apitest2 > /Documents/t2.txt" "apitest3 > /Documents/t3.txt" "nettest > /Documents/t4.txt" "wifi > /Documents/wifi.txt" "ls /System/firmware/qca9377 >> /Documents/wifi.txt"
@@ -157,7 +213,7 @@ else fail "making the sound test disk" "see $OUT/mktest.log"; fi
 echo "Laptop"
 if mk "sleep 1"; then
   QEMU_EXTRA="-machine kernel-irqchip=split -acpitable file=$PWD/tools/dev/battery.aml" boot 'until:acpi. battery 0:40' wait1 'mon:o /b 0x21 0xfa' 'mon:o /b 0xa1 0xff' \
-    'typeecho typed without interrupts > /Documents/ps2.txt' ret wait1 at610,686 mb1 wait0.3 mb0 wait1 at495,524 mb1 wait0.3 mb0 wait4 shot1 mon:system_powerdown off:20; off=$?
+    'typeecho typed without interrupts > /Documents/ps2.txt' ret wait1 at610,686 mb1 wait0.3 mb0 wait1 at591,524 mb1 wait0.3 mb0 wait4 shot1 mon:system_powerdown off:20; off=$?
   cp build/dev/serial.txt "$OUT/serial-laptop.txt"; cp build/dev/1.png "$OUT/laptop.png" 2>/dev/null
   python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk-laptop" >/dev/null 2>&1; l="$OUT/disk-laptop/Documents/system-log.txt"
   if grep -q 'interrupt was missed' "$OUT/serial-laptop.txt" && grep -q 'typed without interrupts' "$OUT/disk-laptop/Documents/ps2.txt" 2>/dev/null; then pass "PS/2 keyboard and mouse survive missed interrupts"; else fail "PS/2 keyboard and mouse after a missed interrupt" "see $OUT/serial-laptop.txt"; fi
@@ -217,6 +273,14 @@ else
   elif sed '1,/desktop after/d' "$S3" | grep -q '\[stall\]\|held everything up'; then fail "slow USB stick: the desktop stood still while saving" "see $S3"
   elif [ $r = 0 ] && grep -q first "$OUT/disk-slow/Documents/slow1.txt" && grep -q second "$OUT/disk-slow/Documents/slow2.txt"; then pass "a slow USB stick does not hold up the desktop, and nothing is lost at shutdown"
   else fail "slow USB stick: files missing after the shutdown" "see $S3"; fi
+fi
+
+echo "Installing and updating"
+if [ -z "$INSTALL" ]; then skip "installing (OVMF is not installed)"
+else
+  wait $INSTALL; [ -s "$INST/results" ] || echo "FAIL|installing: no results|see $INST/log.txt" >"$INST/results"
+  while IFS='|' read -r r what why; do if [ "$r" = PASS ]; then pass "$what"; else fail "$what" "$why"; fi; done <"$INST/results"
+  rm -f "$INST"/*.img build/dev/vm-*/test.img                               # (big; the logs and screenshots stay)
 fi
 
 # ---- the panic paths: each halts its machine, then the report is checked ----

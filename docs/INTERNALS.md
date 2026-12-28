@@ -88,10 +88,13 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
   `Downloads` are the user's folders.
 - Changes are saved to a data area on the boot disk (from LBA 122880, behind the partitions, up to 4 GB), folders and deletions
   included, so they survive reboots. `C:\Temp` is never saved, and a file bigger than half the area stays in RAM only. `make img`
-  keeps the data area when it rebuilds the image. The disk is the IDE disk (`src/ata.c`) or a USB drive (`src/usb.c`), whichever is a
-  Willows disk: `willows_disk()` in `src/fs.c` requires Willows' partition table (disk ID `0x574C5753`, the system partition at
+  keeps the data area when it rebuilds the image. `src/disk.c` gives IDE disks (`src/ata.c`), SATA drives (`src/ahci.c`) and USB drives
+  (`src/usb.c`) one numbering. Files are only saved to a Willows disk: `fs_willows_disk()` in `src/fs.c` requires Willows' partition table (disk ID `0x574C5753`, the system partition at
   sector 2048, no partition reaching into the data area) or an existing saved-data header, so it never writes over another
-  system's disk. ISO/CD boots, AHCI-only SATA and NVMe have no disk driver, so files stay in RAM there.
+  system's disk. ISO/CD boots and NVMe drives have no disk driver, so files stay in RAM there.
+- Two Willows disks in one PC (an installed one and a stick): each has a number, 0 on a stick and a random one on an installed drive,
+  in sector 2046 (`disk_info` in `src/disk.c`, with the build time and version) and in `/boot/grub/disk.cfg`, which GRUB passes to the
+  kernel as `disk=...`. The kernel loads and saves files only on the disk with that number, so never on the one it was not started from.
 - The area is a header ("WLFS", format 3) and records in a row: a 512-byte record header (path, kind, size, sectors reserved), then
   the data. A changed file is rewritten in place when it fits (records keep a quarter more room to grow), otherwise its record
   becomes free space that later files reuse; the whole area is packed again only when much of it is free.
@@ -168,7 +171,21 @@ Writes to a stick go into a queue in memory (`usb_disk_write` in `src/usb.c`) an
 sends them one step at a time, in order. Waiting for the stick instead froze everything for 2 seconds at every save on a real stick.
 The stick is told to empty its own cache at most every 10 seconds; turning off or restarting waits until the queue and that cache are
 empty (`usb_disk_drain`). A new save starts only when the previous one is on the stick, and a write that fails makes the next save write
-everything again. IDE disks are still written directly.
+everything again. SATA drives work the same way with a small ring of buffers the drive reads by itself (`ahci_pump` in `src/ahci.c`),
+because a sleeping hard disk needs seconds to spin up. IDE disks are still written directly.
+
+## Installing and updating
+`src/install.c` copies a Willows disk to another drive and `apps/winstall.c` is its window (`winstall -list` and `winstall -update` in the
+Terminal do without one). The kernel makes the rules: only drives inside the PC can be written to, only the disk the PC was started
+from can be installed, erasing needs the word ERASE, and the program asks for the work one step (1 MB) at a time.
+- The system part (sectors 0 to 122879) is read into memory whole before anything is written, stamped with the drive's number, written
+  without its boot sector, read back and compared; the boot sector comes last. Interrupted before that, the drive simply does not start.
+- With "bring my files along", the saved-data area is copied as it is on the disk; saving pauses meanwhile (`fs_hold`).
+- An update copies the system part only, from the newest other Willows disk. The running system can update itself: everything it uses is
+  in memory.
+- What is on a drive is read by `src/rust/src/parts.rs` (partition tables and file systems, untrusted data).
+- The UEFI partition has GRUB twice, as `EFI/BOOT/BOOTX64.EFI` and as `EFI/Microsoft/Boot/bootmgfw.efi`: some laptops only try the
+  second path on a built-in drive.
 
 ## Networking and HTTPS
 - `src/nic.c` picks the network card's driver: `src/e1000.c` (Intel, QEMU's default) or `src/rtl8168.c` (Realtek RTL8168/8111,

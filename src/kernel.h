@@ -87,7 +87,7 @@ void audio_pause(int k, int p); void audio_volume(int k, u32 l, u32 r); void aud
 extern volatile int audio_master, audio_muted;                    /* the volume of everything, 0..100 */
 void audio_proc_exit(int pid); void winmm_proc_exit(int pid);
 /* usb.c: xHCI USB controllers - keyboards, mice and hubs, and USB storage as the saved-files disk */
-void usb_init(void); void usb_poll(void); void usb_service(void); int usb_disks(void);
+void usb_init(void); void usb_poll(void); void usb_service(void); int usb_disks(void); int usb_disk_ok(int d);
 void usb_disk_drain(void); void usb_write_pump(void); u32 usb_write_queued(void); int usb_write_failed(void); int usb_disk_read(int d, u32 lba, u32 n, void *buf); int usb_disk_write(int d, u32 lba, u32 n, const void *buf); u64 usb_disk_sectors(int d); const char *usb_disk_name(int d);
 void ci_push(int vk, int ch, int down); void ci_key(int vk, int ch); int ci_count(void); int ci_pop(int *vk, int *ch, int *down, int *st, int remove); void ci_flush(void);   /* console input events */
 int kb_event(int *vk, int *ch); void kb_flush(void);   /* key-down events: virtual-key code + translated char */
@@ -207,7 +207,16 @@ int fs_count(void); struct ramfile *fs_get(int i); struct ramfile *fs_find(const
 #define DATA_LBA 122880
 #define DATA_SECTORS 2097152
 int ata_init(void); u32 ata_sectors(void); int ata_read(u32 lba,u32 n,void *buf); int ata_write(u32 lba,u32 n,const void *buf);
-int fs_load_disk(void); int fs_persistence(void);
+/* ahci.c: SATA drives */
+void ahci_init(void); void ahci_pump(void); void ahci_drain(void); void ahci_off(void); int ahci_disks(void); int ahci_ok(int i); u64 ahci_sectors(int i); const char *ahci_name(int i); const char *ahci_serial(int i);
+u32 ahci_queued(int i); int ahci_failed(int i); int ahci_read(int i, u32 lba, u32 n, void *buf); int ahci_write(int i, u32 lba, u32 n, const void *buf);
+/* disk.c: IDE, SATA and USB disks under one numbering */
+int disk_exists(int d); int disk_next(int d); int disk_is_usb(int d); int disk_read(int d, u32 lba, u32 n, void *b); int disk_write(int d, u32 lba, u32 n, const void *b); u64 disk_sectors(int d);
+const char *disk_name(int d); const char *disk_serial(int d); u32 disk_queued(int d); int disk_write_failed(int d); void disk_pump(void); void disk_drain(void);
+#define DISK_INFO_LBA 2046
+struct disk_info { u32 id; u64 built; char version[64]; }; int disk_info(int d, struct disk_info *o);
+int fs_load_disk(const char *cmdline); int fs_persistence(void); int fs_disk(void); int fs_willows_disk(int d, const char **why); u32 fs_disk_end(void); void fs_hold(int on); int fs_held(void);
+extern const struct export install_exports[]; extern const unsigned install_nexports;   /* install.c: installing on a drive, updating */
 int fs_is_file(void *fp); int fs_is_handle(u64 h);
 int fs_hread(u64 h, void *buf, u32 n, u32 *got); int fs_hwrite(u64 h, const void *buf, u32 n, u32 *wrote); int fs_hclose(u64 h); void fs_hseek(u64 h, u64 pos);
 /* wm.c */

@@ -512,7 +512,7 @@ static void app_key(const char *n, char *out, int max){
 }
 /* name shown in the Start menu: "putty" -> "PuTTY", "notes" -> "Notes" */
 static void app_display(const char *n, char *out, int max){
-  static const char *const known[][2]={{"putty","PuTTY"},{"fastfetch","Fastfetch"},{"tmlwn","TMLWN"},{"librewolf","LibreWolf"},{"firefox","Firefox"},{"jstest","JS test"},{"apitest","API test"},{"apitest2","API test 2"},{"apitest3","API test 3"},{"dlgtest","Dialog test"},{"dlltest","DLL test"},{"nettest","Network test"},{"httpd","Web server"}};
+  static const char *const known[][2]={{"winstall","Install Willows"},{"putty","PuTTY"},{"fastfetch","Fastfetch"},{"tmlwn","TMLWN"},{"librewolf","LibreWolf"},{"firefox","Firefox"},{"jstest","JS test"},{"apitest","API test"},{"apitest2","API test 2"},{"apitest3","API test 3"},{"dlgtest","Dialog test"},{"dlltest","DLL test"},{"nettest","Network test"},{"httpd","Web server"}};
   char k[32]; app_key(n,k,32);
   for(unsigned i=0;i<sizeof known/sizeof *known;i++) if(!strcmp(k,known[i][0])){ int j=0; for(;known[i][1][j]&&j<max-1;j++) out[j]=known[i][1][j]; out[j]=0; return; }
   int j=0; for(;k[j]&&j<max-1;j++) out[j]=k[j]; out[j]=0; if(out[0]>='a'&&out[0]<='z') out[0]-=32;
@@ -540,6 +540,9 @@ static void app_icon(int x,int y,int sz,const char *name,int selected){
     static const int dx[8]={0,14,20,14,0,-14,-20,-14}, dy[8]={-20,-14,0,14,20,14,0,-14};
     for(int i=0;i<8;i++) gfx_line_aa(x+c,y+c,x+c+dx[i]*sz/64,y+c+dy[i]*sz/64,sz*9/24,0xF1F5F9);
     gfx_round_rect(x+c-S(16),y+c-S(16),S(32),S(32),S(16),0xF1F5F9); gfx_round_rect(x+c-S(7),y+c-S(7),S(14),S(14),S(7),0x64748B); return; }
+  if(!strcmp(k,"winstall")){                                       /* an arrow into a drive */
+    gfx_round_rect(x,y,sz,sz,sz/4,0x2563EB); gfx_round_rect(x+S(12),y+S(38),S(40),S(14),S(4),0xDBEAFE); gfx_round_rect(x+S(42),y+S(43),S(5),S(4)>0? S(4) : 1,S(2),0x2563EB);
+    L16(32,12,32,32,40,0xFFFFFF); L16(22,23,32,33,40,0xFFFFFF); L16(42,23,32,33,40,0xFFFFFF); return; }
   if(!strcmp(k,"snake")){
     gfx_round_rect(x,y,sz,sz,sz/4,0x16A34A); L16(16,46,32,46,72,0xBBF7D0); L16(32,46,32,22,72,0xBBF7D0); L16(32,22,48,22,72,0xBBF7D0);
     gfx_round_rect(x+S(45),y+S(18),S(5),S(5),S(3),0x14532D); gfx_round_rect(x+S(44),y+S(42),S(8),S(8),S(4),0xF87171); return; }

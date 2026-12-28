@@ -183,6 +183,12 @@ static void ep_recover(struct dev *d, int dci){
   command(h,phys(&p->r.t[p->r.enq])|p->r.cyc,0,(16u<<10)|((u32)d->slot<<24)|((u32)dci<<16));
 }
 
+/* Pulled out? Then no answer will come, and waiting for one (10 s, three times, with resets in between) only freezes everything */
+static int unplugged(struct dev *d){ return !(rd(d->h->op+0x400+0x10*(d->rport-1),0)&1); }
+static int wait_answer(struct dev *d, volatile int *f, u32 ms){
+  for(u32 t=ticks;;){ if(wait_flag(f,20)) return 1; if((u32)(ticks-t)>=ms || unplugged(d)) return 0; }
+}
+
 /* ---- control transfers (endpoint 0): data goes through d->ctl (at most 1 KB) ---- */
 static int ctrl(struct dev *d, u8 rt, u8 req, u16 val, u16 idx, u16 len){
   struct ep *p=&d->ep[1]; int in=rt&0x80; u32 trt= len? (in? 3 : 2) : 0;
@@ -191,7 +197,7 @@ static int ctrl(struct dev *d, u8 rt, u8 req, u16 val, u16 idx, u16 len){
   if(len) ring_push(&p->r,phys(d->ctl),len,(3u<<10)|(in? 1u<<16 : 0));
   ring_push(&p->r,0,0,(4u<<10)|(1u<<5)|((len && in)? 0 : 1u<<16));
   mb(); d->h->db[d->slot]=1;
-  if(!wait_flag(&p->done,3000)){ kdbg("  [usb!] slot %d: request %x timed out\n",d->slot,req); return -1; }
+  if(!wait_answer(d,&p->done,3000)){ kdbg("  [usb!] slot %d: request %x timed out\n",d->slot,req); return -1; }
   if(p->cc!=1 && p->cc!=13){ if(p->cc==6) ep_recover(d,1); return -1; }
   return 0;
 }
@@ -214,7 +220,7 @@ static void bulk_abort(struct dev *d, int dci){
 }
 static int bulk(struct dev *d, int dci, void *buf, u32 len){
   struct ep *p=&d->ep[dci]; bulk_start(d,dci,buf,len);
-  if(!wait_flag(&p->done,10000)){ bulk_abort(d,dci); return -1; }
+  if(!wait_answer(d,&p->done,10000)){ bulk_abort(d,dci); return -1; }
   if(p->cc==1 || p->cc==13) return 0;
   if(p->cc==6){ ep_recover(d,dci); ctrl(d,0x02,1,0,(u16)p->addr,0); return -2; }   /* stall: clear the halt on both sides */
   return -1;
@@ -594,9 +600,9 @@ static int rw(int ix, u32 lba, u32 n, void *buf, int write){
     u32 most= !write && d->speed>=4 && !d->small? MSC_BIG : MSC_MAX, k= n>most? most : n; u8 cb[16]; memset(cb,0,16);
     cb[0]= write? 0x2A : 0x28; cb[2]=(u8)(lba>>24); cb[3]=(u8)(lba>>16); cb[4]=(u8)(lba>>8); cb[5]=(u8)lba; cb[7]=(u8)(k>>8); cb[8]=(u8)k;
     if(write) memcpy(bounce,p,k*512);
-    int r=-1; for(int tries=0;tries<3 && r;tries++){ r=scsi(d,cb,10,bounce,k*512,!write);
+    int r=-1; for(int tries=0;tries<3 && r && !unplugged(d);tries++){ r=scsi(d,cb,10,bounce,k*512,!write);
       if(r && k>MSC_MAX){ d->small=1; break; } }
-    if(r && k>MSC_MAX){ kdbg("  [usb] %s: big read failed: smaller ones from now on\n",d->name); continue; }
+    if(r && k>MSC_MAX && !unplugged(d)){ kdbg("  [usb] %s: big read failed: smaller ones from now on\n",d->name); continue; }
     if(r){ kdbg("  [usb!] %s: %s at sector %u failed\n",d->name,write? "write" : "read",lba); return -1; }
     if(!write) memcpy(p,bounce,k*512);
     p+=k*512; lba+=k; n-=k;
@@ -648,6 +654,7 @@ int usb_write_failed(void){ int r=wq_failed; wq_failed=0; return r; }      /* si
 static void wq_wait(u32 most){ while(wq_bytes>most || (!most && W.stage)){ usb_poll(); usb_write_pump(); __asm__ volatile("pause"); } }
 void usb_disk_drain(void){ sync_t=ticks; wq_wait(0); if(sync_ix>=0){ sync_t=ticks-10000; usb_write_pump(); wq_wait(0); } }                 /* everything on the stick for good: before turning off */
 int usb_disks(void){ return ndisks; }
+int usb_disk_ok(int d){ return disk(d)!=0; }                              /* (0: unplugged) */
 int usb_disk_read(int d, u32 lba, u32 n, void *buf){ wq_wait(0); return rw(d,lba,n,buf,0); }
 int usb_disk_write(int ix, u32 lba, u32 n, const void *buf){
   const u8 *p=buf; if(!disk(ix)) return -1;
