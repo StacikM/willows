@@ -706,7 +706,7 @@ static int main_idx[40], nmain, demo_idx[40], ndemo, demo_open;
 #define SC_LOG 1998                                               /* "System log": dmesg without a keyboard, when that is what does not work */
 static struct { char name[32], path[160]; } sc[MAXSC]; static int nsc;
 static void shortcuts_load(void){
-  nsc=0; struct ramfile *f=fs_find("/System/shortcuts.cfg"); if(!f || f->isdir || !f->data) return;
+  nsc=0; struct ramfile *f=fs_find("/System/shortcuts.cfg"); if(!f || f->isdir || !fs_load(f) || !f->data) return;
   const char *p=(const char *)f->data, *end=p+f->size;
   while(p<end && nsc<MAXSC){
     const char *e=p; while(e<end && *e!='\n') e++;

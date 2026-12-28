@@ -278,7 +278,7 @@ int pe_load_ex(const void *file, u64 size, struct pe_image *out, int isdll){
     }
   }
   if(paged && o->secalign>=4096){                                        /* the image is complete: share its read-only pages with other copies */
-    struct share *sh=share_get(file,size,o->imagesz);
+    struct share *sh=share_get(fs_owner(file),size,o->imagesz);          /* (known by the file, not its bytes' address: they leave memory and come back somewhere else; share_pages compares anyway) */
     if(sh){ sh->users++; share_pages(sh,img,sec,c->nsec,o->imagesz);
       for(int i=nmapped-1;i>=0;i--) if(mapped[i].base==vbase){ mapped[i].sh=sh; break; } }
   }

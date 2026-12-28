@@ -48,6 +48,7 @@ static int fs_mkdir(const char *p){ (void)p; return 1; }  static void fs_flush(v
 static void random_bytes(void *b, u32 n){ u8 *p=b; while(n--) *p++=(u8)rand(); }
 #include <bearssl.h>
 #include "../../src/wpa.c"
+static int fs_load(struct ramfile *f){ return f->data!=0; } static const u8 *fs_data(struct ramfile *f){ return f->data; }
 static struct ramfile *fs_find(const char *p){ if(is_cfg(p)) return f_cfg.data? &f_cfg : 0; CHECK(!strncmp(p,"/System/firmware/qca9377/",25),"file %s: not an absolute path",p); if(no_files) return 0; return strstr(p,"firmware.bin")? &f_fw : strstr(p,"board-2.bin")? (f_b2.size? &f_b2 : 0) : strstr(p,"board.bin")? (f_b.size? &f_b : 0) : 0; }
 
 /* ---- the chip ---- */

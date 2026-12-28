@@ -209,7 +209,7 @@ static BOOL WINAPI i_GetNamedPipeHandleStateA(u64 h, DWORD *st, DWORD *cur_, DWO
 #define MAXMAP 224                                        /* handles 0x7A00..0x7ADF (pipes start at 0x7B00) */
 #define MAXVIEW 1024
 #define MAPBASE 0x7A00
-struct fmap { u8 used, write, borrowed; int refs, views;                /* borrowed: base is the file's own data (read-only mapping) */ char name[64]; u8 *base; u64 size; struct ramfile *f; };
+struct fmap { u8 used, write, borrowed, adopted; int refs, views;                /* borrowed: base is the file's own data (read-only mapping) */ char name[64]; u8 *base; u64 size; struct ramfile *f; };
 struct view { u8 *p; u64 len; int map; };
 static struct fmap M[MAXMAP]; static struct view V[MAXVIEW];
 int map_is_handle(u64 h){ return h>=MAPBASE && h<MAPBASE+MAXMAP && M[h-MAPBASE].used; }
@@ -222,6 +222,8 @@ void ipc_report(void){                                                       /* 
 }
 /* fs.c asks before freeing a deleted file's data: a read-only mapping may be showing that very memory */
 int fmap_borrows(const void *data){ if(!data) return 0; for(int i=0;i<MAXMAP;i++) if(M[i].used && M[i].borrowed && M[i].base==data) return 1; return 0; }
+/* the file has no use for these bytes any more (it was deleted, or outgrew them), but mappings may still show them: then the last one frees them. 0: none does */
+int fmap_adopt(const void *data){ int n=0; if(data) for(int i=0;i<MAXMAP;i++) if(M[i].used && M[i].borrowed && M[i].base==data){ M[i].adopted=1; n++; } return n; }
 void map_addref(u64 h){ if(map_is_handle(h)) M[h-MAPBASE].refs++; }                  /* DuplicateHandle */
 /* NtQuerySection(SectionBasicInformation): {BaseAddress, AllocationAttributes, MaximumSize} */
 static u32 WINAPI i_NtQuerySection(u64 h, u32 cls, u8 *out, u64 len, u64 *ret){
@@ -230,17 +232,18 @@ static u32 WINAPI i_NtQuerySection(u64 h, u32 cls, u8 *out, u64 len, u64 *ret){
   if(ret) *ret=24; return 0;
 }
 static int map_trace(void);
-static void map_release(struct fmap *m){ if(m->refs<=0 && m->views<=0){ if(map_trace()) kdbg("  [map] %p freed (pid %d)\n",(void*)(MAPBASE+(u64)(m-M)),cur->pid); if(!m->borrowed) heap_free(m->base); m->used=0; } }
+static void map_release(struct fmap *m){ if(m->refs<=0 && m->views<=0){ if(map_trace()) kdbg("  [map] %p freed (pid %d)\n",(void*)(MAPBASE+(u64)(m-M)),cur->pid); m->used=0; if(!m->borrowed || (m->adopted && !fmap_borrows(m->base))) heap_free(m->base); } }
 void map_close(u64 h){ if(!map_is_handle(h)) return; struct fmap *m=&M[h-MAPBASE]; m->refs--; if(map_trace()) kdbg("  [map] close %p -> refs %d views %d\n",(void*)h,m->refs,m->views); map_release(m); }
 static u64 map_create(u64 hfile, DWORD prot, DWORD hi, DWORD lo, const char *name){
   u64 size=((u64)hi<<32)|lo; struct ramfile *f=0;
   if(hfile!=(u64)-1){ f=fs_handle_file(hfile); if(!f){ win32_set_last_error(ERR_INVALID_HANDLE); return 0; } if(!size) size=f->size; }
   if(!size){ win32_set_last_error(ERR_INVALID_PARAMETER); return 0; }
   if(name && *name) for(int i=0;i<MAXMAP;i++) if(M[i].used && !stricmp(M[i].name,name)){ M[i].refs++; win32_set_last_error(ERR_ALREADY_EXISTS); return MAPBASE+(u64)i; }
+  if(f && !fs_load(f)){ win32_set_last_error(1117); return 0; }                                   /* ERROR_IO_DEVICE */
   int idx=-1; for(int i=0;i<MAXMAP;i++) if(!M[i].used){ idx=i; break; } if(idx<0){ kdbg("  [map!] CreateFileMapping(%u KB): all %d mappings in use (pid %d)\n",(u32)(size>>10),MAXMAP,cur->pid); win32_set_last_error(8); return 0; }
   struct fmap *m=&M[idx]; memset(m,0,sizeof *m);
   int ro=(prot&0xFF)==0x02 || (prot&0xFF)==0x20;                  /* PAGE_READONLY, PAGE_EXECUTE_READ */
-  if(f && f->data && ro && size<=f->size){ m->base=f->data; m->borrowed=1; }   /* read-only view of a file: its data is in memory already, every process shares it */
+  if(f && f->data && ro && size<=f->size && !(cur && cur->teb32 && (u64)f->data>>32)){ m->base=f->data; m->borrowed=1; }   /* read-only view of a file: its data is in memory already, every process shares it */
   else { u64 cap=(size+0xFFF)&~0xFFFull; m->base=heap_alloc(cap); if(!m->base){ kdbg("  [map!] CreateFileMapping(%u KB): out of memory (pid %d)\n",(u32)(size>>10),cur->pid); win32_set_last_error(8); return 0; } }
   m->used=1; m->refs=1; m->size=size; m->f=f; m->write=(prot&(0x04|0x08|0x40|0x80))!=0;
   if(name) for(unsigned k=0;name[k]&&k<63;k++) m->name[k]=name[k];
@@ -248,7 +251,7 @@ static u64 map_create(u64 hfile, DWORD prot, DWORD hi, DWORD lo, const char *nam
   win32_set_last_error(0); return MAPBASE+(u64)idx;
 }
 static int map_trace(void){ struct ramfile *f=fs_find("/System/apitrace.cfg"); return f && !f->isdir; }    /* log mappings while tracing (debugging) */
-static u64 WINAPI i_CreateFileMappingA(u64 hf, void *sa, DWORD prot, DWORD hi, DWORD lo, const char *name){ (void)sa; u64 r=map_create(hf,prot,hi,lo,name);
+static u64 WINAPI i_CreateFileMappingA(u64 hf, void *sa, DWORD prot, DWORD hi, DWORD lo, const char *name){ (void)sa; if(hf!=(u64)-1) fs_hprepare(hf,1); u64 r=map_create(hf,prot,hi,lo,name);
   if(map_trace()) kdbg("  [map] CreateFileMapping(file %p, prot %x, size %x:%x, %s) = %p\n",(void*)hf,prot,hi,lo,name? name : "-",(void*)r); return r; }
 static u64 WINAPI i_CreateFileMappingW(u64 hf, void *sa, DWORD prot, DWORD hi, DWORD lo, const u16 *name){ char t[200]; if(name) w2a(name,t,200); return i_CreateFileMappingA(hf,sa,prot,hi,lo,name? t : 0); }
 static u64 WINAPI i_OpenFileMappingA(DWORD acc, BOOL inh, const char *name){ (void)acc;(void)inh; if(name) for(int i=0;i<MAXMAP;i++) if(M[i].used && !stricmp(M[i].name,name)){ M[i].refs++; return MAPBASE+(u64)i; } win32_set_last_error(ERR_FILE_NOT_FOUND); return 0; }

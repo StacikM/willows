@@ -96,8 +96,9 @@ void kmain(u32 magic, u32 mbi_addr){
     if(ar && !ar->isdir && ar->size) proc_spawn_cmd("terminal","terminal -c @/System/autorun.cfg");     /* each line is run in turn */
   }
   if(gfx_ok) wifi_boot();                                         /* the Wi-Fi network used last, in the background */
+  freeze_watch(1);
   for(;;){
-    if(seq){                                                       /* text mode: run every program in order */
+    if(seq){                                                      /* text mode: run every program in order */
       if(procs_alive()==0 && next<app_count()){ if(!cmd||!has_autostart_any(cmd)||has_autostart(cmd,app_name(next))) proc_spawn(app_name(next)); next++; }
       else if(procs_alive()==0 && next>=app_count()){ kputs("\nNothing left to run. System idle.\n"); seq=0; }
     }

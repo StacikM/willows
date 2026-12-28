@@ -78,7 +78,7 @@ static struct ramfile *mui_file(u64 hmod){
 static const u8 *res_find(u64 hmod, u64 name, u64 type, u32 *size){
   u32 rva, rsz; const u8 *img = res_base(hmod, &rva, &rsz);
   if(img){ struct resimg ri = {img, 0, 0, 0, 0}; const u8 *p = res_walk(&ri, rva, rsz, name, type, size); if(p) return p; }
-  struct ramfile *f = mui_file(hmod); if(!f || f->size < 0x200 || f->data[0] != 'M' || f->data[1] != 'Z') return 0;
+  struct ramfile *f = mui_file(hmod); if(!f || f->size < 0x200 || !fs_data(f) || f->data[0] != 'M' || f->data[1] != 'Z') return 0;
   const u8 *b = f->data; u32 nt = *(const u32 *)(b + 0x3C); if((u64)nt + 24 + 240 > f->size || memcmp(b + nt, "PE\0\0", 4)) return 0;
   u16 nsec = *(const u16 *)(b + nt + 6), optsz = *(const u16 *)(b + nt + 20); const u8 *opt = b + nt + 24; u16 magic = *(const u16 *)opt;
   u64 secs = (u64)nt + 24 + optsz; if(secs + 40ull * nsec > f->size) return 0;

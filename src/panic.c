@@ -9,17 +9,20 @@ void WINAPI kernel_panic(const char *fmt, ...){
   r.rip=(u64)__builtin_return_address(0); __asm__ volatile("mov %%rsp,%0":"=r"(r.rsp)); __asm__ volatile("mov %%rbp,%0":"=r"(r.rbp));
   kernel_panic_regs(reason,&r);
 }
-/* WillowsTestPanic(kind): stop the kernel on purpose, to test the panic path (Terminal: "panic c|rust|fault").
-   0 = kernel_panic() from C, 1 = Rust's panic!, 2 = a NULL pointer access in the kernel's own context (the main loop does it). */
+/* WillowsTestPanic(kind): stop the kernel on purpose, to test the panic path (Terminal: "panic c|rust|fault|hang|hangcall").
+   0 = kernel_panic() from C, 1 = Rust's panic!, 2 = a NULL pointer access in the kernel's own context (the main loop does it),
+   3 = an endless loop there, 4 = an endless loop in this very call (closes only the calling program); see freeze_check in proc.c. */
 static volatile int fault_req;
 extern void rust_test_panic(void);
+static __attribute__((noinline)) void test_hang(void){ for(;;) __asm__ volatile("pause"); }
 static int WINAPI p_WillowsTestPanic(int kind){
   if(kind==0) kernel_panic("test panic requested by %s", (cur && cur!=&procs[0])? cur->name : "the kernel");
   if(kind==1) rust_test_panic();
-  if(kind==2){ fault_req=1; return 1; }
+  if(kind==2 || kind==3){ fault_req=kind-1; return 1; }
+  if(kind==4) test_hang();
   return 0;
 }
-void panic_service(void){ if(fault_req){ fault_req=0; volatile u64 *p=(volatile u64 *)0x8; *p=0; } }
+void panic_service(void){ if(fault_req==2) test_hang(); if(fault_req){ fault_req=0; volatile u64 *p=(volatile u64 *)0x8; *p=0; } }
 /* WillowsKernelLog(buf, n): the kernel log for the Terminal's dmesg command; the bytes copied, or with buf=0 its length */
 static u32 WINAPI p_WillowsKernelLog(char *buf, u32 n){ return klog_read(buf,n); }
 const struct export panic_exports[]={ {"kernel32","WillowsTestPanic",(void *)p_WillowsTestPanic}, {"kernel32","WillowsKernelLog",(void *)p_WillowsKernelLog} };

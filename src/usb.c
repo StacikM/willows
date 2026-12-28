@@ -155,7 +155,7 @@ void usb_poll(void){
 static int wait_flag(volatile int *f, u32 ms){
   u32 t=ticks; u64 spins=0, lim=(u64)ms*20000;
   while(!*f){ usb_poll(); if((u32)(ticks-t)>=ms || ++spins>lim) return 0; __asm__ volatile("pause"); }
-  return 1;
+  kernel_alive(); return 1;
 }
 
 /* ---- commands ---- */
@@ -650,6 +650,7 @@ void usb_write_pump(void){
   busy=0;
 }
 u32 usb_write_queued(void){ return wq_bytes; }                             /* bytes on their way */
+int usb_write_busy(void){ return wq_head || W.stage; }
 int usb_write_failed(void){ int r=wq_failed; wq_failed=0; return r; }      /* since the last time this was asked */
 static void wq_wait(u32 most){ while(wq_bytes>most || (!most && W.stage)){ usb_poll(); usb_write_pump(); __asm__ volatile("pause"); } }
 void usb_disk_drain(void){ sync_t=ticks; wq_wait(0); if(sync_ix>=0){ sync_t=ticks-10000; usb_write_pump(); wq_wait(0); } }                 /* everything on the stick for good: before turning off */

@@ -323,7 +323,7 @@ static DWORD WINAPI x_GetPrivateProfileStringA(const char *s, const char *k, con
   if(!n || !b) return 0;
   char path[260]; const char *fp=f? f : "win.ini"; int abs= fp[0]=='\\' || fp[0]=='/' || (fp[0] && fp[1]==':');
   ksnprintf(path,sizeof path, abs? "%s" : "/Windows/%s", fp);                      /* a bare name is in the Windows folder */
-  struct ramfile *r=fs_find(path);
+  struct ramfile *r=fs_find(path); if(r && !fs_load(r)) r=0;
   if(r && !r->isdir && (s==0 || k==0)){
     DWORD at=0; int in=0; const char *p=(const char *)r->data, *e=p+r->size;
     while(p<e){ const char *q=p; while(q<e && *q!='\n') q++; const char *a=p, *z=q; p=q+1;

@@ -167,6 +167,7 @@ static void scan_fonts(void){
   for(int i=0;i<n && nfonts<MAXFONTS;i++){
     struct ramfile *rf=ents[i]; if(rf->isdir) continue; const char *nm=fs_leaf(rf); int l=(int)strlen(nm); if(l<5) continue;
     const char *ext=nm+l-4; if(stricmp(ext,".ttf") && stricmp(ext,".otf") && stricmp(ext,".ttc")) continue;
+    if(!rf->size || !fs_data(rf)) continue;
     int faces=stbtt_GetNumberOfFonts(rf->data); if(faces<1) faces=1;
     for(int fi=0;fi<faces && nfonts<MAXFONTS;fi++){
       struct font *f=&fonts[nfonts]; if(!load_font(f,rf->data,rf->size,fi)) continue;
@@ -217,7 +218,7 @@ static void *vt_stream_[]={st_qi,com_addref,com_release,st_read,st_rel,st_size,s
 /* the local loader: the reference key is the file's path in Willows' file system */
 static HRESULT M ll_qi(struct com *o, const struct guid *g, void **out){ return qi(o,g,&IID_FileLoader,&IID_LocalLoader,out,"LocalFontFileLoader"); }
 static HRESULT M ll_stream(struct com *o, const char *key, u32 size, struct stream **out){
-  (void)o;(void)size; struct ramfile *f=fs_find(key); if(!f||f->isdir) return DWRITE_E_FILENOTFOUND;
+  (void)o;(void)size; struct ramfile *f=fs_find(key); if(!f||f->isdir||!fs_data(f)) return DWRITE_E_FILENOTFOUND;
   struct stream *s=obj_new(vt_stream,sizeof *s); if(!s) return E_OUTOFMEMORY; s->data=f->data; s->size=f->size; *out=s; return S_OK;
 }
 static HRESULT M ll_pathlen(struct com *o, const char *key, u32 size, u32 *len){ (void)o;(void)size; *len=(u32)strlen(key)+3; return S_OK; }   /* "C:\" + path */
@@ -243,7 +244,7 @@ static struct dwfile *file_for_path(const char *path){ struct dwfile *f=obj_new(
 /* the bytes of a font file: straight from the file system, or read whole through the program's loader (and kept) */
 static struct { void *loader; u8 *key; u32 ks; u8 *data; u64 size; } cache[64]; static int ncache;
 static int file_data(struct dwfile *f, u8 **data, u64 *size){
-  if(!f->loader){ struct ramfile *r=fs_find(f->path); if(!r||r->isdir) return 0; *data=r->data; *size=r->size; return 1; }
+  if(!f->loader){ struct ramfile *r=fs_find(f->path); if(!r||r->isdir||!fs_data(r)) return 0; *data=r->data; *size=r->size; return 1; }
   for(int i=0;i<ncache;i++) if(cache[i].loader==f->loader && cache[i].ks==f->keysize && !memcmp(cache[i].key,f->key,f->keysize)){ *data=cache[i].data; *size=cache[i].size; return 1; }
   void *st=0; if(VCALL(f->loader,3,HRESULT (M*)(void*,const void*,u32,void**))(f->loader,f->key,f->keysize,&st)<0 || !st) return 0;
   u64 n=0; VCALL(st,5,HRESULT (M*)(void*,u64*))(st,&n); const void *p=0; void *ctx=0; u8 *copy= n? heap_alloc(n) : 0;

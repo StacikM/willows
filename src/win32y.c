@@ -225,7 +225,7 @@ static DWORD WINAPI y_SearchPathW(const u16 *path, const u16 *file, const u16 *e
 /* GetBinaryType: what kind of program a file is (py.exe checks the Pythons it finds) */
 static BOOL WINAPI y_GetBinaryTypeW(const u16 *name, DWORD *type){
   char a[260]; w2a(name,a,260); struct ramfile *r=fs_find(a); if(!r || r->isdir){ win32_set_last_error(2); return 0; }
-  const u8 *d=r->data; if(r->size<0x40 || d[0]!='M' || d[1]!='Z'){ win32_set_last_error(193); return 0; }
+  int ok=fs_load(r); const u8 *d=r->data; if(!ok || r->size<0x40 || d[0]!='M' || d[1]!='Z'){ win32_set_last_error(193); return 0; }
   u32 pe=*(const u32 *)(d+0x3C); if((u64)pe+26>r->size || d[pe]!='P' || d[pe+1]!='E'){ if(type) *type=1; return 1; }   /* SCS_DOS_BINARY */
   u16 magic=*(const u16 *)(d+pe+24); if(type) *type= magic==0x20B? 6 : 0; return 1;           /* SCS_64BIT_BINARY / SCS_32BIT_BINARY */
 }

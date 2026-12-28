@@ -4,7 +4,7 @@
 Lists the USB drives plugged into this computer (never internal disks, never the disk Linux runs from), lets you pick one,
 shows what is on it, asks you to type its name to confirm, writes the image (default willows.img; build it with make img) and
 reads it back to check every byte. Writing erases the stick. Only the used part of the image is written: the system
-partitions and the saved files, not the empty rest of the 4 GB data area, so a stick takes about a minute instead of ten.
+partitions and the saved files, not the empty rest of the data area, so a stick takes about a minute instead of ten.
 A stick that already has Willows can be updated instead: only the system is written (60 MB), and the files, settings and Wi-Fi
 network saved on the stick stay; the image's own saved files are then not copied. The stick then boots BIOS and UEFI PCs (turn Secure Boot off) and Willows saves its files on it.
 

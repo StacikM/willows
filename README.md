@@ -18,7 +18,7 @@ desktop (taskbar, Start menu, file manager, terminal, text editor, settings) and
 | **LibreWolf / Firefox** | Runs with its usual multi-process setup: HTTPS sites, YouTube pages, extensions (uBlock Origin), downloads with a save dialog, menus and its own title bar. Needs about 6 GB of RAM. Video playback does not work yet. |
 | **Classic Win32 programs** | PuTTY's real configuration dialog and terminal; dialog-based and GDI programs; console programs. |
 | **Desktop** | Taskbar with program icons, Start menu, a panel with the volume, the screen's brightness and the Wi-Fi networks (brightness: Intel laptops of about 2013 to 2018 or through ACPI; not tried on a real one yet), desktop icons, file manager with search and list/grid views, terminal with pipes and redirection, Notes, Settings (US and French AZERTY keyboards, wallpaper themes). |
-| **Files** | `C:\` file system saved to the boot disk (up to 4 GB; a SATA or IDE drive, or the USB stick Willows booted from), with the Windows behaviour programs rely on. |
+| **Files** | `C:\` file system saved to the boot disk (all of it, up to 2 TB; a SATA or IDE drive, or the USB stick Willows booted from), with the Windows behaviour programs rely on. |
 | **PCs** | Boots on BIOS and UEFI PCs from a USB stick, and can be installed on a SATA drive inside the PC and updated from a stick (so far only tried on pretend drives); USB keyboards, mice, touchpads (as a mouse) and hubs (xHCI) or PS/2 ones; a laptop's battery level (ACPI; works on an Acer Aspire E 15). |
 | **Network** | Intel e1000 and Realtek RTL8168 (new, not tried on a real card yet), IPv4 (DHCP, DNS, TCP, UDP, ICMP), Winsock 2, TLS 1.2 with verified certificates, WinINet. |
 | **Wi-Fi** | Qualcomm QCA9377 only. `wifi` lists the networks nearby; `wifi connect NAME` joins one with a WPA2 password or none and remembers it. Works on an Acer Aspire E 15. |
@@ -60,13 +60,13 @@ only to the Willows disk it was started from, and other disks are left alone eve
 desktop on the firmware's framebuffer, USB and PS/2 keyboards and mice, saving to the stick, power off and restart. The network
 needs a cable and an Intel e1000-family or Realtek RTL8168/8111 port, or a Qualcomm QCA9377 Wi-Fi card. The Realtek driver has
 only been tested on a pretend chip so far, so to be safe download LibreWolf in QEMU first (`getlibrewolf`), then write the image to
-the stick. Programs load from the stick into RAM at boot, so a big saved-data area makes booting slower.
+the stick. Files are read from the stick when they are needed, so leave it plugged in while Willows runs.
 
 ### Installing on the PC, and updating
 Start the PC from the stick and open **Install Willows** in the Start menu. It lists the drives inside the PC with what is on them.
 Installing **erases the whole drive**: it asks you to type ERASE first, copies Willows (and, if you like, your files, settings and Wi-Fi
-network), and reads everything back to check it. Then shut down, pull the stick out and turn the PC on. Willows uses the first 4 GB of
-the drive. It needs a SATA drive (in AHCI mode) or an old IDE one of 1.2 GB or more; NVMe drives do not work yet. Willows cannot share a drive with
+network), and reads everything back to check it. Then shut down, pull the stick out and turn the PC on. Willows uses the whole
+drive (up to 2 TB). It needs a SATA drive (in AHCI mode) or an old IDE one of 1.2 GB or more; NVMe drives do not work yet. Willows cannot share a drive with
 another system.
 
 To update an installed Willows, make a stick with the new version (`make img`, `make usb`), plug it in, and open **Install Willows**

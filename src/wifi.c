@@ -204,7 +204,7 @@ static int fast_clock(void){                                             /* run 
 
 /* ---- the firmware files: a magic word, then {id, length, data} with everything on 4-byte borders ---- */
 struct blob { const u8 *p; u32 n; };
-static int file(const char *name, struct blob *b){ struct ramfile *f=fs_find(name); if(!f || f->isdir || !f->data || !f->size || f->size>8u<<20) return 0; b->p=f->data; b->n=(u32)f->size; return 1; }
+static int file(const char *name, struct blob *b){ struct ramfile *f=fs_find(name); if(!f || f->isdir || !f->size || f->size>8u<<20 || !fs_data(f)) return 0; b->p=f->data; b->n=(u32)f->size; return 1; }
 static int ie_next(struct blob *b, u32 *id, struct blob *data){          /* take the next element off the front; 0 at the end or when it does not fit */
   if(b->n<8) return 0;
   u32 h[2]; memcpy(h,b->p,8); b->p+=8; b->n-=8; if(h[1]>b->n) return 0;
@@ -692,7 +692,7 @@ static int join(const struct wifi_bss *b){
 static struct { u8 ssid[32], ssid_len, pmk[32], open; int chan; } N;
 static int unhex(const u8 *p, u32 n, u8 *out, u32 max){ u32 k=0; for(;k<max && 2*k+1<n;k++){ int v=0; for(int j=0;j<2;j++){ u8 c=p[2*k+(u32)j]; int x= c>='0'&&c<='9'? c-'0' : c>='a'&&c<='f'? c-'a'+10 : -1; if(x<0) return (int)k; v=v<<4|x; } out[k]=(u8)v; } return (int)k; }
 static int cfg_load(void){
-  memset(&N,0,sizeof N); N.open=1; struct ramfile *f=fs_find(CFG); if(!f || f->isdir || !f->data) return 0;
+  memset(&N,0,sizeof N); N.open=1; struct ramfile *f=fs_find(CFG); if(!f || f->isdir || !fs_load(f) || !f->data) return 0;
   const u8 *p=f->data; u32 left=(u32)f->size; int got=0;
   while(left){ u32 n=0; while(n<left && p[n]!='\n') n++;
     if(n>5 && !memcmp(p,"name=",5)){ N.ssid_len=(u8)unhex(p+5,n-5,N.ssid,32); got=N.ssid_len>0; }

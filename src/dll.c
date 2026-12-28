@@ -71,6 +71,9 @@ static struct mod *dll_load(const char *name, int owner){
   struct ramfile *f=find_file(name,owner);
   if(!f){ static char said[48][40]; static int nsaid; int dup=0; for(int i=0;i<nsaid;i++) if(!strcmp(said[i],key)) dup=1;      /* say it once per DLL */
     if(!dup){ if(nsaid<48) memcpy(said[nsaid++],key,40); kdbg("  [dll] %s: no such file\n",name); } return 0; }
+  if(!depth && cur && owner==cur->pid && !pe_owner){ fs_prepare(f,1);                                   /* LoadLibrary of a big DLL: the others go on while it is read (another thread may have loaded it meanwhile) */
+    if((m=find_mod(owner,key))){ m->refs++; return m; } if(!(f=find_file(name,owner))) return 0; }
+  if(!fs_load(f)) return 0;
   struct pe_image img; int saved=pe_owner; pe_owner=owner; depth++;
   int bad=pe_load_ex(f->data,f->size,&img,1); depth--; pe_owner=saved;
   if(bad){ kdbg("  [dll] %s: load failed\n",f->name); return 0; }

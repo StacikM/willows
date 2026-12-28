@@ -409,6 +409,7 @@ irq0_stub:
     out %al, $0x20                      /* EOI first: the next thread must get timer interrupts */
     mov 80(%rbp), %rdi                  /* interrupted rip */
     mov 88(%rbp), %rsi                  /* interrupted cs */
+    mov %rbp, %rdx                      /* the saved registers, for the freeze detector */
     call timer_preempt
     cli                                 /* resumed (or not switched): finish with interrupts off until iretq */
     fxrstor64 (%rsp)

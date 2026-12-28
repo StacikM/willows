@@ -75,7 +75,7 @@ static void shutdown_screen(const char *title, const char *step){
   card_line(small,card_y+100,step,0x9CA3AF);
 }
 void power_off(void){
-  shutdown_screen("Shutting down","Saving your files and settings...");
+  freeze_watch(0); shutdown_screen("Shutting down","Saving your files and settings...");
   fs_hold(0); klog_write(); reg_flush(); fs_flush(); disk_drain();               /* changes not saved yet (saving is deferred up to 2 s), and what is still on its way to the disk */
   shutdown_screen("Shutting down","Turning off...");
   ahci_off();                                                                    /* (hard disks park; needs the clock, so before cli) */
@@ -87,7 +87,7 @@ void power_off(void){
   for(;;) __asm__ volatile("hlt");
 }
 void power_restart(void){
-  shutdown_screen("Restarting","Saving your files and settings...");
+  freeze_watch(0); shutdown_screen("Restarting","Saving your files and settings...");
   fs_hold(0); klog_write(); reg_flush(); fs_flush(); disk_drain();
   shutdown_screen("Restarting","See you in a moment...");
   __asm__ volatile("cli"); wifi_off();                               /* (its chip must not write into the next system's memory) */

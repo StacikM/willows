@@ -97,6 +97,7 @@ static void ov_end(HANDLE h, u8 *ov, DWORD n, BOOL ok){
 }
 int pipe_read_ov(u64 h, void *buf, u32 n, u32 *got, u8 *ov); int pipe_write_ov(u64 h, const void *buf, u32 n, u32 *wrote, u8 *ov);
 static BOOL WINAPI k_WriteFile(HANDLE h, const char *buf, DWORD n, DWORD *written, LPVOID ov){
+  if(fs_is_handle(h)) fs_hprepare(h,1);                                    /* (others may run here, before the position is set; the handle may be closed after it) */
   if(fs_is_handle(h)){ DWORD w=0; ov_begin(h,ov); BOOL r=fs_hwrite(h,buf,n,&w); if(written) *written=w; ov_end(h,ov,w,r); return r; }
   if(pipe_is_handle(h)) return pipe_write_ov(h,buf,n,written,ov);
   if(h!=H_STDOUT && h!=H_STDERR){ last_error=6; return 0; }   /* ERROR_INVALID_HANDLE */
@@ -113,6 +114,7 @@ static BOOL WINAPI k_WriteConsoleW(HANDLE h, const u16 *b, DWORD n, DWORD *w, LP
 }
 static int trace_files(void){ struct ramfile *f=fs_find("/System/apitrace.cfg"); return f && !f->isdir; }
 static BOOL WINAPI k_ReadFile(HANDLE h, char *buf, DWORD n, DWORD *got, LPVOID ov){
+  if(fs_is_handle(h)) fs_hprepare(h,0);
   if(fs_is_handle(h)){ DWORD g=0; ov_begin(h,ov); BOOL r=fs_hread(h,buf,n,&g); if(got) *got=g; ov_end(h,ov,g,r);
     if(trace_files()) kdbg("  [file] ReadFile(%p, %u bytes%s) = %d, read %u\n",(void*)h,n,ov? ", overlapped" : "",r,g);
     if(r && ov && !g && n){ last_error=38; return 0; }                       /* ERROR_HANDLE_EOF: reading at or past the end with an offset */
@@ -179,11 +181,12 @@ static BOOL WINAPI k_CreateProcessA(const char *app, char *cmd, void *pa, void *
   int n=0; if(app){ while(*src && n<259) name[n++]=*src++; } else if(*src=='"'){ src++; while(*src && *src!='"' && n<259) name[n++]=*src++; if(*src=='"') src++; } else while(*src && *src!=' ' && n<259) name[n++]=*src++;
   name[n]=0; char path[260]; memcpy(path,name,(unsigned)n+1);                                              /* the path as typed, before it is reduced to a file name */
   { const char *b=name; for(const char *q=name;*q;q++) if(*q=='\\'||*q=='/') b=q+1; if(b!=name){ int k=0; while(b[k]){ name[k]=b[k]; k++; } name[k]=0; } }
+  { struct ramfile *e=fs_find(path); if(e && !e->isdir) fs_prepare(e,1); }                                   /* (a big program is read here, while the others go on; nothing below lets them) */
   static char full[2048]; int fn=0; if(cmd){ while(cmd[fn] && fn<2047){ full[fn]=cmd[fn]; fn++; } } else { for(int i=0;i<=n;i++) full[i]=name[i]; fn=n; } full[fn]=0;
   int pid=proc_spawn_cwd(name,full,dir? dir : cur->cwd);
   struct ramfile *f=0;
   if(pid<0){ f=fs_find(path); if((!f||f->isdir) && n<250){ int dot=0; for(const char *q=path;*q;q++){ if(*q=='.') dot=1; if(*q=='\\'||*q=='/') dot=0; } if(!dot){ memcpy(path+strlen(path),".exe",5); f=fs_find(path); } }      /* "prog" means "prog.exe" */
-    if(!f||f->isdir) f=fs_find(name); if(f && !f->isdir){ proc_set_next_exe(f->name); pid=proc_spawn_data(fs_leaf(f),f->data,f->size,full,dir? dir : cur->cwd); } }       /* an .exe stored on disk */
+    if(!f||f->isdir) f=fs_find(name); if(f && !f->isdir && fs_load(f)){ proc_set_next_exe(f->name); pid=proc_spawn_data(fs_leaf(f),f->data,f->size,full,dir? dir : cur->cwd); } }       /* an .exe stored on disk */
   if(pid<0){ last_error= (f && !f->isdir)? 193 : 2; kdbg("  [proc] CreateProcess by %s failed (error %u): %s\n",cur->name,last_error,full); return 0; }
   if(f && !f->isdir && pid>0 && pid<MAXPROC) memcpy(procs[pid].exe,f->name,128);                      /* so GetModuleFileName can name the file it was started from */
   else if(pid>0 && pid<MAXPROC){ struct ramfile *g=fs_find(path); if(g && !g->isdir) memcpy(procs[pid].exe,g->name,128); }             /* 193 = ERROR_BAD_EXE_FORMAT: the file exists but cannot run (32-bit or damaged) */

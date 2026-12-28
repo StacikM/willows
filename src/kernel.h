@@ -173,7 +173,7 @@ u64 mm_chunk_alloc(void); void mm_chunk_free(u64 phys); u64 vm_unmap2m(u64 virt)
 int vm_map_page(u64 virt, u64 phys); int vm_map_page_ro(u64 virt, u64 phys); u64 vm_page_entry(u64 virt); u64 vm_unmap_page(u64 virt);
 int pe_cow_fault(u64 addr);                                                                         /* a write to a shared image page */ u64 vmem_page_alloc(void); void vmem_page_free_phys(u64 phys);   /* 4 KB image pages */
 void proc_exit(int code) __attribute__((noreturn)); void proc_terminate(int code) __attribute__((noreturn));void proc_kill(int pid);
-void schedule(void); void idle_wait(void); int procs_alive(void);
+extern char kernel_text_end[]; void kernel_alive(void); void freeze_watch(int on); void schedule(void); void idle_wait(void); int procs_alive(void);
 void win32_init_proc(struct proc *p, const struct pe_image *img, const char *name);
 void win32_set_context(struct proc *p); void win32_run_tls_callbacks(struct proc *p);
 /* power.c */
@@ -195,7 +195,9 @@ extern volatile int kb_desktop; void kb_inject(char c);
 struct export { const char *dll, *name; void *fn; };
 extern const struct export wm_exports[], fs_exports[]; extern const unsigned wm_nexports, fs_nexports;
 /* fs.c: flat RAM filesystem (files come from GRUB modules; fopen/fwrite can create and modify) */
-struct ramfile { char name[128]; u8 *data; u64 size, cap; int used; u8 persist, dirty, isdir, boot, heapd, part, pshift; u64 parts; u64 mtime; };   /* part, pshift, parts: which pieces of the copy on the disk are out of date (fs.c) */   /* mtime: FILETIME of the last change (0 = unchanged since boot) */
+struct ramfile { char name[128]; u8 *data; u64 size, cap; int used; u8 persist, dirty, isdir, boot, heapd, part, pshift, pin, moving; u32 disk, used_t; u64 parts; u64 mtime; };
+/* data is 0 while the contents are only on the disk (sector "disk", fs.c): never use it without fs_load, or fs_data for a pointer that is kept */
+int fs_load(struct ramfile *f); u8 *fs_data(struct ramfile *f); void fs_prepare(struct ramfile *f, int whole); void fs_hprepare(u64 h, int whole); const void *fs_owner(const void *data); void fs_proc_exit(int pid);   /* part, pshift, parts: which pieces of the copy on the disk are out of date (fs.c) */   /* mtime: FILETIME of the last change (0 = unchanged since boot) */
 u64 fs_mtime(const struct ramfile *f);           /* the time programs see as the file's creation/access/write time */   /* heapd: data came from heap_alloc (can be freed/replaced) */   /* name = full path below C:\ */
 void fs_init(void); void fs_add(const char *name, const void *data, u64 size); extern int fs_gen;
 void fs_canon(const char *in, char *out, int max); const char *fs_leaf(const struct ramfile *f);
@@ -212,7 +214,7 @@ void ahci_init(void); void ahci_pump(void); void ahci_drain(void); void ahci_off
 u32 ahci_queued(int i); int ahci_failed(int i); int ahci_read(int i, u32 lba, u32 n, void *buf); int ahci_write(int i, u32 lba, u32 n, const void *buf);
 /* disk.c: IDE, SATA and USB disks under one numbering */
 int disk_exists(int d); int disk_next(int d); int disk_is_usb(int d); int disk_read(int d, u32 lba, u32 n, void *b); int disk_write(int d, u32 lba, u32 n, const void *b); u64 disk_sectors(int d);
-const char *disk_name(int d); const char *disk_serial(int d); u32 disk_queued(int d); int disk_write_failed(int d); void disk_pump(void); void disk_drain(void);
+const char *disk_name(int d); const char *disk_serial(int d); u32 disk_queued(int d); int disk_busy(int d); int ahci_busy(int i); int usb_write_busy(void); int disk_write_failed(int d); void disk_pump(void); void disk_drain(void);
 #define DISK_INFO_LBA 2046
 struct disk_info { u32 id; u64 built; char version[64]; }; int disk_info(int d, struct disk_info *o);
 int fs_load_disk(const char *cmdline); int fs_persistence(void); int fs_disk(void); int fs_willows_disk(int d, const char **why); u32 fs_disk_end(void); void fs_hold(int on); int fs_held(void);

@@ -39,9 +39,9 @@ apitest2 33, apitest3 35 and cxxtest 8 checks), the network, that saved files su
 the serial log), sound (Beep, waveOut and PlaySound recorded from an HD Audio card and checked for pitch and length), a UEFI PC
 with only USB input and a USB stick as the disk (`PC=modern`, two boots, one through a hub, and a third with a very slow stick), a laptop with a pretend battery (`tools/dev/battery.asl`) whose keyboard and mouse interrupts are cut off, the tray's panel (Wi-Fi list, brightness, volume), installing on
 a pretend SATA drive and updating it (in VMs of their own beside the other tests), partition tables (`src/rust/src/parts.rs`), the USB input parser on the
-host (`tools/dev/hidtest.c`), the Realtek network driver on a pretend chip (`tools/dev/rtltest.c`), the Wi-Fi driver on another (`tools/dev/wifitest.c`), TCP against Linux's over a lossy pretend network (`tools/dev/tcptest.c`), the touchpad driver on pretend pads (`tools/dev/tptest.c`) and that nothing crashed or panicked;
+host (`tools/dev/hidtest.c`), the Realtek network driver on a pretend chip (`tools/dev/rtltest.c`), the Wi-Fi driver on another (`tools/dev/wifitest.c`), TCP against Linux's over a lossy pretend network (`tools/dev/tcptest.c`), the touchpad driver on pretend pads (`tools/dev/tptest.c`), the file system on a pretend disk with power cuts (`tools/dev/disktest.c`) and that nothing crashed or panicked;
 exit status 0 means everything passed. `./TESTS.sh --panic` adds the three
-panic paths (under 3 minutes in all), `--librewolf` a LibreWolf smoke test, `--all` both. Logs and screenshots:
+panic paths and two freezes, `--librewolf` a LibreWolf smoke test, `--all` both. Logs and screenshots:
 `build/dev/tests/`. In new tests, end a boot with `until:RE:N` or `shutdown` + `off:N` (drive.py steps), not a fixed `waitN`.
 
 The same by hand, for one scenario:
@@ -67,7 +67,7 @@ Each `drive.py` call boots a fresh VM from the image, so put all the steps of on
   for crash reports. Tracing changes timing; a race may disappear under it.
 - `ctrl-f12` (a `drive.py` step) dumps every process and thread with what it waits for.
 - A **kernel panic** (`*** PANIC:` in the serial log) names kernel functions from `C:\System\kernel.sym`. In kernel code, stop on
-  an impossible state with `kernel_panic("...", ...)` rather than halting by hand. `panic c|rust|fault` in the Terminal tests the
+  an impossible state with `kernel_panic("...", ...)` rather than halting by hand. `panic c|rust|fault|hang|hangcall` in the Terminal tests the
   panic path.
 - Stripped DLLs: `tools/dev/pefunc.py` (which function contains an address), `tools/dev/strnear.py` (the strings a function
   uses, e.g. assertion texts, which usually name it), `tools/dev/missing.py` (Windows functions a program needs that Willows lacks).

@@ -25,7 +25,7 @@ static void save(void){
 }
 void settings_set(const char *k, const char *v){ store(k,v); apply(k,v); save(); }
 void settings_load(void){
-  struct ramfile *f=fs_find("/System/settings.cfg"); if(!f||f->isdir) return;
+  struct ramfile *f=fs_find("/System/settings.cfg"); if(!f||f->isdir||!fs_load(f)) return;
   char *d=(char*)f->data; u64 sz=f->size, i=0;
   while(i<sz){
     char k[24], v[40]; int kn=0, vn=0; while(i<sz && d[i]!='=' && d[i]!='\n'){ if(kn<23) k[kn++]=d[i]; i++; }

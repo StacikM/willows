@@ -219,10 +219,10 @@ void mm_report(void){
   for(int i=0;i<32;i++) if(kwho[i].n && kwho[i].bytes>=(4<<20)) kdbg("  big blocks from k%x: %u MB in %u blocks\n",(u32)(u64)kwho[i].who,(u32)(kwho[i].bytes>>20),kwho[i].n);
   { extern void ipc_report(void); ipc_report(); }
   { u64 t=0, tc=0, tmp=0; int n=0; struct ramfile *top[3]={0};                 /* the RAM file system: file contents live in the heap too */
-    for(int i=0;i<fs_count();i++){ struct ramfile *f=fs_get(i); if(!f || !f->used || f->isdir) continue; n++; t+=f->size; if(f->heapd) tc+=f->cap;
+    for(int i=0;i<fs_count();i++){ struct ramfile *f=fs_get(i); if(!f || !f->used || f->isdir || !f->data) continue; n++; t+=f->size; if(f->heapd) tc+=f->cap;
       if(!memcmp(f->name,"Temp/",5)) tmp+=f->size;
       for(int k=0;k<3;k++) if(!top[k] || f->size>top[k]->size){ for(int j=2;j>k;j--) top[j]=top[j-1]; top[k]=f; break; } }
-    kdbg("  files: %d hold %u MB (%u MB heap capacity; %u MB in C:\\Temp); largest:",n,(u32)(t>>20),(u32)(tc>>20),(u32)(tmp>>20));
+    kdbg("  files: %d in memory hold %u MB (%u MB heap capacity; %u MB in C:\\Temp); largest:",n,(u32)(t>>20),(u32)(tc>>20),(u32)(tmp>>20));
     for(int k=0;k<3;k++) if(top[k]) kdbg(" %s (%u MB)",top[k]->name,(u32)(top[k]->size>>20));
     kdbg("\n"); }
 }

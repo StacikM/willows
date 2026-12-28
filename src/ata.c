@@ -67,7 +67,7 @@ static int dma_raw(u32 lba, u32 c, void *buf, int write){
   int ok=0; for(u32 i=0;i<20000000;i++){ u8 s=inb(bm+2); if(!(s&1)){ ok=1; break; } }
   u8 s=inb(bm+2); outb(bm,0); outb(bm+2,0x06);
   if(!ok || (s&2) || wait_bsy()) return -1;
-  return (inb(0x1F7)&0x21)? -1 : 0;
+  kernel_alive(); return (inb(0x1F7)&0x21)? -1 : 0;
 }
 /* up to 128 sectors per command: the drive is programmed once and then only the data port is touched per sector (one port access per sector instead of about fifteen) */
 static void setup_n(u32 lba, u32 cnt, int cmd){

@@ -42,7 +42,7 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
   boot-protocol devices; a boot device with an unusable descriptor gets the boot protocol. Keys become PS/2 scancodes for
   `src/keyboard.c`, with key repeat. The raw descriptors are in the kernel log.
 - Boot screen: `src/splash.c` (`splash_step(text, percent)`), until the window manager starts. The boot messages it hides are in the
-  kernel log, with the time each step began. Most of the time goes into reading the saved files, all of which are loaded into RAM.
+  kernel log, with the time each step began. Of the saved files only the list is read, not their contents.
 - Kernel log: everything sent to the serial port is also kept in memory (`klog_read` in `src/console.c`: the first 48 KB and the
   last 128 KB). The Terminal's `dmesg` reads it through a Willows-only kernel32 function, `WillowsKernelLog`; Start > System log
   runs `dmesg -s usb`, which also saves it all to `Documents\system-log.txt`. `klog_service` saves it by itself 20, 60 and 120 s
@@ -84,9 +84,13 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
   is `terminal --stdio`: the Terminal without a window, reading command lines from a pipe; sshd does the line editing.
 
 ## Files
-- A hierarchical file system rooted at `C:\`, held in RAM. Everything in `files/` is loaded at boot; `Desktop`, `Documents` and
+- A hierarchical file system rooted at `C:\`, whose list of files is held in RAM. Everything in `files/` is loaded at boot; `Desktop`, `Documents` and
   `Downloads` are the user's folders.
-- Changes are saved to a data area on the boot disk (from LBA 122880, behind the partitions, up to 4 GB), folders and deletions
+- The contents of saved files stay on the disk until a program opens them: `f->data` is 0 until `fs_load(f)`, so kernel code never uses
+  it without calling that first (or `fs_data(f)`, for a pointer that is kept). Programs' reads and starts go through `fs_prepare`, which reads big files in
+  steps of 1 MB and lets the desktop run in between; files over 16 MB are read in pieces and not kept. Files nobody has used for a
+  minute leave memory again (after 5 s when RAM is short) if everything in them is saved. So a stick must stay plugged in while Willows runs.
+- Changes are saved to a data area on the boot disk (from LBA 122880, behind the partitions, to the end of the disk, at most 2 TB), folders and deletions
   included, so they survive reboots. `C:\Temp` is never saved, and a file bigger than half the area stays in RAM only. `make img`
   keeps the data area when it rebuilds the image. `src/disk.c` gives IDE disks (`src/ata.c`), SATA drives (`src/ahci.c`) and USB drives
   (`src/usb.c`) one numbering. Files are only saved to a Willows disk: `fs_willows_disk()` in `src/fs.c` requires Willows' partition table (disk ID `0x574C5753`, the system partition at
@@ -96,8 +100,11 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
   in sector 2046 (`disk_info` in `src/disk.c`, with the build time and version) and in `/boot/grub/disk.cfg`, which GRUB passes to the
   kernel as `disk=...`. The kernel loads and saves files only on the disk with that number, so never on the one it was not started from.
 - The area is a header ("WLFS", format 3) and records in a row: a 512-byte record header (path, kind, size, sectors reserved), then
-  the data. A changed file is rewritten in place when it fits (records keep a quarter more room to grow), otherwise its record
-  becomes free space that later files reuse; the whole area is packed again only when much of it is free.
+  the data. A changed file is rewritten in place when it fits (records keep a quarter more room to grow), otherwise it gets a new record, and
+  the old one becomes free space once the new one is complete; if the power goes in between, both are there and the higher sequence number
+  (in the record header) wins. When the area is full to its end, records from the end move into gaps, then the spare room behind files
+  is given back, and only then do outgrown versions make room before the new ones are written. Damaged saved data, or data from a newer Willows, is never
+  written over: saving is switched off instead. `tools/dev/disktest.c` tests all of this with power cuts and lost writes.
 - Background saving must not freeze the desktop on a slow stick: it works in slices of about 60 ms with pauses between them, and of a
   file over 64 KB only the pieces that changed are written (`changed()`, up to 64 pieces per file). A big file in a new place is
   written first and its record header last, so a power cut in between leaves free space there, not half a file. A `[stall]` line in
@@ -265,5 +272,11 @@ function name from `C:\System\kernel.sym` (written by the Makefile from the kern
 It is reached from C, from a CPU fault in the kernel's own context (a fault in a program, even inside a Windows API call, ends
 only that program), from a fatal C++ error (`cxx_fatal`) and from Rust's `panic!`. It uses no heap, and a panic while panicking
 halts at once. Rust code prints with `kprint!`, `kprintln!` and `kdbg!` (`src/rust/src/log.rs`).
-Test it with `panic c`, `panic rust` or `panic fault` in the Terminal (this really halts the machine). `tools/dev/mktest.sh` runs them headless (see
+A **freeze** ends there too: kernel code is never preempted, so an endless loop in it stops everything except the timer interrupt,
+which notices that `schedule()` has not been called (`freeze_check` in `src/proc.c`). After 5 seconds the log says where the kernel
+is (`[freeze]`); after 40 a program whose Windows call never ends is closed, and a loop in the kernel's own context panics. Drivers
+that wait for slow hardware call `kernel_alive()` whenever an answer came. A loop with interrupts off is not noticed.
+
+Test it with `panic c`, `panic rust`, `panic fault` or `panic hang` in the Terminal (this really halts the machine; `panic hangcall`
+only closes the Terminal). `tools/dev/mktest.sh` runs them headless (see
 [AGENTS.md](../AGENTS.md#testing)).

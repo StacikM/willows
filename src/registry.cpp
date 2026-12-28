@@ -221,6 +221,7 @@ private:
   }
   void load(){
     ramfile *f = fs_find(SAVE_PATH); if(!f || f->isdir || !f->size){ kdbg("  [reg] no %s yet (pid %d)\n", SAVE_PATH, cur ? cur->pid : -1); return; }
+    if(!fs_load(f)){ kdbg("  [reg!] %s cannot be read\n", SAVE_PATH); return; }
     Reader r(f->data, f->size);
     char magic[4]; r.take(magic, 4);
     if(!r.ok || memcmp(magic, "WREG", 4) || r.u32_() != 1){ kdbg("  [reg!] %s: not a registry file, ignored\n", SAVE_PATH); return; }

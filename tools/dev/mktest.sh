@@ -5,7 +5,7 @@
 # to a file ("apitest > /Documents/t.txt") and read it back with: tools/dev/datafs.py build/dev/test.img list / extract. E.g.
 #   tools/dev/mktest.sh "/Downloads/librewolf/LibreWolf/librewolf.exe"
 # build/dev/testdata/ mirrors C:\ (e.g. testdata/Downloads/app.exe). Seed it from your image read-only with
-#   tools/dev/datafs.py willows.img extract build/dev/testdata      (then delete what you don't need: it is all loaded into RAM at boot)
+#   tools/dev/datafs.py willows.img extract build/dev/testdata      (then delete what you don't need: a smaller disk is made faster)
 # A System/settings.cfg is written with layout=us so that drive.py's typing works.
 # TRACE=1 also writes System/apitrace.cfg: programs' Windows API calls are recorded and crash reports list the last 24.
 # Ctrl+F12 in the running system (drive.py step ctrl-f12) dumps every process and thread to the serial log (build/dev/serial.txt).

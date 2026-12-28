@@ -12,6 +12,7 @@ u64 disk_sectors(int d){ return d==0? ata_sectors() : SATA(d)? ahci_sectors(d-1)
 const char *disk_name(int d){ return d==0? "IDE disk" : SATA(d)? ahci_name(d-1) : usb_disk_name(d-16); }
 const char *disk_serial(int d){ return SATA(d)? ahci_serial(d-1) : ""; }
 u32 disk_queued(int d){ return SATA(d)? ahci_queued(d-1) : USB(d)? usb_write_queued() : 0; }       /* bytes on their way */
+int disk_busy(int d){ return SATA(d)? ahci_busy(d-1) : USB(d)? usb_write_busy() : 0; }                  /* a read would have to wait */
 int disk_write_failed(int d){ return SATA(d)? ahci_failed(d-1) : USB(d)? usb_write_failed() : 0; }  /* since the last time this was asked */
 void disk_pump(void){ usb_write_pump(); ahci_pump(); }
 void disk_drain(void){ usb_disk_drain(); ahci_drain(); }                                            /* everything on the disks for good */

@@ -52,15 +52,18 @@ if echo 'int main(void){ return 0; }' | gcc -fsanitize=address,undefined -x c -o
   if command -v rustc >/dev/null; then
     { rustc --edition 2021 --crate-type staticlib -O -o build/dev/libwifi_rs.a src/rust/src/wifi.rs >"$OUT/wifitest-rust.txt" 2>&1 &&
       b=third_party/bearssl && hosttest wifitest WIFI_HOST "build/dev/libwifi_rs.a -I$b/inc -I$b/src $b/src/hash/sha1.c $b/src/mac/hmac.c $b/src/symcipher/aes_ct64*.c $b/src/codec/*32?e.c"; } & p4=$!; fi
+  { gcc -g -O1 -w -fsanitize=address,undefined -fno-sanitize=alignment -o build/dev/disktest tools/dev/disktest.c &&
+    seq 1 40 | ASAN_OPTIONS=detect_leaks=0 xargs -P 6 -I{} build/dev/disktest {} 150; } >"$OUT/disktest.txt" 2>&1 & p6=$!      # (40 different runs of random changes)
   if wait $p1; then pass "USB keyboard/mouse/touchpad descriptions (hidtest)"; else fail "hidtest" "see $OUT/hidtest.txt"; fi
   if wait $p2; then pass "Realtek network driver on a pretend chip (rtltest)"; else fail "rtltest" "see $OUT/rtltest.txt"; fi
   if wait $p3; then pass "touchpad: moving, tapping, scrolling, dragging on pretend pads (tptest)"; else fail "tptest" "see $OUT/tptest.txt"; fi
+  if wait $p6; then pass "saved files on a pretend disk: power cuts, lost writes, a full disk (disktest)"; else fail "disktest" "see $OUT/disktest.txt"; fi
   wait $p5; r=$?
   if [ $r = 0 ]; then pass "TCP against Linux's, with lost, late and repeated packets (tcptest)"
   elif [ $r = 77 ]; then skip "tcptest (needs unprivileged network namespaces and /dev/net/tun)"; else fail "tcptest" "see $OUT/tcptest.txt"; fi
   if [ -z "$p4" ]; then skip "wifitest (Rust is not installed)"
   elif wait $p4; then pass "Wi-Fi driver with a pretend chip and access point (wifitest)"; else fail "wifitest" "see $OUT/wifitest.txt and wifitest-rust.txt"; fi
-else skip "hidtest, rtltest, tptest, tcptest, wifitest (gcc's address sanitizer is not installed)"; fi
+else skip "hidtest, rtltest, tptest, tcptest, disktest, wifitest (gcc's address sanitizer is not installed)"; fi
 
 if command -v rustc >/dev/null; then
   if rustc --edition 2021 -O --test -o build/dev/partstest src/rust/src/parts.rs >"$OUT/partstest.txt" 2>&1 && build/dev/partstest >>"$OUT/partstest.txt" 2>&1; then pass "reading (damaged) partition tables (parts.rs)"; else fail "parts.rs" "see $OUT/partstest.txt"; fi
@@ -294,6 +297,13 @@ if [ $PANIC = 1 ]; then
     then pass "panic $k: report and screen ($OUT/panic-$k.png)"
     else fail "panic $k" "expected \"$want\" in $OUT/serial-panic-$k.txt"; fi
   done
+  # endless loops: in the kernel (panic screen after 40 s) and in one program's call (only that program is closed, saving goes on)
+  for k in hang hangcall; do mk "panic $k" && { mkdir -p build/dev/vm-$k; cp --sparse=always build/dev/test.img build/dev/vm-$k/test.img; }; done
+  VM=hang timeout 200 python3 tools/dev/drive.py --reuse 'until:\*\*\* PANIC:80' wait3 shot1 >>"$OUT/drive.log" 2>&1 & p1=$!
+  VM=hangcall timeout 200 python3 tools/dev/drive.py --reuse 'until:freeze!. terminal.exe is closed:80' wait2 at640,686 mb1 wait0.3 mb0 wait1 shot1 >>"$OUT/drive.log" 2>&1 & p2=$!
+  wait $p1; wait $p2; for k in hang hangcall; do cp build/dev/vm-$k/serial.txt "$OUT/serial-panic-$k.txt"; cp build/dev/vm-$k/1.png "$OUT/panic-$k.png"; rm -f build/dev/vm-$k/test.img; done
+  if grep -q 'stuck in a loop' "$OUT/serial-panic-hang.txt" && grep -q 'test_hang+' "$OUT/serial-panic-hang.txt"; then pass "a frozen kernel ends in the panic screen ($OUT/panic-hang.png)"; else fail "a frozen kernel" "see $OUT/serial-panic-hang.txt"; fi
+  if grep -q 'terminal.exe exited' "$OUT/serial-panic-hangcall.txt" && ! grep -q '\*\*\* PANIC' "$OUT/serial-panic-hangcall.txt"; then pass "a program stuck in a Windows call is closed, the rest goes on ($OUT/panic-hangcall.png)"; else fail "a program stuck in a call" "see $OUT/serial-panic-hangcall.txt"; fi
 fi
 
 # ---- LibreWolf: starts, opens its content processes, nothing crashes for 90 s ----

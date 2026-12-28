@@ -32,8 +32,29 @@ static u32 slice_t0;
    waiting thread one turn to recheck (a "sweep") before the round goes on. */
 volatile int wake_pending;
 static int sweep_end=-1;                                             /* during a sweep: the slot it started from */
-void timer_preempt(u64 rip, u64 cs){
-  extern char kernel_text_end[];
+/* The freeze detector. Kernel code is never preempted, so an endless loop in it stops everything, without a word: the desktop just
+   stands still. But the timer goes on, and sees that nobody called schedule() for a long time. After 5 s it logs where the kernel is;
+   after FREEZE_MS it gives up: a program whose Windows call never ends is closed, as after a crash; the kernel's own loop (drivers,
+   the window manager) ends in the panic screen. Waiting for slow hardware is no freeze: every single wait has a limit below
+   FREEZE_MS, and drivers call kernel_alive() when an answer came. A loop with interrupts off is not noticed. */
+#define FREEZE_MS 40000
+static volatile u32 alive_t; static int watching;
+void kernel_alive(void){ alive_t=ticks; }
+void freeze_watch(int on){ alive_t=ticks; watching=on; }                /* on once the desktop runs, off while turning off */
+static void freeze_check(const u64 *fr){                                 /* fr: irq0_stub's saved registers: rbp r11 r10 r9 r8 rdi rsi rdx rcx rax, rip cs rflags rsp */
+  static u32 said; u32 stuck=ticks-alive_t; if(!watching || !cur || stuck<5000) return;
+  int prog= cur!=&procs[0], user= fr[11]!=0x08;                          /* (user: 32-bit code, which is not preempted either) */
+  if(said!=alive_t){ said=alive_t; kdbg("  [freeze] nothing else has run for 5 s: %s is at %s%p\n",prog? cur->name : "the kernel itself",user? "" : "k",(void*)fr[10]); }
+  if(user || stuck<FREEZE_MS) return;
+  static struct panic_regs r; r.rip=fr[10]; r.rsp=fr[13]; r.rbp=fr[0];
+  if(prog){                                                              /* (interrupts stay off here, as after a crash in a kernel function) */
+    kdbg("  [freeze!] %s is closed: its call into the kernel does not end (k%x)\n",cur->name,(u32)r.rip);
+    for(u64 *s=(u64*)r.rsp, *e=s+512, n=0; s<e && ((u64)s&~4095ull)==(r.rsp&~4095ull) && n<16; s++) if(*s>=0x100000 && *s<(u64)kernel_text_end){ kdbg(" k%x",(u32)*s); n++; }
+    kdbg("\n"); alive_t=ticks; proc_terminate(0xCFFFFFFF); }               /* (the code Windows gives a program that hung) */
+  watching=0; kernel_panic_regs("the kernel is stuck in a loop: nothing else has run for 40 seconds",&r);
+}
+void timer_preempt(u64 rip, u64 cs, const u64 *frame){
+  freeze_check(frame);
   if(cs!=0x08 || !cur || cur==&procs[0]) return;                    /* 64-bit code of a program (not WOW's 32-bit mode, not the kernel's own loop) */
   if(rip<(u64)kernel_text_end) return;                               /* inside the kernel */
   if((u32)(ticks-slice_t0)<SLICE_MS && !wake_pending) return;
@@ -45,7 +66,7 @@ static int slot_runnable(int q){
 }
 /* Run the next runnable thread: slots 0..MAXPROC-1 are the processes' main threads, MAXPROC.. the extra threads (thread.c). */
 void schedule(void){
-  slice_t0=ticks;
+  slice_t0=alive_t=ticks;
   const int N=MAXPROC+MAXTHR; int pos= cur_thr? MAXPROC+(int)(cur_thr-threads) : (int)(cur-procs);
   if(wake_pending){ wake_pending=0; sweep_end=pos; }
   int pick=-1;
@@ -88,6 +109,7 @@ void proc_main(void){
   proc_exit(code);
 }
 static void release_pipes(struct proc *p){                 /* the child's copies of its redirected stdin/stdout go away with it: readers then see end-of-file */
+  fs_proc_exit(p->pid);                                            /* a big file it was reading in */
   p->out_h=p->in_h=0;
   pipe_proc_exit(p->pid);                                          /* pending pipe reads go (their buffers are gone), then every pipe end it held */
   { void ws_proc_exit(int pid); ws_proc_exit(p->pid); }            /* and its sockets */

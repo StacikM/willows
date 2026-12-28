@@ -457,9 +457,11 @@ static void c_dmesg(int argc, char **argv, const char *in){
 }
 /* panic c|rust|fault: stop the kernel on purpose, to test the panic screen (Willows only; it really halts the computer) */
 static void c_panic(int argc, char **argv, const char *in){
-  (void)in; int kind = argc < 2 ? -1 : !strcmp(argv[1], "c") ? 0 : !strcmp(argv[1], "rust") ? 1 : !strcmp(argv[1], "fault") ? 2 : -1;
-  if(kind < 0){ outp("usage: panic c|rust|fault   " RED "halts the computer" RST " to test the kernel's panic screen:\n"
-                     "  c      kernel_panic() from C\n  rust   a Rust panic!\n  fault  a NULL pointer access in the kernel\n"); return; }
+  (void)in; int kind = argc < 2 ? -1 : !strcmp(argv[1], "c") ? 0 : !strcmp(argv[1], "rust") ? 1 : !strcmp(argv[1], "fault") ? 2 : !strcmp(argv[1], "hang") ? 3 : !strcmp(argv[1], "hangcall") ? 4 : -1;
+  if(kind < 0){ outp("usage: panic c|rust|fault|hang|hangcall   " RED "halts the computer" RST " to test the kernel's panic screen:\n"
+                     "  c         kernel_panic() from C\n  rust      a Rust panic!\n  fault     a NULL pointer access in the kernel\n"
+                     "  hang      an endless loop in the kernel: frozen for 40 seconds, then the panic screen\n"
+                     "  hangcall  an endless loop in a Windows call: frozen for 40 seconds, then only this Terminal is closed\n"); return; }
   int (WINAPI *f)(int) = API(kernel32, GetProcAddress)(API(kernel32, GetModuleHandleA)("kernel32.dll"), "WillowsTestPanic");
   if(!f){ outp(RED "this system has no WillowsTestPanic\n" RST); return; }
   outp("stopping the kernel (%s)...\n", argv[1]); live(); f(kind);

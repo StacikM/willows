@@ -5,7 +5,7 @@
 #   2046          this copy's number, build time and version (src/disk.c)
 #   2048..104447  partition 1, ext2: GRUB's configuration, the kernel, programs and files
 # 104448..122879  partition 2, FAT16, type EF: the UEFI system partition, EFI/BOOT/BOOTX64.EFI (GRUB for UEFI)
-# 122880..        the saved-data area (src/fs.c), outside every partition, up to 4 GB; kept across rebuilds
+# 122880..        the saved-data area (src/fs.c), outside every partition, to the end of the disk (at most 2 TB); kept across rebuilds
 # Written to a USB stick (dd), the same image boots a PC either way.
 set -e
 OUT=${1:-willows.img}; STAGE=$(mktemp -d); mkdir -p build; W=$(mktemp -d -p build)

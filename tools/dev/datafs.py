@@ -16,13 +16,21 @@ def records(path):
         f.seek(DATA_LBA * 512); hdr = f.read(512)
         magic, ver, n, total = struct.unpack_from("<IIII", hdr)
         if magic != 0x53464C57: return
-        for _ in range(n):
-            h = f.read(512)
+        newest = {}                                                             # name -> (sequence number, position): after a power cut a file can be there twice
+        for keep in (False, True) if ver >= 3 else (True,):
+          f.seek((DATA_LBA + 1) * 512)
+          while f.tell() < (DATA_LBA + total) * 512:                            # up to the end: n can be behind after a power cut
+            at = f.tell(); h = f.read(512)
             if len(h) < 512: return
             name = h[:128].split(b"\0")[0].decode("latin-1"); flags = h[128]; size = struct.unpack_from("<Q", h, 136)[0]
             alloc = struct.unpack_from("<Q", h, 144)[0] if ver >= 3 else 0          # format 3: sectors reserved for the record's data
             if flags == 0: alloc = max(alloc, (size + 511) // 512)
             if flags == 4: f.seek(alloc * 512, 1); continue                         # free space
+            seq = struct.unpack_from("<I", h, 152)[0]
+            if not keep:
+                if flags == 0 and seq >= newest.get(name.lower(), (0, 0))[0]: newest[name.lower()] = (seq, at)
+                f.seek(alloc * 512, 1); continue
+            if flags == 0 and ver >= 3 and newest[name.lower()][1] != at: f.seek(alloc * 512, 1); continue
             if flags & 3: f.seek(alloc * 512, 1); yield name, flags, 0, None; continue
             data = f.read(alloc * 512)[:size]
             yield name, flags, size, data
@@ -41,7 +49,7 @@ def pack(img, top):
             assert len(name.encode()) < 128, name
             h = bytearray(512); h[:len(name.encode())] = name.encode(); h[128] = flags; struct.pack_into("<Q", h, 136, len(data))
             f.write(h); f.write(data.ljust((len(data) + 511) // 512 * 512, b"\0")); total += 1 + (len(data) + 511) // 512
-        limit = min(max(os.path.getsize(img) // 512 - DATA_LBA, 2097152), 8388608)   # the rest of the disk, 1 to 4 GB (as src/fs.c)
+        limit = min(max(os.path.getsize(img) // 512 - DATA_LBA, 2097152), 0xFFFFFF00 - DATA_LBA)   # the rest of the disk, at least 1 GB, up to 2 TB (as src/fs.c)
         assert total <= limit, f"does not fit in the {limit // 2048} MB data area"
         f.seek(DATA_LBA * 512); f.write(struct.pack("<IIII", 0x53464C57, 2, len(recs), total).ljust(512, b"\0"))
     print(f"packed {len(recs)} entries, {total * 512 / 1e6:.1f} MB into {img}")

@@ -61,7 +61,7 @@ static void cmd_start(struct port *p, u8 op, u64 lba, u32 n, void *buf, u32 byte
 }
 static int cmd_poll(struct port *p, u32 ms){                               /* 1 done, 0 not yet, -1 failed */
   if(p->r[IS]&IS_ERR) return -1;
-  if(!(p->r[CI]&1)){ __asm__ volatile("":::"memory"); return p->r[TFD]&1? -1 : 1; }
+  if(!(p->r[CI]&1)){ kernel_alive(); __asm__ volatile("":::"memory"); return p->r[TFD]&1? -1 : 1; }
   return (u32)(ticks-p->t0)>ms? -1 : 0;
 }
 static void cmd_failed(struct port *p, const char *what, u32 lba){
@@ -99,6 +99,7 @@ u64 ahci_sectors(int i){ return ahci_ok(i)? P[i].sectors : 0; }
 const char *ahci_name(int i){ return i>=0 && i<np? P[i].name : "SATA drive"; }
 const char *ahci_serial(int i){ return i>=0 && i<np? P[i].serial : ""; }
 u32 ahci_queued(int i){ u32 s=0; if(ahci_ok(i)) for(u32 k=P[i].head;k!=P[i].tail;k++) s+=P[i].q[k%NWB].n*512; return s; }
+int ahci_busy(int i){ return ahci_ok(i) && (P[i].busy || P[i].head!=P[i].tail); }
 int ahci_failed(int i){ if(i<0 || i>=np) return 0; int r=P[i].failed; P[i].failed=0; return r; }       /* since the last time this was asked */
 int ahci_read(int i, u32 lba, u32 n, void *buf){
   if(!ahci_ok(i)) return -1;
