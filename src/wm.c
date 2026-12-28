@@ -159,7 +159,7 @@ static i64 send(u64 h, u32 m, u64 wp, i64 lp){
 /* every process has one queue; each message is tagged with the thread that owns the target window, and a thread's GetMessage /
    PeekMessage only see its own messages (as with Windows' per-thread queues) */
 static void post_to(struct proc *p, u32 tid, u64 h, u32 m, u64 wp, i64 lp){
-  u32 n=(p->qh+1)&(MSGQ-1); if(n!=p->qt){ p->q[p->qh]=(struct msg){h,m,wp,lp,tid}; p->qh=n; }
+  u32 n=(p->qh+1)&(MSGQ-1); if(n!=p->qt){ p->q[p->qh]=(struct msg){h,m,wp,lp,tid}; p->qh=n; SCHED_WAKE(); }
 }
 static int wm_trace(void){ static int t=-1; if(t<0){ struct ramfile *f=fs_find("/System/apitrace.cfg"); t= f && !f->isdir; } return t; }   /* TRACE=1: log window activity */
 void wm_dump_queue(int pid){                                       /* Ctrl+F12: what sits in a process's message queue */
@@ -551,7 +551,9 @@ static void app_icon(int x,int y,int sz,const char *name,int selected){
     gfx_round_rect(x+S(24),y+S(30),S(30),S(22),S(4),0xE2E8F0); gfx_round_rect(x+S(27),y+S(33),S(24),S(15),S(2),0x0F172A); L16(30,37,36,41,24,0x4ADE80); return; }
   if(!strcmp(k,"fastfetch")){
     gfx_round_rect(x,y,sz,sz,sz/4,0x7C3AED); for(int i=0;i<4;i++){ gfx_round_rect(x+S(14),y+S(16+i*9),S(6),S(5),S(2),0xC4B5FD); gfx_round_rect(x+S(24),y+S(16+i*9),S(i&1? 18 : 26),S(5),S(2),0xFFFFFF); } return; }
-  if(!strcmp(k,"getlibrewolf")){                                     /* download arrow: "Get LibreWolf" */
+  if(!strcmp(k,"syslog")){                                           /* lines of a log */
+    gfx_round_rect(x,y,sz,sz,sz/4,0x475569); for(int i=0;i<4;i++){ gfx_round_rect(x+S(14),y+S(16+i*9),S(5),S(5),S(2),i==2? 0xFBBF24 : 0x4ADE80); gfx_round_rect(x+S(23),y+S(16+i*9),S(i&1? 19 : 27),S(5),S(2),0xE2E8F0); } return; }
+  if(!strcmp(k,"getlibrewolf")){                                  /* download arrow: "Get LibreWolf" */
     gfx_round_rect(x,y,sz,sz,sz/2,0x16A34A); L16(32,16,32,44,48,0xFFFFFF); L16(20,32,32,44,48,0xFFFFFF); L16(44,32,32,44,48,0xFFFFFF); L16(18,50,46,50,40,0xBBF7D0); return; }
   if(!strcmp(k,"librewolf")){
     gfx_round_rect(x,y,sz,sz,sz/2,0x1D74D8); gfx_round_rect(x+S(6),y+S(6),sz-S(12),sz-S(12),(sz-S(12))/2,0x2E8FF0);
@@ -698,6 +700,7 @@ static int main_idx[40], nmain, demo_idx[40], ndemo, demo_open;
 #define MAXSC 16
 #define SC_BASE 1000
 #define SC_GET_LW 1999
+#define SC_LOG 1998                                               /* "System log": dmesg without a keyboard, when that is what does not work */
 static struct { char name[32], path[160]; } sc[MAXSC]; static int nsc;
 static void shortcuts_load(void){
   nsc=0; struct ramfile *f=fs_find("/System/shortcuts.cfg"); if(!f || f->isdir || !f->data) return;
@@ -713,15 +716,18 @@ static void shortcuts_load(void){
 static int has_librewolf(void){ for(int i=0;i<nsc;i++){ int l=strlen(sc[i].path); if(l>=13 && !stricmp(sc[i].path+l-13,"librewolf.exe")) return 1; } return 0; }
 static void menu_build(void){
   nmain=ndemo=0; shortcuts_load();
-  for(int i=0;i<app_count();i++){ if(app_is_demo(i)){ if(ndemo<40) demo_idx[ndemo++]=i; } else if(nmain<40) main_idx[nmain++]=i; }
+  for(int i=0;i<app_count();i++){ if(!stricmp(app_name(i),"wificon") || !stricmp(app_name(i),"wificon.exe")) continue;          /* (only of use from the Terminal's "wifi connect") */
+    if(app_is_demo(i)){ if(ndemo<40) demo_idx[ndemo++]=i; } else if(nmain<40) main_idx[nmain++]=i; }
   for(int i=0;i<nsc && nmain<40;i++) main_idx[nmain++]=SC_BASE+i;
   if(!has_librewolf() && nmain<40) main_idx[nmain++]=SC_GET_LW;
+  if(nmain<40) main_idx[nmain++]=SC_LOG;
 }
 /* a Start menu entry: the key that picks its icon, and the name shown */
-static const char *item_key(int idx){ return idx==SC_GET_LW? "getlibrewolf" : idx>=SC_BASE? sc[idx-SC_BASE].path : app_name(idx); }
+static const char *item_key(int idx){ return idx==SC_GET_LW? "getlibrewolf" : idx==SC_LOG? "syslog" : idx>=SC_BASE? sc[idx-SC_BASE].path : app_name(idx); }
 static void app_display(const char *n, char *out, int max);
 static void item_display(int idx, char *out, int max){
   if(idx==SC_GET_LW){ cpy(out,"Get LibreWolf",max); return; }
+  if(idx==SC_LOG){ cpy(out,"System log",max); return; }
   if(idx>=SC_BASE){ cpy(out,sc[idx-SC_BASE].name,max); return; }
   app_display(app_name(idx),out,max);
 }
@@ -773,7 +779,8 @@ static int tb_windows(u64 *out){                                  /* top-level v
    the right. Tiles shrink if many windows would make the dock reach the tray. */
 #define DOCK_H 54
 #define DOCK_T 50
-static int tray_w(void){ return 104+(net_up()? 128 : 0); }
+#define TRAY_BAT 78                                               /* the battery's part of the tray, on PCs that have one */
+static int tray_w(void){ return 104+(net_up()? 128 : 0)+(battery.present? TRAY_BAT : 0); }
 static int dock_tile(int n){ int room=(int)gfx_w-2*(tray_w()+28)-16-10; int t=room/(n+1); return t>DOCK_T? DOCK_T : t<30? 30 : t; }
 static int dock_w(int n){ int t=dock_tile(n); return 8+t+(n? 10+n*t : 0)+8; }
 static int dock_x(int n){ return ((int)gfx_w-dock_w(n))/2; }
@@ -793,15 +800,16 @@ static void clock_text(char *out){
   out[0]='0'+h/10; out[1]='0'+h%10; out[2]=':'; out[3]='0'+m/10; out[4]='0'+m%10; out[5]=0;
 }
 /* The Willows logo: a weeping willow - a trunk and drooping fronds drawn as smooth curves. */
-static void willow_logo(int x,int y,int s,u32 c1,u32 c2){
+void willow_logo(int x,int y,int s,u32 c1,u32 c2){
   int cx=x+s/2, crown=y+s*26/100, base=y+s-1;
-  gfx_line_aa(cx,base,cx,crown+s/8,26,0xC4B49A);                               /* trunk */
+  int lw= s>60? s*24/60 : 24;                                                   /* 1/16 px: thicker when drawn large (the boot screen) */
+  gfx_line_aa(cx,base,cx,crown+s/8,lw+2,0xC4B49A);                             /* trunk */
   for(int k=-3;k<=3;k++){
     int ak=k<0? -k : k;
     int ex=cx+k*s*17/100, ey=y+s*(98-ak*7)/100, px=cx+k*s*30/100, py=crown-s*22/100;      /* arch up and out, then droop */
     int r1=(int)((c1>>16)&255), g1=(int)((c1>>8)&255), b1=(int)(c1&255), r2=(int)((c2>>16)&255), g2=(int)((c2>>8)&255), b2=(int)(c2&255);
     u32 col=((u32)(r1+(r2-r1)*ak/3)<<16)|((u32)(g1+(g2-g1)*ak/3)<<8)|(u32)(b1+(b2-b1)*ak/3); int lx=cx, ly=crown;
-    for(int t=1;t<=12;t++){ int nx=((12-t)*(12-t)*cx+2*t*(12-t)*px+t*t*ex)/144, ny=((12-t)*(12-t)*crown+2*t*(12-t)*py+t*t*ey)/144; gfx_line_aa(lx,ly,nx,ny,24,col); lx=nx; ly=ny; }
+    for(int t=1;t<=12;t++){ int nx=((12-t)*(12-t)*cx+2*t*(12-t)*px+t*t*ex)/144, ny=((12-t)*(12-t)*crown+2*t*(12-t)*py+t*t*ey)/144; gfx_line_aa(lx,ly,nx,ny,lw,col); lx=nx; ly=ny; }
   }
   gfx_round_rect(cx-s/9,crown-s/9,2*(s/9),2*(s/9),s/9,c1);                       /* crown */
 }
@@ -853,7 +861,14 @@ static void draw_taskbar(void){
   if(net_up()){ char ip[20]; net_ip_str(net_ip(),ip); int l=strlen(ip); const struct font *nf=ui(FS_REGULAR,12); int nx=tx+16;
     gfx_round_rect_alpha(nx-2,by+H/2-7,14,14,7,0x22C55E,60); gfx_round_rect(nx+2,by+H/2-3,6,6,3,0x4ADE80);   /* a glowing green dot */
     ui_text(nf,nx+20,by+(H-ui_lineh(nf))/2,ip,l,0xD1D5DB);
-    gfx_rect_alpha(cx-8,by+14,1,H-28,0xFFFFFF,40); }
+    gfx_rect_alpha(cx-8-(battery.present? TRAY_BAT : 0),by+14,1,H-28,0xFFFFFF,40); }
+  if(battery.present){                                                  /* a battery that fills up, a bolt while charging, and the percentage */
+    int p=battery.percent, x=cx-TRAY_BAT+4, y=by+H/2-6; char t[8]; int n= p<0? ksnprintf(t,sizeof t,"?") : ksnprintf(t,sizeof t,"%d%%",p); const struct font *bf=ui(FS_REGULAR,12);
+    u32 c= p>=0 && p<=10 && !battery.charging? 0xF87171 : p>=0 && p<=20 && !battery.charging? 0xFBBF24 : 0x4ADE80;
+    gfx_round_rect(x,y,22,12,3,0x9CA3AF); gfx_round_rect(x+1,y+1,20,10,2,0x161B28); gfx_rect(x+22,y+4,2,4,0x9CA3AF);
+    if(p>0){ int w=(16*p+50)/100; gfx_rect(x+3,y+3,w<1? 1 : w,6,c); }
+    if(battery.charging){ gfx_line_aa(x+13,y-1,x+9,y+6,30,0xF9FAFB); gfx_line_aa(x+9,y+6,x+13,y+6,30,0xF9FAFB); gfx_line_aa(x+13,y+6,x+9,y+13,30,0xF9FAFB); }
+    ui_text(bf,x+30,by+(H-ui_lineh(bf))/2,t,n,0xD1D5DB); gfx_rect_alpha(cx-8,by+14,1,H-28,0xFFFFFF,40); }
 }
 static int isin(int t);
 static void arc(int cx,int cy,int r,int a0,int a1,int thick16,u32 c){     /* an arc (angles in 1/4096 turn, 0 = up, clockwise) */
@@ -1158,6 +1173,7 @@ static void start_action(int code){
   else if(code<nmain){
     int idx=main_idx[code];
     if(idx==SC_GET_LW) proc_spawn_cmd("terminal","terminal -c getlibrewolf");      /* the terminal downloads and installs it */
+    else if(idx==SC_LOG) proc_spawn_cmd("terminal","terminal -c dmesg -s usb");
     else if(idx>=SC_BASE) shortcut_launch(idx-SC_BASE);
     else proc_spawn(app_name(idx));
   }
@@ -1261,7 +1277,8 @@ void wm_service(void){
   struct wnd *f=get(g_focus);
   if(((ticks/500)&1)!=blink && f && (f->kind==K_EDIT||f->kind==K_CONSOLE)){ blink=(ticks/500)&1; dirty=1; }
   if(ticks/1000!=clk_sec){ clk_sec=ticks/1000; dirty=dirty||0; char c[8]; static char last[8]; clock_text(c); if(strcmp(c,last)){ memcpy(last,c,8); dirty=1; } }
-  if(start_open && (u32)(ticks-start_t0)<260) dirty=1;                  /* keep repainting while the menu slides in */
+  { static struct battery shown; if(memcmp(&shown,&battery,sizeof shown)){ shown=battery; dirty=1; } }
+  if(start_open && (u32)(ticks-start_t0)<260) dirty=1;                 /* keep repainting while the menu slides in */
   static u32 last_paint;
   if(dirty && (u32)(ticks-last_paint)>=16){ dirty=0; last_paint=ticks; wm_paint(); }
 }

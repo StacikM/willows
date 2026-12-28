@@ -1,5 +1,6 @@
 #include "kernel.h"
-/* USB through xHCI controllers (every PC since about 2012): keyboards and mice (HID boot protocol), hubs, and USB storage (bulk-only
+#include "hid.h"
+/* USB through xHCI controllers (every PC since about 2012): keyboards, mice and touchpads (HID, hid.c), hubs, and USB storage (bulk-only
    SCSI: sticks, card readers, USB disks), which fs.c can use as the saved-files disk when Willows booted from a USB stick.
 
    The driver polls: the timer interrupt (1 kHz) calls usb_poll, which reads each controller's event ring; keyboard and mouse reports
@@ -41,8 +42,8 @@ static void ring_push(struct ring *r, u64 p, u32 st, u32 ctl){
 }
 
 /* ---- controllers and devices ---- */
-enum { EK_NONE, EK_KBD, EK_MOUSE, EK_HUB, EK_BULK };
-struct ep { struct ring r; volatile int done; volatile u32 cc, resid; int kind, mps, addr, live, iv; u8 *buf; };
+enum { EK_NONE, EK_HID, EK_HUB, EK_BULK };
+struct ep { struct ring r; volatile int done; volatile u32 cc, resid; int kind, mps, addr, live, iv, len, burst; u8 *buf; struct hidif *hid; volatile int bad; };   /* len: bytes asked for per transfer; bad: a report failed, usb_service recovers */
 struct hc;
 struct dev {
   int used; struct hc *h; int slot, speed, rport, depth; u32 route;
@@ -50,14 +51,15 @@ struct dev {
   u8 *in, *out, *ctl;                                                    /* input and output contexts; a page for requests and reports */
   struct ep ep[32];                                                      /* by device context index (1 = the control endpoint) */
   int hub, hub_ports, hub_ss; volatile int hub_changed; int hub_dci;
-  int msc, bin, bout, msc_ok; u32 tag; u64 sectors; char name[48]; int disk_ix;
-  u8 kprev[8];
+  int msc, bin, bout, msc_ok, small; u32 tag; u64 sectors; char name[48]; int disk_ix;
 };
 struct hc {
   volatile u8 *cap, *op, *rt; volatile u32 *db; u32 maxslots, nports, csz;
   u64 *dcbaa; struct ring cmd; struct trb *evt; u32 edq, ecyc;
   volatile int cmd_done; volatile u32 cmd_cc, cmd_slot; volatile int port_change;
   u8 proto[256];                                                         /* per root port: 2 = USB 2, 3 = USB 3 */
+  u8 fails[256];                                                         /* per root port: rounds of attempts that failed since something was plugged in */
+  u8 redone[256];                                                        /* per root port: times the device was set up again because its reports kept failing */
   struct dev *slots[256];
 };
 #define MAXHC 8
@@ -73,7 +75,7 @@ static void *freepages;
 static void *page(void){ void *p; if(freepages){ p=freepages; freepages=*(void**)p; memset(p,0,4096); return p; } return kmalloc(4096,4096); }
 static void page_put(void *p){ if(!p) return; *(void**)p=freepages; freepages=p; }
 
-/* ---- keyboard: boot reports (modifiers, reserved, six keys) become PS/2 scancode set 1 for keyboard.c; repeat is ours ---- */
+/* ---- keyboards and mice: keys become PS/2 scancode set 1 for keyboard.c; repeat is ours ---- */
 #define E 0x100
 static const u16 hid2sc[0x66]={
   [0x04]=0x1E,0x30,0x2E,0x20,0x12,0x21,0x22,0x23,0x17,0x24,0x25,0x26,0x32,0x31,0x18,0x19,0x10,0x13,0x1F,0x14,0x16,0x2F,0x11,0x2D,0x15,0x2C,
@@ -85,25 +87,40 @@ static const u16 hid2sc[0x66]={
 static const u16 modsc[8]={0x1D,0x2A,0x38,E|0x5B,E|0x1D,0x36,E|0x38,E|0x5C};   /* LCtrl LShift LAlt LWin RCtrl RShift RAlt(AltGr) RWin */
 static void sc_emit(u16 c, int up){ if(!c) return; if(c&E) keyboard_scancode(0xE0); keyboard_scancode((u8)((c&0x7F)|(up?0x80:0))); }
 static u16 rep_code; static u32 rep_next;
-static void kbd_report(struct dev *d, const u8 *r){
-  u8 *pv=d->kprev;
-  if(r[2]==1) return;                                                    /* "too many keys" (rollover error): keep the old state */
-  for(int b=0;b<8;b++) if(((r[0]^pv[0])>>b)&1) sc_emit(modsc[b],!((r[0]>>b)&1));
-  for(int i=2;i<8;i++){ u8 k=pv[i]; if(!k) continue; int still=0; for(int j=2;j<8;j++) if(r[j]==k) still=1;
-    if(!still){ u16 c= k<0x66? hid2sc[k] : 0; sc_emit(c,1); if(c==rep_code) rep_code=0; } }
-  for(int i=2;i<8;i++){ u8 k=r[i]; if(!k) continue; int was=0; for(int j=2;j<8;j++) if(pv[j]==k) was=1;
-    if(!was){ u16 c= k<0x66? hid2sc[k] : 0; sc_emit(c,0); if(c){ rep_code=c; rep_next=ticks+500; } } }
-  memcpy(pv,r,8);
+/* one HID interface (a keyboard often has several: a plain one, one for more than six keys at once, one for media keys) */
+struct hidif {
+  struct hid h; int ifn, dlen, boot, tries; u32 retry_at;               /* boot: 1 keyboard, 2 mouse, 0 neither */
+  volatile int seen;                                                    /* it has sent a report (2: and the log says so) */
+  int nid; u8 id[4], held[4][32], keys[32]; u32 btn;                    /* the keys held according to each report ID, and all together */
+  u8 buf[1024] __attribute__((aligned(1024)));
+};
+_Static_assert(sizeof(struct hidif)<=4096,"struct hidif must fit a page");
+static void hid_keys(struct hidif *k, const u8 *now){                   /* what changed since the last report becomes scancodes: modifiers first, then releases, then presses */
+  for(int b=0;b<8;b++) if(((now[28]^k->keys[28])>>b)&1) sc_emit(modsc[b],!((now[28]>>b)&1));
+  for(int up=1;up>=0;up--) for(int u=4;u<0x66;u++){
+    int was=(k->keys[u>>3]>>(u&7))&1, is=(now[u>>3]>>(u&7))&1; if(was==is || is==up) continue;
+    u16 c=hid2sc[u]; sc_emit(c,up);
+    if(up){ if(c==rep_code) rep_code=0; } else if(c){ rep_code=c; rep_next=ticks+500; } }
+  memcpy(k->keys,now,32);
 }
-static void mouse_report(const u8 *r, u32 n){
-  int dx=(signed char)r[1], dy=(signed char)r[2], w= n>=4? (signed char)r[3] : 0;
-  mouse_motion(dx,dy,r[0]&7,-w);                                         /* (a PS/2 wheel counts the other way) */
+static void hid_report(struct hidif *k, const u8 *r, u32 n){
+  static struct hid_event ev; if(!hid_decode(&k->h,r,n,&ev)) return;
+  if(ev.has_keys>0){                                                     /* (-1: too many keys held: keep the old state) */
+    int s=0; while(s<k->nid && k->id[s]!=ev.id) s++;
+    if(s==k->nid){ if(s==4) s=3; else k->nid++; k->id[s]=(u8)ev.id; }
+    memcpy(k->held[s],ev.keys,32);
+    u8 all[32]; memset(all,0,32); for(s=0;s<k->nid;s++) for(int i=0;i<32;i++) all[i]|=k->held[s][i];
+    hid_keys(k,all);
+  }
+  if(ev.has_btn) k->btn=ev.btn&7;
+  if(ev.abs==3) mouse_absolute(ev.x,ev.y,(int)k->btn,-ev.wheel);
+  else if(ev.has_btn || ev.has_move) mouse_motion(ev.abs? 0 : ev.x,ev.abs? 0 : ev.y,(int)k->btn,-ev.wheel);   /* (a PS/2 wheel counts the other way) */
 }
 
 /* ---- events ---- */
 static void queue_in(struct dev *d, int dci){
   struct ep *p=&d->ep[dci]; p->done=0;
-  ring_push(&p->r,phys(p->buf),p->mps>64? 64 : p->mps,(1u<<10)|(1u<<5)|(1u<<2));      /* Normal, IOC, ISP */
+  ring_push(&p->r,phys(p->buf),(u32)p->len,(1u<<10)|(1u<<5)|(1u<<2));      /* Normal, IOC, ISP */
   mb(); d->h->db[d->slot]=dci;
 }
 static void hc_poll(struct hc *h){
@@ -116,10 +133,9 @@ static void hc_poll(struct hc *h){
     else if(type==32){
       u32 slot=c>>24, dci=(c>>16)&31; struct dev *d=h->slots[slot&255];
       if(d && dci){ struct ep *p=&d->ep[dci]; p->cc=e->st>>24; p->resid=e->st&0xFFFFFF; p->done=1;
-        if(p->kind==EK_KBD || p->kind==EK_MOUSE){
-          u32 got=(p->mps>64? 64 : p->mps)-(p->resid&0xFFFF);
-          if(p->cc==1 || p->cc==13){ if(p->kind==EK_KBD){ if(got>=8) kbd_report(d,p->buf); } else if(got>=3) mouse_report(p->buf,got); }
-          if(p->live && (p->cc==1 || p->cc==13)) queue_in(d,dci); else p->live=0;
+        if(p->kind==EK_HID){
+          if(p->live && (p->cc==1 || p->cc==13)){ u32 left=p->resid<(u32)p->len? p->resid : (u32)p->len; p->hid->tries=0; if(!p->hid->seen) p->hid->seen=1; hid_report(p->hid,p->buf,(u32)p->len-left); queue_in(d,dci); }
+          else if(p->live) p->bad=1;
         } else if(p->kind==EK_HUB) d->hub_changed=1;
       }
     }
@@ -181,7 +197,7 @@ static int ctrl(struct dev *d, u8 rt, u8 req, u16 val, u16 idx, u16 len){
 }
 
 /* ---- bulk transfers (storage): split at 64 KB boundaries, chained, one completion ---- */
-static int bulk(struct dev *d, int dci, void *buf, u32 len){
+static void bulk_start(struct dev *d, int dci, void *buf, u32 len){
   struct ep *p=&d->ep[dci]; u64 a=phys(buf); u32 left=len;
   p->done=0;
   while(left){
@@ -190,20 +206,30 @@ static int bulk(struct dev *d, int dci, void *buf, u32 len){
     a+=n;
   }
   mb(); d->h->db[d->slot]=dci;
-  if(!wait_flag(&p->done,10000)){ kdbg("  [usb!] %s: transfer timed out\n",d->name);
-    command(d->h,0,0,(15u<<10)|((u32)d->slot<<24)|((u32)dci<<16));       /* stop the endpoint, then skip what was queued */
-    command(d->h,phys(&p->r.t[p->r.enq])|p->r.cyc,0,(16u<<10)|((u32)d->slot<<24)|((u32)dci<<16)); return -1; }
+}
+static void bulk_abort(struct dev *d, int dci){
+  struct ep *p=&d->ep[dci]; kdbg("  [usb!] %s: transfer timed out\n",d->name);
+  command(d->h,0,0,(15u<<10)|((u32)d->slot<<24)|((u32)dci<<16));         /* stop the endpoint, then skip what was queued */
+  command(d->h,phys(&p->r.t[p->r.enq])|p->r.cyc,0,(16u<<10)|((u32)d->slot<<24)|((u32)dci<<16));
+}
+static int bulk(struct dev *d, int dci, void *buf, u32 len){
+  struct ep *p=&d->ep[dci]; bulk_start(d,dci,buf,len);
+  if(!wait_flag(&p->done,10000)){ bulk_abort(d,dci); return -1; }
   if(p->cc==1 || p->cc==13) return 0;
   if(p->cc==6){ ep_recover(d,dci); ctrl(d,0x02,1,0,(u16)p->addr,0); return -2; }   /* stall: clear the halt on both sides */
   return -1;
 }
 
 /* ---- device setup ---- */
+static void w_forget(struct dev *d);
 static void dev_free(struct dev *d){
-  struct hc *h=d->h;
+  struct hc *h=d->h; w_forget(d);
   for(int i=0;i<ndisks;i++) if(disks[i]==d){ disks[i]=0; note("USB: %s removed\n",d->name); }
+  for(int i=1;i<32;i++) if(d->ep[i].hid){ d->ep[i].live=0;                 /* keys held while it was unplugged are released */
+    u8 none[32]; memset(none,0,32); u64 fl; __asm__ volatile("pushf; pop %0; cli":"=r"(fl)); hid_keys(d->ep[i].hid,none); if(fl&0x200) __asm__ volatile("sti"); }
   for(int i=1;i<32;i++) if(d->ep[i].r.t){ d->ep[i].live=0; page_put(d->ep[i].r.t); }
   if(d->slot){ command(h,0,0,(10u<<10)|((u32)d->slot<<24)); h->dcbaa[d->slot]=0; h->slots[d->slot]=0; }
+  for(int i=1;i<32;i++) page_put(d->ep[i].hid);
   page_put(d->in); page_put(d->out); page_put(d->ctl);
   memset(d,0,sizeof *d);
 }
@@ -216,7 +242,7 @@ static int configure(struct dev *d, int last_dci){                         /* Co
   u32 *ic=ctx(h,d->in,0); ic[1]=1;
   for(int i=2;i<=last_dci;i++) if(d->ep[i].kind){ struct ep *p=&d->ep[i];
     int type= p->kind==EK_BULK? ((i&1)? 6 : 2) : 7;
-    ep_ctx(d,ctx(h,d->in,i+1),type,p->mps,p->iv,&p->r); ic[1]|=1u<<i; }
+    ep_ctx(d,ctx(h,d->in,i+1),type,p->mps,p->iv,&p->r); ctx(h,d->in,i+1)[1]|=(u32)p->burst<<8; ic[1]|=1u<<i; }
   slot_ctx(d,ctx(h,d->in,1),last_dci);
   return command(h,phys(d->in),0,(12u<<10)|((u32)d->slot<<24))==1? 0 : -1;
 }
@@ -229,6 +255,26 @@ static void hub_scan(struct dev *hub);
 static struct dev *attach(struct hc *h, struct dev *parent, int rport, int pport, int speed);
 static int msc_start(struct dev *d);
 
+/* What an input interface sends: its own descriptor says (the Surface Type Cover's touchpad, keyboards that report more than six
+   keys on a second interface). The raw descriptor goes to the kernel log: a device that does not work can be diagnosed from it. */
+static void hid_start(struct dev *d, int dci){
+  struct ep *p=&d->ep[dci]; struct hidif *k=p->hid; int len=k->dlen>4096? 4096 : k->dlen, got=-1;
+  for(int i=0;i<3 && len && got;i++){ if(i) mdelay(20); memset(d->ctl,0,4096); got=ctrl(d,0x81,6,0x2200,(u16)k->ifn,(u16)len); }
+  if(got || !len) kdbg("  [usb!] slot %d interface %d: no report descriptor\n",d->slot,k->ifn);
+  else { hid_parse(d->ctl,(u32)len,&k->h);
+    for(int o=0;o<len;o+=32){ char t[70]; int n=0; for(int i=o;i<len && i<o+32;i++) n+=ksnprintf(t+n,sizeof t-(u32)n,"%02x",d->ctl[i]); kdbg("  [usb] hid %d.%d: %s\n",d->slot,k->ifn,t); } }
+  if(!k->h.n && k->boot){                                                  /* unusable: the boot protocol, whose reports are fixed */
+    ctrl(d,0x21,0x0B,0,(u16)k->ifn,0); if(k->boot==1) hid_parse(hid_boot_kbd,hid_boot_kbd_len,&k->h); else hid_parse(hid_boot_mouse,hid_boot_mouse_len,&k->h); }
+  kdbg("  [usb] slot %d interface %d:%s%s%s, %d fields, reports up to %u bytes%s\n",d->slot,k->ifn,k->h.keys? " keyboard" : "",k->h.mouse? k->h.abs? " tablet" : " mouse" : "",
+       k->h.n? "" : " nothing Willows uses",k->h.n,k->h.maxlen,k->h.ids? " with IDs" : "");
+  if(!k->h.n) return;
+  ctrl(d,0x21,0x0A,0,(u16)k->ifn,0);                                        /* SET_IDLE: report changes only (may stall: fine) */
+  int want=(int)k->h.maxlen; if(want<p->mps) want=p->mps; want=(want+p->mps-1)/p->mps*p->mps; if(want>(int)sizeof k->buf) want=sizeof k->buf;
+  p->buf=k->buf; p->len=want;
+  if(k->h.mouse) mouse_attach_usb();
+  if(k->h.keys) note("USB: keyboard connected\n");
+  if(k->h.mouse) note("USB: mouse connected\n");
+}
 static int setup_device(struct dev *d){
   struct hc *h=d->h; u8 *c=d->ctl;
   if(ctrl(d,0x80,6,0x0100,0,8)) return -1;
@@ -245,21 +291,25 @@ static int setup_device(struct dev *d){
   if(ctrl(d,0x80,6,0x0200,0,(u16)tot)) return -1;
   static u8 cfg[1024]; memcpy(cfg,c,tot);
   /* the interfaces we can use (alternate setting 0) and their endpoints */
-  int cls=-1, sub=0, proto=0, ifn=0, alt=0, last=1, kinds=0, hid_if[8], nhid=0;
+  int cls=-1, sub=0, proto=0, ifn=0, alt=0, last=1, nhid=0, dlen=0;
   if(dclass==9){ d->hub=1; }
   for(u32 o=0; o+2<=tot && cfg[o]>=2; o+=cfg[o]){
     u8 *x=cfg+o;
-    if(x[1]==4 && x[0]>=9){ ifn=x[2]; alt=x[3]; cls=x[5]; sub=x[6]; proto=x[7]; if(cls==9 && !alt) d->hub=1; continue; }
+    if(x[1]==4 && x[0]>=9){ ifn=x[2]; alt=x[3]; cls=x[5]; sub=x[6]; proto=x[7]; dlen=0;
+      kdbg("  [usb] slot %d: interface %d.%d class %02x/%02x/%02x\n",d->slot,ifn,alt,cls,sub,proto); if(cls==9 && !alt) d->hub=1; continue; }
+    if(x[1]==0x21 && x[0]>=9 && cls==3 && x[6]==0x22){ dlen=x[7]|x[8]<<8; continue; }    /* HID descriptor: the length of the report descriptor */
     if(x[1]!=5 || x[0]<7 || alt) continue;
     int addr=x[2], at=x[3]&3, mps=(x[4]|x[5]<<8)&0x7FF, dci=(addr&15)*2+((addr&0x80)? 1 : 0); if(dci<2 || dci>31) continue;
     int kind=EK_NONE;
-    if(cls==3 && sub==1 && (proto==1 || proto==2) && at==3 && (addr&0x80) && !d->hub){ kind= proto==1? EK_KBD : EK_MOUSE; if(nhid<8) hid_if[nhid++]=ifn; }
+    if(cls==3 && at==3 && (addr&0x80) && !d->hub && mps) kind=EK_HID;
     else if(cls==9 && at==3 && (addr&0x80) && d->hub){ kind=EK_HUB; d->hub_dci=dci; }
     else if(cls==8 && (sub==6 || sub==5 || sub==2) && proto==0x50 && at==2 && !d->msc_ok){ kind=EK_BULK; if(addr&0x80) d->bin=dci; else d->bout=dci; }
     if(!kind || d->ep[dci].kind) continue;
     struct ep *p=&d->ep[dci]; if(ring_init(&p->r)) continue;
     p->kind=kind; p->mps=mps; p->addr=addr; p->iv=at==3? interval_of(d->speed,x[6]) : 0;
-    p->buf=d->ctl+2048+64*(kinds&15); kinds++;
+    p->buf=d->ctl+2048; p->len=mps>64? 64 : mps;                              /* (hubs: one status endpoint per device) */
+    { u32 q=o+x[0]; if(kind==EK_BULK && d->speed>=4 && q+6<=tot && cfg[q]>=6 && cfg[q+1]==0x30) p->burst=cfg[q+2]&15; }   /* USB 3: packets sent back to back (without this, sticks run at a fraction of their speed) */
+    if(kind==EK_HID){ p->hid=page(); if(!p->hid){ p->kind=0; continue; } p->hid->ifn=ifn; p->hid->dlen=dlen; p->hid->boot= sub==1 && proto<=2? proto : 0; nhid++; }
     if(dci>last) last=dci;
   }
   if(d->bin && d->bout) d->msc=1; else { if(d->bin) d->ep[d->bin].kind=0; if(d->bout) d->ep[d->bout].kind=0; d->bin=d->bout=0; }
@@ -272,11 +322,8 @@ static int setup_device(struct dev *d){
   if(ctrl(d,0x00,9,cfgval,0,0)) return -1;                                  /* SET_CONFIGURATION */
   kdbg("  [usb] slot %d: %04x:%04x speed %d port %d%s%s%s%s\n",d->slot,vid,pid,d->speed,d->rport,
        d->hub? " hub" : "", d->msc? " storage" : "", nhid? " HID" : "", (!d->hub && !d->msc && !nhid)? " (not used)" : "");
-  for(int i=0;i<nhid;i++){ ctrl(d,0x21,0x0B,0,(u16)hid_if[i],0); ctrl(d,0x21,0x0A,0,(u16)hid_if[i],0); }   /* SET_PROTOCOL boot, SET_IDLE (may stall: fine) */
-  for(int i=2;i<=last;i++){ struct ep *p=&d->ep[i];
-    if(p->kind==EK_KBD || p->kind==EK_MOUSE){ p->live=1; queue_in(d,i);
-      if(p->kind==EK_MOUSE) mouse_attach_usb();
-      note("USB: %s connected\n",p->kind==EK_KBD? "keyboard" : "mouse"); } }
+  for(int i=2;i<=last;i++) if(d->ep[i].kind==EK_HID) hid_start(d,i);
+  for(int i=2;i<=last;i++) if(d->ep[i].kind==EK_HID && d->ep[i].hid->h.n){ d->ep[i].live=1; queue_in(d,i); }
   if(d->hub){
     if(d->hub_ss) ctrl(d,0x20,12,(u16)d->depth,0,0);                       /* SET_HUB_DEPTH */
     for(int p=1;p<=d->hub_ports;p++) ctrl(d,0x23,3,8,(u16)p,0);             /* PORT_POWER */
@@ -332,8 +379,16 @@ static void root_scan(struct hc *h){
     volatile u8 *r=portsc(h,p); u32 v=rd(r,0);
     wr(r,0,(v&PS_KEEP)|(v&PS_CHG));
     struct dev *d=child_at(h,0,p);
-    if(d && (!(v&1) || !(v&2))){ detach(d); d=0; }                         /* unplugged (or replugged: the port is disabled again) */
-    if((v&1) && !d){ int sp=root_reset(h,p); if(sp) attach(h,0,p,0,sp); }
+    if(d && (!(v&1) || !(v&2))){                                             /* unplugged (or replugged: the port is disabled again) */
+      kdbg("  [usb] port %u: %s after %u s (%08x)\n",p,(v&1)? "connection interrupted" : "disconnected",ticks/1000,v); klog_save=1; detach(d); d=0; }
+    if(!(v&1)) h->fails[p]=h->redone[p]=0;
+    if((v&1) && !d && h->fails[p]<3){                                        /* (each reset is itself a port change, which leads back here: without a limit a broken device would hold up the desktop forever) */
+      if(booted) mdelay(100);                                               /* just plugged in: let the contacts settle (USB 2.0, 7.1.7.3) */
+      for(int i=0;i<3 && !d && (rd(r,0)&1);i++){                            /* some devices, keyboards above all, are not ready the first time */
+        if(i){ kdbg("  [usb] port %u: trying again\n",p); mdelay(200); }
+        int sp=root_reset(h,p); if(sp) d=attach(h,0,(int)p,0,sp); }
+      if(d) h->fails[p]=0; else if(++h->fails[p]==3) kdbg("  [usb!] port %u: gave up on this device until it is plugged in again\n",p);
+    }
   }
 }
 static void hub_scan(struct dev *hub){
@@ -343,7 +398,12 @@ static void hub_scan(struct dev *hub){
     if(ch&1) ctrl(hub,0x23,1,16,(u16)p,0);                                   /* clear C_PORT_CONNECTION */
     struct dev *d=child_at(hub->h,hub,p);
     if(d && (!(st&1) || !(st&2))){ detach(d); d=0; }
+    for(int b=1;b<=4;b++) if(ch&(1<<b)) ctrl(hub,0x23,1,(u16)(16+b),(u16)p,0);   /* the other changes (enable, suspend, over-current, reset) would keep the hub reporting */
+    if(ch&8) kdbg("  [usb!] hub port %d: over-current: a device draws more power than the hub has\n",p);
     if(!(st&1) || d) continue;
+    mdelay(100);                                                             /* let the contacts settle */
+    for(int i=0;i<3 && !d;i++){
+    if(i){ kdbg("  [usb] hub port %d: trying again\n",p); mdelay(200); if(ctrl(hub,0xA3,0,0,(u16)p,4) || !(hub->ctl[0]&1)) break; }
     ctrl(hub,0x23,3,4,(u16)p,0);                                             /* PORT_RESET */
     u32 t=ticks; int ok=0;
     while((u32)(ticks-t)<500){ mdelay(10); if(ctrl(hub,0xA3,0,0,(u16)p,4)) break; if((hub->ctl[2]|hub->ctl[3]<<8)&0x10){ ok=1; break; } }
@@ -352,7 +412,8 @@ static void hub_scan(struct dev *hub){
     st=hub->ctl[0]|hub->ctl[1]<<8; if(!(st&1)) continue;
     int sp= hub->hub_ss? 4 : (st&(1<<9))? 2 : (st&(1<<10))? 3 : 1;
     mdelay(20);
-    attach(hub->h,hub,hub->rport,p,sp);
+    d=attach(hub->h,hub,hub->rport,p,sp);
+    }
   }
 }
 
@@ -436,24 +497,64 @@ void usb_init(void){
   }
   booted=1;
 }
+/* Once, 3 s after the desktop appeared: keyboards and mice on the PC's own ports that have not sent anything yet are set up again, as if
+   they had been unplugged and plugged in, and ports that failed during boot get another chance. A Surface Go's Type Cover stays silent
+   when it is set up during boot, but works when it is attached later. One that is merely unused loses nothing by it. */
+static void wake_silent(void){
+  static u32 since; static int done; if(done || !booted) return;
+  if(!since){ since=ticks|1; return; } if((u32)(ticks-since)<3000) return;
+  done=1;
+  for(int i=0;i<MAXDEV;i++){ struct dev *d=&devs[i]; if(!d->used || d->parent || d->hub || d->msc) continue;
+    int nhid=0, seen=0; for(int e=2;e<32;e++) if(d->ep[e].kind==EK_HID){ nhid++; if(d->ep[e].hid->seen) seen=1; }
+    if(!nhid || seen) continue;
+    kdbg("  [usb] port %d: silent since boot, setting it up again\n",d->rport); d->h->port_change=1; detach(d); }
+  for(int i=0;i<nhc;i++) for(u32 p=1;p<=hcs[i].nports;p++) if(hcs[i].fails[p]){ hcs[i].fails[p]=0; hcs[i].port_change=1; }
+}
 void usb_service(void){
+  wake_silent();
+  for(int i=0;i<MAXDEV;i++) if(devs[i].used) for(int e=2;e<32;e++){ struct ep *p=&devs[i].ep[e];
+    if(p->kind==EK_HID && p->hid->seen==1){ p->hid->seen=2; kdbg("  [usb] slot %d interface %d: first report\n",devs[i].slot,p->hid->ifn); } }
   for(int i=0;i<nhc;i++) if(hcs[i].port_change){ hcs[i].port_change=0; root_scan(&hcs[i]); }
+  for(int i=0;i<MAXDEV;i++) for(int e=2;e<32;e++){ struct dev *d=&devs[i]; struct ep *p=&d->ep[e];   /* a failed report: reset the endpoint and go on (interference, a stall) */
+    if(!d->used || !p->bad || (i32)(ticks-p->hid->retry_at)<0) continue;
+    if(p->hid->tries==30 && !d->parent && !d->hub && !d->msc && d->h->redone[d->rport]<5){   /* resetting the endpoint does not help: set the whole device up again */
+      kdbg("  [usb!] port %d: reports keep failing (error %u) after %u s, setting it up again\n",d->rport,p->cc,ticks/1000); klog_save=1;
+      d->h->redone[d->rport]++; d->h->port_change=1; detach(d); break; }
+    if(p->hid->tries++==30){ kdbg("  [usb!] slot %d endpoint %x: gave up (error %u)\n",d->slot,p->addr,p->cc); p->live=p->bad=0; continue; }
+    if(p->hid->tries==1) kdbg("  [usb!] slot %d endpoint %x: error %u, recovering\n",d->slot,p->addr,p->cc);
+    p->hid->retry_at=ticks+100; p->bad=0; u32 cc=p->cc; ep_recover(d,e); if(cc==6) ctrl(d,0x02,1,0,(u16)p->addr,0); queue_in(d,e); }
   for(int i=0;i<MAXDEV;i++){ struct dev *d=&devs[i];
     if(d->used && d->hub && d->hub_changed){ d->hub_changed=0; hub_scan(d); if(d->used && d->hub_dci){ d->ep[d->hub_dci].live=1; queue_in(d,d->hub_dci); } } }
 }
 
+/* for the saved log (klog_service): every port's state (PORTSC: bit 0 connected, 1 enabled, 5-8 link state, 9 powered, 10-13 speed) and,
+   the first time, the PCI devices - what to look at when a built-in keyboard does not turn up on USB at all */
+void usb_log_state(void){
+  static int once;
+  if(!once++) for(int b=0;b<256;b++) for(int dv=0;dv<32;dv++) for(int f=0;f<8;f++){
+    u32 id=pci_rd((u8)b,(u8)dv,(u8)f,0); if((id&0xFFFF)==0xFFFF){ if(!f) break; continue; }
+    kdbg("  [pci] %02x:%02x.%d %04x:%04x class %06x\n",b,dv,f,id&0xFFFF,id>>16,pci_rd((u8)b,(u8)dv,(u8)f,8)>>8);
+    if(!f && !((pci_rd((u8)b,(u8)dv,0,0x0C)>>16)&0x80)) break; }
+  for(int i=0;i<nhc;i++) for(u32 p=1;p<=hcs[i].nports;p++){ struct dev *d=child_at(&hcs[i],0,(int)p);
+    kdbg("  [usb] controller %d port %u (USB %d): %08x%s\n",i,p,hcs[i].proto[p],rd(portsc(&hcs[i],(int)p),0),d? " in use" : ""); }
+}
+
 /* ---- USB storage: bulk-only transport, SCSI commands ---- */
-static u8 bounce[128*1024] __attribute__((aligned(65536)));                 /* transfers go through here (callers' buffers may be paged memory) */
+static u8 bounce[512*1024] __attribute__((aligned(65536)));                 /* transfers go through here (callers' buffers may be paged memory) */
 #define MSC_MAX 240                                                         /* sectors per command: Linux's default for USB storage (some sticks fail beyond) */
+#define MSC_BIG 1024                                                        /* USB 3 reads: bigger commands are faster; a device that refuses one gets MSC_MAX from then on */
 static void msc_reset(struct dev *d){
   ctrl(d,0x21,0xFF,0,0,0);                                                  /* Bulk-Only Mass Storage Reset, then clear both halts */
   ep_recover(d,d->bin); ctrl(d,0x02,1,0,(u16)d->ep[d->bin].addr,0);
   ep_recover(d,d->bout); ctrl(d,0x02,1,0,(u16)d->ep[d->bout].addr,0);
 }
-static int scsi(struct dev *d, const u8 *cb, int cbn, void *data, u32 len, int in){   /* 0 ok, 1 check condition, -1 failed */
-  u8 *cbw=d->ctl+1024, *csw=d->ctl+1088; memset(cbw,0,31);
-  u32 tag=++d->tag;
+static u32 msc_command(struct dev *d, const u8 *cb, int cbn, u32 len, int in){                                                             /* the 31 bytes that announce a command, in d->ctl+1024 */
+  u8 *cbw=d->ctl+1024; memset(cbw,0,31); u32 tag=++d->tag;
   *(u32*)cbw=0x43425355; *(u32*)(cbw+4)=tag; *(u32*)(cbw+8)=len; cbw[12]= in? 0x80 : 0; cbw[13]=0; cbw[14]=(u8)cbn; memcpy(cbw+15,cb,cbn);
+  return tag;
+}
+static int scsi(struct dev *d, const u8 *cb, int cbn, void *data, u32 len, int in){   /* 0 ok, 1 check condition, -1 failed */
+  u8 *cbw=d->ctl+1024, *csw=d->ctl+1088; u32 tag=msc_command(d,cb,cbn,len,in);
   if(bulk(d,d->bout,cbw,31)){ msc_reset(d); return -1; }
   if(len){ int r=bulk(d,in? d->bin : d->bout,data,len); if(r==-1){ msc_reset(d); return -1; } }
   int r=bulk(d,d->bin,csw,13); if(r==-2) r=bulk(d,d->bin,csw,13);
@@ -490,19 +591,71 @@ static int rw(int ix, u32 lba, u32 n, void *buf, int write){
   struct dev *d= ix>=0 && ix<ndisks? disks[ix] : 0; if(!d || !d->msc_ok) return -1;
   u8 *p=buf;
   while(n){
-    u32 k= n>MSC_MAX? MSC_MAX : n; u8 cb[16]; memset(cb,0,16);
+    u32 most= !write && d->speed>=4 && !d->small? MSC_BIG : MSC_MAX, k= n>most? most : n; u8 cb[16]; memset(cb,0,16);
     cb[0]= write? 0x2A : 0x28; cb[2]=(u8)(lba>>24); cb[3]=(u8)(lba>>16); cb[4]=(u8)(lba>>8); cb[5]=(u8)lba; cb[7]=(u8)(k>>8); cb[8]=(u8)k;
     if(write) memcpy(bounce,p,k*512);
-    int r=-1; for(int tries=0;tries<3 && r;tries++) r=scsi(d,cb,10,bounce,k*512,!write);
+    int r=-1; for(int tries=0;tries<3 && r;tries++){ r=scsi(d,cb,10,bounce,k*512,!write);
+      if(r && k>MSC_MAX){ d->small=1; break; } }
+    if(r && k>MSC_MAX){ kdbg("  [usb] %s: big read failed: smaller ones from now on\n",d->name); continue; }
     if(r){ kdbg("  [usb!] %s: %s at sector %u failed\n",d->name,write? "write" : "read",lba); return -1; }
     if(!write) memcpy(p,bounce,k*512);
     p+=k*512; lba+=k; n-=k;
   }
-  if(write){ u8 cb[16]; memset(cb,0,16); cb[0]=0x35; scsi(d,cb,10,0,0,0); }  /* SYNCHRONIZE CACHE (some sticks refuse it: fine) */
   return 0;
 }
+/* ---- writing in the background ----
+   A stick can take seconds over one write, or over emptying its own cache (a Lexar takes 2.1 s each time, whatever was written), and the
+   kernel cannot do anything else while it waits: browsing froze for 2 s after every save. So writes are copied into a queue, and
+   usb_write_pump(), called wherever the kernel waits for something, takes one step at a time: announce the command, send the data, read the
+   answer. Writes reach the stick in the order they were made. The stick is asked to empty its cache at most every 10 s, and before
+   the PC is turned off (usb_disk_drain; Linux never asks sticks at all). */
+struct wq { struct wq *next; int ix; u32 lba, n; u8 data[]; };
+static struct wq *wq_head, *wq_tail; static u32 wq_bytes; static int wq_failed;
+static u8 wbuf[MSC_MAX*512] __attribute__((aligned(65536)));               /* (not "bounce": another disk may be plugged in meanwhile, and be asked its name through that) */
+static struct { int stage; struct dev *d; u32 k, tag, t, t0; } W;          /* stage: 0 nothing under way, 1 command, 2 data, 3 answer; k: sectors, 0 = emptying the cache */
+static int sync_ix=-1; static u32 sync_t;                                  /* the disk written to since its cache was last emptied, and when that was */
+static struct dev *disk(int ix){ struct dev *d= ix>=0 && ix<ndisks? disks[ix] : 0; return d && d->msc_ok? d : 0; }
+static void wq_pop(void){ struct wq *w=wq_head; wq_head=w->next; if(!wq_head) wq_tail=0; wq_bytes-=w->n*512; heap_free(w); }
+static void w_begin(struct dev *d, const u8 *cb, u32 k){ W.d=d; W.k=k; W.tag=msc_command(d,cb,10,k*512,0); W.t=W.t0=ticks; W.stage=1; bulk_start(d,d->bout,d->ctl+1024,31); }
+static void w_done(int ok){                                                /* the answer is in, or it went wrong: then once more, waiting for it */
+  u32 ms=ticks-W.t0; static int said; if(ms>700 && said<20){ said++; kdbg("  [usb] %s took %u ms to %s\n",W.d->name,ms,W.k? "write" : "empty its cache"); }
+  W.stage=0; if(!W.k){ sync_t=ticks; return; }
+  struct wq *w=wq_head; if(!ok && rw(w->ix,w->lba,w->n,w->data,1)) wq_failed=1;
+  sync_ix=w->ix; wq_pop();
+}
+static void w_forget(struct dev *d){ if(W.stage && W.d==d) W.stage=0; }      /* unplugged (the writes for it are dropped by the pump) */
+void usb_write_pump(void){
+  if(!wq_head && !W.stage && sync_ix<0) return;
+  static int busy; if(busy) return; busy=1;
+  if(W.stage){ struct dev *d=W.d;
+    int dci= W.stage==3? d->bin : d->bout; struct ep *p=&d->ep[dci]; u8 *csw=d->ctl+1088;
+    if(!p->done){ if((u32)(ticks-W.t)>(W.k? 10000u : 30000u)){ bulk_abort(d,dci); msc_reset(d); w_done(0); } }
+    else if(p->cc!=1 && p->cc!=13){ msc_reset(d); w_done(0); }
+    else if(W.stage==1 && W.k){ W.stage=2; W.t=ticks; bulk_start(d,d->bout,wbuf,W.k*512); }
+    else if(W.stage<3){ W.stage=3; W.t=ticks; memset(csw,0,13); bulk_start(d,d->bin,csw,13); }
+    else if(*(u32*)csw!=0x53425355 || *(u32*)(csw+4)!=W.tag || csw[12]==2){ msc_reset(d); w_done(0); }
+    else w_done(!csw[12]);                                                 /* (refusing to empty the cache is fine: it has none, then) */
+  }
+  if(!W.stage){ u8 cb[16]; memset(cb,0,16); struct dev *d;
+    while(wq_head && !disk(wq_head->ix)){ wq_failed=1; wq_pop(); }
+    if(wq_head){ struct wq *w=wq_head; cb[0]=0x2A; cb[2]=(u8)(w->lba>>24); cb[3]=(u8)(w->lba>>16); cb[4]=(u8)(w->lba>>8); cb[5]=(u8)w->lba; cb[8]=(u8)w->n;   /* (at most 240 sectors) */
+      memcpy(wbuf,w->data,w->n*512); w_begin(disk(w->ix),cb,w->n); }
+    else if(sync_ix>=0 && (u32)(ticks-sync_t)>=10000){ d=disk(sync_ix); sync_ix=-1; if(d){ cb[0]=0x35; w_begin(d,cb,0); } } }
+  busy=0;
+}
+u32 usb_write_queued(void){ return wq_bytes; }                             /* bytes on their way */
+int usb_write_failed(void){ int r=wq_failed; wq_failed=0; return r; }      /* since the last time this was asked */
+static void wq_wait(u32 most){ while(wq_bytes>most || (!most && W.stage)){ usb_poll(); usb_write_pump(); __asm__ volatile("pause"); } }
+void usb_disk_drain(void){ sync_t=ticks; wq_wait(0); if(sync_ix>=0){ sync_t=ticks-10000; usb_write_pump(); wq_wait(0); } }                 /* everything on the stick for good: before turning off */
 int usb_disks(void){ return ndisks; }
-int usb_disk_read(int d, u32 lba, u32 n, void *buf){ return rw(d,lba,n,buf,0); }
-int usb_disk_write(int d, u32 lba, u32 n, const void *buf){ return rw(d,lba,n,(void*)buf,1); }
+int usb_disk_read(int d, u32 lba, u32 n, void *buf){ wq_wait(0); return rw(d,lba,n,buf,0); }
+int usb_disk_write(int ix, u32 lba, u32 n, const void *buf){
+  const u8 *p=buf; if(!disk(ix)) return -1;
+  while(n){ u32 k= n>MSC_MAX? MSC_MAX : n; wq_wait(16u<<20);                /* (more than that only when everything is saved at once) */
+    struct wq *w=heap_alloc(sizeof *w+k*512); if(!w){ wq_wait(0); if(rw(ix,lba,n,(void*)p,1)) return -1; sync_ix=ix; return 0; }
+    w->next=0; w->ix=ix; w->lba=lba; w->n=k; memcpy(w->data,p,k*512); if(wq_tail) wq_tail->next=w; else wq_head=w; wq_tail=w; wq_bytes+=k*512;
+    p+=k*512; lba+=k; n-=k; }
+  return 0;
+}
 u64 usb_disk_sectors(int d){ return d>=0 && d<ndisks && disks[d]? disks[d]->sectors : 0; }
 const char *usb_disk_name(int d){ return d>=0 && d<ndisks && disks[d]? disks[d]->name : "USB drive"; }

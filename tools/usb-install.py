@@ -12,7 +12,7 @@ Options:  --list           only list the USB drives
           --to-file PATH   write to a file instead of a drive (for testing; no root needed)
           --allow-big      allow drives over 300 GB (refused by default: those are usually backup or system drives)
 Writing to a drive needs root: the tool runs dd and cmp with sudo, which asks for your password."""
-import json, os, struct, subprocess, sys
+import json, os, re, struct, subprocess, sys
 
 DATA_LBA = 122880                       # src/kernel.h: the saved-data area starts here, behind the partitions
 WILLOWS_ID = 0x574C5753                 # tools/mkdisk.sh label-id, checked by src/fs.c
@@ -87,7 +87,13 @@ def write(img, target, nbytes, to_file):
     if subprocess.run(sudo + ["cmp", "-n", str(nbytes), img, target]).returncode:
         die("the stick does not read back what was written: try another stick")
 
+def ask(question):
+    """what the user typed, without what they cannot see: codes of arrow keys and of the terminal itself, control characters, halves of erased letters"""
+    s = re.sub(r"\x1b(\[[0-?]*[ -/]*[@-~]|O.|.)?", "", input(question))
+    return "".join(c for c in s if c.isprintable()).strip()
+
 def main():
+    sys.stdin.reconfigure(errors="ignore")
     a = sys.argv[1:]
     if "-h" in a or "--help" in a: print(__doc__); return
     def opt(name):
@@ -113,17 +119,19 @@ def main():
         show(ds, need); print()
         ok = [d for d in ds if not check(d, need)]
         if not ok: die("none of these drives can be used")
-        s = input(f"Which drive? (1-{len(ds)}, Enter to cancel): ").strip()
-        if not s: print("Cancelled."); return
-        if not s.isdigit() or not 1 <= int(s) <= len(ds): die("no such drive")
-        d = ds[int(s) - 1]
+        d = None
+        while not d:
+            s = ask(f"Which drive? (1-{len(ds)}, Enter to cancel): ")
+            if not s: print("Cancelled."); return
+            d = next((x for i, x in enumerate(ds, 1) if s in (str(i), x["path"], os.path.basename(x["path"]))), None)
+            if not d: print(f"There is no drive {ascii(s)} in the list. Type its number, for example {ds.index(ok[0]) + 1}.")
     why = check(d, need)
     if why: die(f"{d['path']} can't be used: {why}")
     if not yes:
         print(f"\nEVERYTHING on {d['path']} ({gb(d['size'])} {d['model']}) will be erased:")
         for p in d["parts"] or ["(no partitions)"]: print(f"  {p}")
         name = os.path.basename(d["path"])
-        if input(f"Type {name} to erase it and install Willows: ").strip() != name: print("Cancelled: nothing was written."); return
+        if ask(f"Type {name} to erase it and install Willows: ") != name: print("Cancelled: nothing was written."); return
     write(img, d["path"], nbytes, False)
     print(f"\nDone. Willows is on {d['path']}. Unplug it, then boot a PC from it (the boot menu key is usually F12, F11 or F8;")
     print("Secure Boot must be off). Your files and settings are saved on the stick.")

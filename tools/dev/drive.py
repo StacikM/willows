@@ -8,6 +8,8 @@ Steps:
   waitN         sleep N seconds (a cold boot needs ~14 s)
   until:RE:N    wait until the serial log (build/dev/serial.txt) matches regex RE, at most N seconds: ends a run as soon as
                 something happens, e.g. until:'exited|CPU exception':300
+  off:N         wait until Willows turns the PC off (the Terminal's `shutdown`, e.g. as mktest.sh's last command), at most N
+                seconds; exit status 3 if it is still running then. Must be the last step
   stack         RIP, RSP and 256 stack words -> build/dev/stack.txt (name them with tools/dev/symstack.py)
   shotNAME      screenshot -> build/dev/NAME.png
   typeTEXT      type characters (0.25 s each: faster drops keys). Handles space . / : - _ , ; = and uppercase via shift
@@ -46,6 +48,7 @@ if not KEEP and not REUSE:
 IMG = TEST_IMG
 
 if os.path.exists(SOCK): os.remove(SOCK)
+if os.path.exists(f"{OUT}/serial.txt"): os.remove(f"{OUT}/serial.txt")      # until: must not match the previous run's log
 accel = ["-enable-kvm", "-cpu", "host"] if os.access("/dev/kvm", os.W_OK) else ["-cpu", "max"]
 # PC=uefi: boot with UEFI firmware (OVMF) instead of the BIOS. PC=modern: a PC like current ones - UEFI, no PS/2 controller, the
 # keyboard and mouse on USB and the disk a USB stick (xHCI); keys and the mouse then reach Willows through its USB driver.
@@ -103,8 +106,11 @@ try:
                 try: log = open(f"{OUT}/serial.txt", errors="replace").read()
                 except OSError: log = ""
                 if rx.search(log): print("until: matched", pat); break
-                time.sleep(1)
+                time.sleep(0.25)
             else: print("until: timed out waiting for", pat)
+        elif step.startswith("off:"):                      # off:SECONDS - wait until the VM has turned itself off
+            try: q.wait(float(step[4:])); print("off: the VM turned itself off"); break
+            except subprocess.TimeoutExpired: print("off: still running after", step[4:], "s"); sys.exit(3)
         elif step.startswith("wait"): time.sleep(float(step[4:]))
         elif step.startswith("shot"): shot(step[4:] or "shot")
         elif step == "regs" or step.startswith("mon:"):   # CPU registers (or any monitor command, e.g. mon:x/16wx 0x3667bdc) -> build/dev/regs.txt
@@ -161,4 +167,4 @@ try:
         elif step.startswith("wheel"): cmd("mouse_move 0 0 " + step[5:])
         else: cmd("sendkey " + step, 0.1)
 finally:
-    cmd("quit"); q.wait()
+    if q.poll() is None: cmd("quit"); q.wait()

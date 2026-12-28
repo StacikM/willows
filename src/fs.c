@@ -85,7 +85,7 @@ void fs_init(void){
 void fs_add(const char *name, const void *data, u64 size){
   char c[128]; canon_from("",name,c,sizeof c); if(!*c) return; ensure_dirs(c);
   struct ramfile *f=find_canon(c); if(!f) f=alloc_entry(c); if(!f) return;
-  f->isdir=0; f->boot=1; f->persist=0; f->dirty=0; f->data=(u8*)data; f->size=size; f->cap=size; fs_gen++;
+  f->isdir=0; f->boot=1; f->persist=0; f->dirty=0; f->part=0; f->data=(u8*)data; f->size=size; f->cap=size; fs_gen++;
 }
 int fs_list(const char *dir, struct ramfile **out, int max){
   char d[128]; fs_canon(dir,d,sizeof d); int n=0;
@@ -128,8 +128,18 @@ int fs_rename(const char *from, const char *to){
 }
 int fs_chdir(const char *path){ char c[128]; fs_canon(path,c,sizeof c); if(*c && !dir_canon_ok(c)) return -1; unsigned k=0; for(;c[k]&&k<127;k++) cur->cwd[k]=c[k]; cur->cwd[k]=0; return 0; }
 const char *fs_cwd(void){ return cur->cwd; }
+/* Which pieces of a file changed since it was last saved: 64 of them, one bit each in f->parts, of 1<<pshift bytes (bigger as the file
+   grows). Only valid with f->part set, i.e. when the rest of the file is on the disk already; otherwise the whole file has to be
+   written. Browsers change a few bytes at a time in databases of many megabytes, every few seconds. */
+#define PSHIFT 16
+static void changed(struct ramfile *f, u64 from, u64 to){
+  if(!f->part || to<=from) return;
+  while((to-1)>>f->pshift>=64){ u64 n=0; for(int i=0;i<32;i++) if((f->parts>>(2*i))&3) n|=1ull<<i; f->parts=n; f->pshift++; }
+  for(u64 i=from>>f->pshift;i<=(to-1)>>f->pshift;i++) f->parts|=1ull<<i;
+}
 static int fs_write(struct ramfile *f, u64 pos, const void *buf, u64 n){
   if(f->isdir) return -1;
+  changed(f,pos<f->size? pos : f->size,pos+n);
   if(pos+n>f->cap){
     u64 need=pos+n, nc= need<(8u<<20)? need*2+64 : need+need/4+64;                 /* double small files, grow big ones by 25% (a 160 MB download must not need 400 MB) */
     u8 *nd=heap_alloc(nc); if(!nd) return -1;
@@ -181,14 +191,19 @@ static int fs_batch, fs_batch_pending;                      /* while > 0, saving
 #define R_TOMB 2
 #define R_FREE 4
 #define MAXSLOT (MAXFILES*2+MAXTOMB)
-struct slot { struct ramfile *f; u32 lba, alloc; u64 size; u8 kind; };
+struct slot { struct ramfile *f; u32 lba, alloc; u64 size; u8 kind, pending; };     /* pending: a new record still being written piece by piece; on the disk it is free space until it is complete */
 static struct slot lay[MAXSLOT]; static int nlay, lay_ok; static u32 lay_end;      /* lay: the records in disk order; lay_end: the sector after the last */
 static int tomb_saved=-1;
 static int saved_ok(const struct ramfile *f){ return f->used && f->persist && fits_on_disk(f); }
 static u32 put_sectors;                                                           /* (how much a save wrote, for the log) */
+static void head_sector(u8 *sec, const char *name, int kind, u64 size, u32 alloc){ memset(sec,0,512); if(name) memcpy(sec,name,128); sec[128]=(u8)kind; *(u64*)(sec+136)=size; *(u64*)(sec+144)=alloc; }
+static int put_head(u32 lba, const char *name, int kind, u64 size, u32 alloc){ static u8 sec[512]; head_sector(sec,name,kind,size,alloc); put_sectors++; return dk_write(lba,1,sec); }
 static int put_record(u32 lba, const char *name, int kind, u64 size, u32 alloc, const u8 *data){
-  static u8 sec[512];
-  memset(sec,0,512); if(name) memcpy(sec,name,128); sec[128]=(u8)kind; *(u64*)(sec+136)=size; *(u64*)(sec+144)=alloc;
+  static u8 sec[512]; head_sector(sec,name,kind,size,alloc);
+  static u8 small[65536];                                                         /* a small file goes out in one write with its header: USB sticks take as long for 1 sector as for 100 */
+  if(kind==R_FILE && size && size<=sizeof small-512){ u32 n=1+data_sectors(size);
+    memcpy(small,sec,512); memcpy(small+512,data,size); memset(small+512+size,0,(u64)n*512-512-size);
+    put_sectors+=n; return dk_write(lba,n,small)? -1 : 0; }
   if(dk_write(lba++,1,sec)) return -1; put_sectors++;
   if(kind!=R_FILE || !size) return 0;
   u64 whole=size/512;                                                             /* full sectors go straight from the file's memory, in big runs (one cache flush per run) */
@@ -198,20 +213,54 @@ static int put_record(u32 lba, const char *name, int kind, u64 size, u32 alloc, 
 }
 static int slot_kind(const struct ramfile *f){ return f->isdir? R_DIR : R_FILE; }
 static int write_slot(struct slot *s){ return s->kind==R_FREE? put_record(s->lba,0,R_FREE,0,s->alloc,0) : s->kind==R_TOMB? 0 : put_record(s->lba,s->f->name,s->kind,s->size,s->alloc,s->f->data); }
+/* Everything waits while a save runs. The deferred ones (fs_service) therefore stop after a time slice, between two files or two pieces
+   of a big one, and carry on a moment later: what is left stays marked as changed. */
+static int sliced, save_more; static u32 slice_end;
+static int slice_over(void){ if(!sliced || ((i32)(ticks-slice_end)<0 && usb_write_queued()<4u<<20)) return 0;                          /* (or enough for the stick to do for now) */ save_more=1; return 1; }
+#define BIG_SECTORS 128                                                            /* files over 64 KB are written in pieces */
+static void saved(struct ramfile *f){ f->dirty=0; f->part=!f->isdir; f->parts=0; f->pshift=PSHIFT; while(f->size>>f->pshift>=64) f->pshift++; }
+/* the changed pieces of a file into its record: 0 done, 1 the time slice ended first, -1 failed */
+static int write_parts(struct slot *s){
+  struct ramfile *f=s->f; s->kind=R_FILE; s->size=f->size;
+  if(!f->part){ saved(f); f->dirty=1; f->parts=~0ull; }
+  if(!s->pending && put_head(s->lba,f->name,R_FILE,f->size,s->alloc)) return -1;
+  for(int i=0;i<64;i++) if((f->parts>>i)&1){
+    u64 from=(u64)i<<f->pshift, to=from+(1ull<<f->pshift); if(to>f->size) to=f->size;
+    if(from<to){
+      u32 at=s->lba+1+(u32)(from/512), whole=(u32)((to-from)/512), tail=(u32)((to-from)%512); static u8 sec[512];
+      if(whole && dk_write(at,whole,f->data+from)) return -1;
+      if(tail){ memset(sec,0,512); memcpy(sec,f->data+from+(u64)whole*512,tail); if(dk_write(at+whole,1,sec)) return -1; }
+      put_sectors+=whole+!!tail; }
+    f->parts&=~(1ull<<i);
+    if(f->parts && slice_over()) return 1;
+  }
+  if(s->pending){ if(put_head(s->lba,f->name,R_FILE,f->size,s->alloc)) return -1; s->pending=0; }
+  saved(f); return 0;
+}
+static int hdr_n=-1; static u32 hdr_end;                                          /* what the header on the disk says */
 static int write_header(void){
-  static u8 sec[512]; memset(sec,0,512);
+  if(lay_ok && nlay==hdr_n && lay_end==hdr_end) return 0;
+  static u8 sec[512]; memset(sec,0,512); hdr_n=nlay; hdr_end=lay_end;
   *(u32*)sec=0x53464C57; *(u32*)(sec+4)=3; *(u32*)(sec+8)=(u32)nlay; *(u32*)(sec+12)=lay_end-DATA_LBA;   /* "WLFS", written last */
-  return dk_write(DATA_LBA,1,sec);
+  int r=dk_write(DATA_LBA,1,sec); if(r) hdr_n=-1; return r;                       /* (writes reach the disk in this order: the records first, then the header) */
 }
 static int save_all(void){                                                        /* everything, packed (the first save, or compaction) */
   u32 lba=DATA_LBA+1; nlay=0; lay_ok=0;
   for(int i=0;i<MAXFILES && nlay<MAXSLOT;i++){ struct ramfile *f=&files[i]; if(!saved_ok(f)) continue;
-    struct slot *s=&lay[nlay++]; s->f=f; s->kind=(u8)slot_kind(f); s->size=f->isdir? 0 : f->size; s->alloc=s->kind==R_FILE? data_sectors(s->size) : 0; s->lba=lba;
-    if(write_slot(s)) return -1; lba+=1+s->alloc; f->dirty=0; }
-  for(int i=0;i<ntomb && nlay<MAXSLOT;i++){ struct slot *s=&lay[nlay++]; s->f=0; s->kind=R_TOMB; s->size=0; s->alloc=0; s->lba=lba;
+    struct slot *s=&lay[nlay++]; s->f=f; s->kind=(u8)slot_kind(f); s->pending=0; s->size=f->isdir? 0 : f->size; s->alloc=s->kind==R_FILE? data_sectors(s->size) : 0; s->lba=lba;
+    if(write_slot(s)) return -1; lba+=1+s->alloc; saved(f); }
+  for(int i=0;i<ntomb && nlay<MAXSLOT;i++){ struct slot *s=&lay[nlay++]; s->f=0; s->pending=0; s->kind=R_TOMB; s->size=0; s->alloc=0; s->lba=lba;
     if(put_record(lba,tombs[i],R_TOMB,0,0,0)) return -1; lba++; }
   lay_end=lba; lay_ok=1; tomb_saved=tomb_gen;
   return write_header();
+}
+/* fill a new record: a big file in a deferred save only gets its place now (free space, as far as the disk is concerned) and is written by the next slices */
+static int fill_slot(struct slot *s, const char *name){
+  s->pending=0; if(s->kind==R_TOMB) return put_record(s->lba,name,R_TOMB,0,s->alloc,0);
+  s->f->part=0;                                                                   /* (nothing of it is in this record yet) */
+  if(sliced && s->kind==R_FILE && data_sectors(s->size)>BIG_SECTORS){ s->pending=1; s->f->dirty=1; save_more=1; return put_head(s->lba,0,R_FREE,0,s->alloc); }
+  if(write_slot(s)) return -1;
+  saved(s->f); return 0;
 }
 static int place(const char *name, struct ramfile *f, int kind, u64 size){       /* a record in free space that fits, or at the end */
   u32 need= kind==R_FILE? data_sectors(size) : 0, slack= kind==R_FILE? (need/4>4096? 4096 : need/4) : 0, want=need+slack;   /* room to grow: a quarter, up to 2 MB */
@@ -219,17 +268,17 @@ static int place(const char *name, struct ramfile *f, int kind, u64 size){      
     u32 take= s->alloc>=want+1+8? want : s->alloc;                                 /* split off the rest if it is worth a record */
     if(take<s->alloc){ if(nlay>=MAXSLOT) return 1;
       memmove(&lay[k+2],&lay[k+1],(u64)(nlay-k-1)*sizeof *lay); nlay++;
-      struct slot *r=&lay[k+1]; r->f=0; r->kind=R_FREE; r->size=0; r->lba=s->lba+1+take; r->alloc=s->alloc-take-1;
+      struct slot *r=&lay[k+1]; r->f=0; r->kind=R_FREE; r->pending=0; r->size=0; r->lba=s->lba+1+take; r->alloc=s->alloc-take-1;
       if(write_slot(r)) return -1; s->alloc=take; }                               /* (the remainder's header first: crash safe) */
     s->f=f; s->kind=(u8)kind; s->size=size;
-    return kind==R_TOMB? put_record(s->lba,name,R_TOMB,0,s->alloc,0) : write_slot(s);
+    return fill_slot(s,name);
   }
   if(lay_end+1+want>DATA_LBA+data_max || nlay>=MAXSLOT) return 1;                 /* no room left: the caller packs everything */
   struct slot *s=&lay[nlay++]; s->f=f; s->kind=(u8)kind; s->size=size; s->alloc=want; s->lba=lay_end; lay_end+=1+want;
-  return kind==R_TOMB? put_record(s->lba,name,R_TOMB,0,s->alloc,0) : write_slot(s);
+  return fill_slot(s,name);
 }
 static int fs_sync(void){
-  if(!disk_ok) return -1;
+  save_more=0; if(!disk_ok) return -1;
   if(fs_batch){ fs_batch_pending=1; return 0; }
   u32 total=1;
   for(int i=0;i<MAXFILES;i++) if(saved_ok(&files[i])) total+=1+data_sectors(files[i].isdir? 0 : files[i].size);
@@ -242,7 +291,9 @@ static int fs_sync(void){
     if(!lay_ok || (freed>65536 && freed*3>lay_end-DATA_LBA)){ r=save_all(); goto done; } }
   static u8 seen[MAXFILES]; memset(seen,0,sizeof seen);
   static struct ramfile *pend[MAXFILES]; int np=0;
-  for(int k=0;k<nlay;k++){                                                        /* the records already on disk */
+  /* where a slice ended, the next one begins, and new files get every other slice when they had to wait: a file that changes all the time must not keep the rest from being saved */
+  static int from, new_wait, skipped; int skip= sliced && new_wait && !skipped, stop=-1; skipped=skip; new_wait=0; if(from>=nlay) from=0;
+  for(int j=0;j<nlay;j++){ int k=(from+j)%nlay;                                   /* the records already on disk */
     struct slot *s=&lay[k];
     if(s->kind==R_FREE) continue;
     if(s->kind==R_TOMB){ if(tomb_saved!=tomb_gen){ s->kind=R_FREE; if(write_slot(s)) return -1; } continue; }
@@ -250,17 +301,23 @@ static int fs_sync(void){
     if(i<0 || i>=MAXFILES || !saved_ok(f) || seen[i]){ s->f=0; s->kind=R_FREE; s->size=0; if(write_slot(s)) return -1; continue; }   /* gone (or a duplicate) */
     seen[i]=1;
     if(!f->dirty && s->size==(f->isdir? 0 : f->size) && s->kind==slot_kind(f)) continue;               /* unchanged */
+    if(skip){ save_more=1; continue; }
+    if(slice_over()){ if(stop<0) stop=k; continue; }
     u32 need= f->isdir? 0 : data_sectors(f->size);
-    if(need<=s->alloc){ s->kind=(u8)slot_kind(f); s->size=f->isdir? 0 : f->size; if(write_slot(s)) return -1; f->dirty=0; continue; }   /* in place */
+    if(need<=s->alloc){                                                             /* in place */
+      if(!f->isdir && (s->pending || need>BIG_SECTORS)){ int w=write_parts(s); if(w<0) return -1; if(w && stop<0) stop=(k+1)%nlay; continue; }
+      s->kind=(u8)slot_kind(f); s->size=f->isdir? 0 : f->size; f->part=0; if(write_slot(s)) return -1; saved(f); continue; }
     s->f=0; s->kind=R_FREE; s->size=0; if(write_slot(s)) return -1; pend[np++]=f;                     /* grew: moves */
   }
+  if(stop>=0) from=stop;
+  int moved=np;                                                                   /* these have no record any more: they must be written in this save */
   for(int i=0;i<MAXFILES;i++) if(!seen[i] && saved_ok(&files[i])) pend[np++]=&files[i];
   { int j=0; for(int k=0;k<nlay;k++){                                             /* free records next to each other become one */
       if(lay[k].kind==R_FREE && j && lay[j-1].kind==R_FREE){ lay[j-1].alloc+=1+lay[k].alloc; if(write_slot(&lay[j-1])) return -1; continue; }
       lay[j++]=lay[k]; }
     while(j && lay[j-1].kind==R_FREE){ lay_end=lay[j-1].lba; j--; }               /* free space at the end: the end moves back */
     nlay=j; }
-  for(int p=0;p<np;p++){ struct ramfile *f=pend[p]; r=place(0,f,slot_kind(f),f->isdir? 0 : f->size); if(r>0){ r=save_all(); goto done; } if(r) return -1; f->dirty=0; }
+  for(int p=0;p<np;p++){ struct ramfile *f=pend[p]; if(p>=moved && slice_over()){ new_wait=1; break; } r=place(0,f,slot_kind(f),f->isdir? 0 : f->size); if(r>0){ r=save_all(); goto done; } if(r) return -1; }
   if(tomb_saved!=tomb_gen){ for(int i=0;i<ntomb;i++){ r=place(tombs[i],0,R_TOMB,0); if(r>0){ r=save_all(); goto done; } if(r) return -1; } tomb_saved=tomb_gen; }
   r=write_header();
 done:
@@ -271,7 +328,13 @@ done:
    fs_flush() still saves at once (settings, explicit requests, shutdown). */
 static int save_wanted; static u32 last_save;
 static int fs_sync_soon(void){ if(!disk_ok) return -1; save_wanted=1; return 0; }
-void fs_service(void){ if(save_wanted && (u32)(ticks-last_save)>=2000){ save_wanted=0; last_save=ticks; fs_sync(); } }
+void fs_service(void){
+  if(dsk>=0 && usb_write_failed()){ kdbg("  [fs!] the USB drive did not take a write: everything is saved again\n"); lay_ok=0; hdr_n=-1; save_wanted=1; }
+  if(!save_wanted || (u32)(ticks-last_save)<(save_more? 60u : 2000u) || usb_write_queued()) return;                                     /* (the last save is still on its way to the stick) */
+  u32 t=ticks; save_wanted=0; sliced=1; slice_end=ticks+60; int r=fs_sync(); sliced=0; last_save=ticks;
+  if(!r && save_more) save_wanted=1; else save_more=0;
+  if(last_save-t>400) kdbg("  [fs] a save held everything up for %u ms (%u KB)\n",last_save-t,put_sectors/2);
+}
 /* Is the disk dsk a Willows disk? Files are saved from DATA_LBA on, behind the partitions, where any other disk has its own data:
    on a PC whose hard disk runs in IDE mode, or with a USB drive plugged in, saving there would overwrite Windows or Linux. So it
    must have the partition table tools/mkdisk.sh writes (its disk ID, the system partition at sector 2048, no partition reaching
@@ -306,7 +369,12 @@ int fs_load_disk(void){
   u32 n=*(u32*)(hdr+8), total=*(u32*)(hdr+12);
   if(total<1||total>data_max) return 1;
   u8 *buf=heap_alloc((u64)total*512); if(!buf) return 1;                     /* (big: paged memory, not the low heap; never freed) */
-  if(total>1 && dk_read(DATA_LBA+1,total-1,buf)) return 1;
+  { u32 t=ticks;                                                              /* in pieces of 4 MB, for the boot screen's progress */
+    for(u32 at=0;at<total-1;){ u32 k=total-1-at; if(k>8192) k=8192; char s[64];
+      ksnprintf(s,sizeof s,"Loading your files: %u of %u MB",at>>11,total>>11); splash_step(s,20+(int)((u64)at*75/total));
+      if(dk_read(DATA_LBA+1+at,k,buf+(u64)at*512)) return 1;
+      at+=k; }
+    kdbg("  [boot] %u MB of saved files read in %u ms\n",total>>11,ticks-t); }
   u64 off=0, end=(u64)(total-1)*512; int good=ver>=2;                         /* the records become the layout the next save starts from (version 1: packed again) */
   nlay=0;
   for(u32 i=0;i<n && off+512<=end;i++){
@@ -320,13 +388,13 @@ int fs_load_disk(void){
     if(kind!=R_FILE && kind!=R_DIR && kind!=R_TOMB && kind!=R_FREE){ kdbg("  [fs!] unknown record kind %d at sector %u: the rest is not loaded\n",kind,lba); good=0; break; }
     if(off+(u64)alloc*512>end){ kdbg("  [fs!] record %s runs past the saved area: the rest is not loaded\n",name); good=0; break; }
     struct slot *s= nlay<MAXSLOT? &lay[nlay++] : 0; if(!s) good=0;
-    if(s){ s->f=0; s->kind=(u8)kind; s->size=kind==R_FILE? size : 0; s->alloc=alloc; s->lba=lba; }
+    if(s){ s->f=0; s->pending=0; s->kind=(u8)kind; s->size=kind==R_FILE? size : 0; s->alloc=alloc; s->lba=lba; }
     if(kind==R_FREE){ off+=(u64)alloc*512; continue; }
     if(kind==R_TOMB){ struct ramfile *f=find_canon(name); if(f) f->used=0; tomb_add(name); off+=(u64)alloc*512; continue; }
     if(kind==R_DIR){ ensure_dirs(name); struct ramfile *d=find_canon(name); if(!d){ d=alloc_entry(name); if(d){ d->isdir=1; d->persist=1; } } else d->persist=1;
       if(d) d->dirty=0; if(s) s->f=d; if(!d) good=0; off+=(u64)alloc*512; continue; }
     ensure_dirs(name); struct ramfile *f=find_canon(name); if(!f) f=alloc_entry(name); if(!f){ good=0; break; }
-    f->isdir=0; f->data=buf+off; f->size=size; f->cap=data_sectors(size)*512; f->persist=1; f->dirty=0; if(s) s->f=f;
+    f->isdir=0; f->data=buf+off; f->size=size; f->cap=data_sectors(size)*512; f->persist=1; saved(f); if(s) s->f=f;
     off+=(u64)alloc*512;
   }
   lay_end=DATA_LBA+1+(u32)(off/512); lay_ok=good; tomb_saved=tomb_gen;
@@ -437,7 +505,7 @@ void fs_haddref(u64 h){ if(fs_is_handle(h)) opens[h-H_FILE].refs++; }
 int fs_set_eof(u64 h){
   if(!fs_is_handle(h)) return 0; struct kfile *k=&opens[h-H_FILE]; struct ramfile *f=k->f; u64 pos=k->pos;
   if(pos>f->cap){ u8 *nd=heap_alloc(pos+64); if(!nd) return 0; if(f->size) memcpy(nd,f->data,f->size); if(f->heapd) heap_free(f->data); f->data=nd; f->cap=pos+64; f->heapd=1; }
-  if(pos>f->size) memset(f->data+f->size,0,pos-f->size);
+  if(pos>f->size){ changed(f,f->size,pos); memset(f->data+f->size,0,pos-f->size); }
   f->size=pos; f->dirty=1; f->persist=1; touch(f); fs_gen++; return 1;
 }
 struct ramfile *fs_handle_file(u64 h){ return fs_is_handle(h)? opens[h-H_FILE].f : NULL; }

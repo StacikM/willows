@@ -43,6 +43,12 @@ extern int prog_out_silent;
 #define PROG_OUT(stmt) do{ prog_out_silent = cur && cur!=&procs[0] && cur->img.gui; stmt; prog_out_silent=0; }while(0)
 void WINAPI kprintf(const char *fmt, ...); void WINAPI kdbg(const char *fmt, ...);   /* kdbg: serial log only */ void WINAPI kvprintf(const char *fmt, margs ap);
 int WINAPI kvsnprintf(char *buf, u32 n, const char *fmt, margs ap); int WINAPI ksnprintf(char *buf, u32 n, const char *fmt, ...);
+u32 klog_read(char *buf, u32 n);                                  /* the kernel log kept in memory (dmesg) */ void klog_service(void); void klog_write(void); void hda_log_state(void); extern volatile int klog_save; void usb_log_state(void);
+/* acpi.c: the battery, read through the firmware's ACPI code */
+struct battery { int present, percent, charging, ac; };           /* percent: -1 unknown; ac: 1 on mains power, 0 not, -1 unknown */
+extern struct battery battery; void acpi_service(void);           /* acpi_service: called by the main loop */
+/* splash.c: the boot screen */
+extern int splash_on; void splash_start(void); void splash_step(const char *text, int pct); void willow_logo(int x,int y,int s,u32 c1,u32 c2);
 /* gfx.c: linear framebuffer (0xRRGGBB colours) */
 int gfx_init(struct mb_info *mbi); extern int gfx_ok; extern u32 gfx_w, gfx_h;
 void gfx_pixel(int x,int y,u32 rgb); void gfx_rect(int x,int y,int w,int h,u32 rgb);
@@ -64,7 +70,10 @@ void gfx_line_aa(int x0,int y0,int x1,int y1,int thick16,u32 c); int gfx_corner_
 u32 gfx_blend(u32 d,u32 s,int a); u32 gfx_raw_get(int x,int y); void gfx_raw_put(int x,int y,u32 c);
 /* mouse.c */
 int mouse_init(void); int mouse_has_wheel(void); extern volatile int mouse_x, mouse_y, mouse_buttons, mouse_wheel;
-void mouse_motion(int dx, int dy, int buttons, int wheel); void mouse_attach_usb(void);
+void mouse_motion(int dx, int dy, int buttons, int wheel); void mouse_absolute(int ax, int ay, int buttons, int wheel); void mouse_attach_usb(void);
+/* touchpad.c: Synaptics and Elan touchpads on the PS/2 port; mouse.c lends it the port */
+int tp_init(void); void tp_byte(u8 v); void tp_tick(void); void tp_typed(void); void tp_log_state(void); const char *tp_name(void);
+void ps2_aux_write(u8 b); int ps2_aux_read(void);
 /* keyboard.c */
 void keyboard_init(void); int kb_getc(void); int kb_poll(void); int kb_vk(int vk); void keyboard_scancode(u8 sc); int ps2_present(void);
 /* hda.c: the sound card; audio.c: the mixer (timer interrupt); winmm.c: waveOut, PlaySound, Beep */
@@ -75,7 +84,7 @@ void audio_pause(int k, int p); void audio_volume(int k, u32 l, u32 r); void aud
 void audio_proc_exit(int pid); void winmm_proc_exit(int pid);
 /* usb.c: xHCI USB controllers - keyboards, mice and hubs, and USB storage as the saved-files disk */
 void usb_init(void); void usb_poll(void); void usb_service(void); int usb_disks(void);
-int usb_disk_read(int d, u32 lba, u32 n, void *buf); int usb_disk_write(int d, u32 lba, u32 n, const void *buf); u64 usb_disk_sectors(int d); const char *usb_disk_name(int d);
+void usb_disk_drain(void); void usb_write_pump(void); u32 usb_write_queued(void); int usb_write_failed(void); int usb_disk_read(int d, u32 lba, u32 n, void *buf); int usb_disk_write(int d, u32 lba, u32 n, const void *buf); u64 usb_disk_sectors(int d); const char *usb_disk_name(int d);
 void ci_push(int vk, int ch, int down); void ci_key(int vk, int ch); int ci_count(void); int ci_pop(int *vk, int *ch, int *down, int *st, int remove); void ci_flush(void);   /* console input events */
 int kb_event(int *vk, int *ch); void kb_flush(void);   /* key-down events: virtual-key code + translated char */
 int kb_event2(int *vk, int *ch, int *up);              /* key-downs and releases (the window manager: WM_KEYUP) */
@@ -127,7 +136,11 @@ struct proc {
 struct thread { int used, pid; u64 rsp; u64 *teb; u8 *stack; u32 tid; u8 done, suspended, zombie; u32 code; u64 fn, arg; u64 apc_fn[8], apc_arg[8]; int napc; char name[32]; };   /* name: SetThreadDescription */
 extern struct thread threads[MAXTHR]; extern struct thread *cur_thr; extern u64 *cur_teb;   /* cur_thr: 0 while a main thread runs; cur_teb: TEB of the running thread */
 void thread_kill_all(int pid); int kobj_close(u64 h); int kobj_addref(u64 h); int kobj_addref_for(u64 h, int pid); int kobj_close_for(u64 h, int pid); void kobj_proc_exit(int pid); int kobj_is_handle(u64 h); int kobj_signaled(u64 h); u32 thread_cur_tid(void);
-int thread_runnable(int i); void thread_free_zombies(void); u64 thread_main_handle(int pid);
+int thread_runnable(int i); void thread_free_zombies(void); u64 thread_main_handle(int pid); int thread_slot_waiting(int slot);
+/* proc.c: something that can end another thread's wait happened (an event set, WakeByAddress, a message posted...): that thread gets
+   the CPU soon instead of after the running thread's time slice */
+extern volatile int wake_pending;
+#define SCHED_WAKE() (wake_pending=1)
 extern volatile int debug_dump_request; void debug_dump(void); void thread_note_wait(const char *what, u64 arg, u64 ra); void thread_end_wait(void);   /* Ctrl+F12: every process and thread, what it waits for, and its stack, to the serial log */
 /* vmem.c: VirtualAlloc & co. */
 void vmem_cleanup(int pid); int vmem_owns(u64 a); void *vmem_alloc(u64 n); void *vmem_alloc_stack(u64 n); int vmem_grow_stack(u64 addr); void vmem_release(void *p); void *vmem_kbig_alloc(u64 n); void vmem_kbig_free(void *p, u64 n); int vmem_is_kbig(const void *p); u64 vmem_kbig_bytes(void);u64 vmem_committed(void); u64 vmem_reserved(void); u64 vmem_free_pages(void);
@@ -178,7 +191,7 @@ extern volatile int kb_desktop; void kb_inject(char c);
 struct export { const char *dll, *name; void *fn; };
 extern const struct export wm_exports[], fs_exports[]; extern const unsigned wm_nexports, fs_nexports;
 /* fs.c: flat RAM filesystem (files come from GRUB modules; fopen/fwrite can create and modify) */
-struct ramfile { char name[128]; u8 *data; u64 size, cap; int used; u8 persist, dirty, isdir, boot, heapd; u64 mtime; };   /* mtime: FILETIME of the last change (0 = unchanged since boot) */
+struct ramfile { char name[128]; u8 *data; u64 size, cap; int used; u8 persist, dirty, isdir, boot, heapd, part, pshift; u64 parts; u64 mtime; };   /* part, pshift, parts: which pieces of the copy on the disk are out of date (fs.c) */   /* mtime: FILETIME of the last change (0 = unchanged since boot) */
 u64 fs_mtime(const struct ramfile *f);           /* the time programs see as the file's creation/access/write time */   /* heapd: data came from heap_alloc (can be freed/replaced) */   /* name = full path below C:\ */
 void fs_init(void); void fs_add(const char *name, const void *data, u64 size); extern int fs_gen;
 void fs_canon(const char *in, char *out, int max); const char *fs_leaf(const struct ramfile *f);
@@ -196,8 +209,26 @@ int fs_hread(u64 h, void *buf, u32 n, u32 *got); int fs_hwrite(u64 h, const void
 /* wm.c */
 int wm_active(void);
 
-/* e1000.c: Intel PRO/1000 NIC (PCI) */
+/* nic.c: the network card (e1000.c: Intel PRO/1000, rtl8168.c: Realtek gigabit). nic_link: Mbit/s, 0 with no cable */
+int nic_link(void); const char *nic_name(void); void nic_log_state(void);
 int nic_init(u8 mac[6]); int nic_send(const void *frame, u32 len); const u8 *nic_rx(u32 *len); void nic_rx_done(void);
+void nic_address(u8 mac[6]);                      /* of the card in use: the cable's when one is plugged in, else the Wi-Fi's */
+/* wifi.c: Qualcomm QCA9377. wifi_scan: networks found, strongest first, or -1 (wifi_error says why).
+   wifi_link: Mbit/s once connected and the keys are in place, else 0; wifi_send, wifi_rx: Ethernet frames, never wait.
+   akm (how to log in): 1 password (WPA2), 2 company account, 4 WPA3, 8 password with SHA-256, 0x80 other; ciphers: 1 TKIP, 2 AES (CCMP), 0x80 other;
+   caps 0x10: encrypted. Filled in by wifi_parse_bss (src/rust/src/wifi.rs: the same layout) from a beacon. */
+#define WIFI_MAXBSS 64
+struct wifi_bss { u8 bssid[6], ssid_len, channel, ssid[32]; u16 caps, interval; u8 akm, pairwise, group, mfp, wpa1, ht, vht, pad; i32 signal; };
+int wifi_parse_bss(const u8 *frame, u32 len, struct wifi_bss *out);
+int wifi_scan(struct wifi_bss *out, int max); const char *wifi_error(void); void wifi_poll(void); void wifi_off(void);
+int wifi_link(void); int wifi_send(const void *frame, u32 len); const u8 *wifi_rx(u32 *len); void wifi_rx_done(void); void wifi_mac(u8 out[6]); void wifi_boot(void);
+/* the WPA2 key exchange: messages read by src/rust/src/wifi.rs (the same layouts), arithmetic in wpa.c */
+struct wpa_key { u16 info, data_off, data_len, total; u8 replay[8], nonce[32], mic[16]; };
+struct wpa_data { u8 gtk[32], gtk_len, gtk_idx, have_rsn, akm, pairwise, group, mfp, pad; };
+int wpa_parse_key(const u8 *msg, u32 len, struct wpa_key *out); void wpa_parse_data(const u8 *data, u32 len, struct wpa_data *out);
+int wpa_pmk(const char *pass, const u8 *ssid, u32 sn, u8 pmk[32]); void wpa_ptk(const u8 pmk[32], const u8 aa[6], const u8 sa[6], const u8 an[32], const u8 sn[32], u8 ptk[48]);
+void wpa_mic(const u8 *kck, const u8 *msg, u32 n, u32 mic_off, u8 mic[16]); int wpa_unwrap(const u8 *kek, const u8 *in, u32 n, u8 *out);
+extern const struct export wifi_exports[]; extern const unsigned wifi_nexports;
 /* net.c: Ethernet/ARP/IPv4/ICMP/UDP/DHCP/DNS/TCP. IPv4 addresses here are host-order numbers (a<<24|b<<16|c<<8|d). */
 int net_init(void); void net_poll(void); int net_up(void); u32 net_ip(void); void net_ip_str(u32 ip, char *out); void net_info(u32 *mask, u32 *gw, u32 *dns, u8 *mac);
 int tcp_connect(u32 ip, u16 port); int tcp_listen(u16 port); int tcp_accept(int lis, int nb, u32 *ip, u16 *port);

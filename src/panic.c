@@ -20,7 +20,9 @@ static int WINAPI p_WillowsTestPanic(int kind){
   return 0;
 }
 void panic_service(void){ if(fault_req){ fault_req=0; volatile u64 *p=(volatile u64 *)0x8; *p=0; } }
-const struct export panic_exports[]={ {"kernel32","WillowsTestPanic",(void *)p_WillowsTestPanic} };
+/* WillowsKernelLog(buf, n): the kernel log for the Terminal's dmesg command; the bytes copied, or with buf=0 its length */
+static u32 WINAPI p_WillowsKernelLog(char *buf, u32 n){ return klog_read(buf,n); }
+const struct export panic_exports[]={ {"kernel32","WillowsTestPanic",(void *)p_WillowsTestPanic}, {"kernel32","WillowsKernelLog",(void *)p_WillowsKernelLog} };
 const unsigned panic_nexports=sizeof panic_exports/sizeof *panic_exports;
 
 /* for the panic report: the program that was running, if any, and the name of a program address ("xul.dll+1234") */

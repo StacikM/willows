@@ -29,7 +29,9 @@ if [ -t 1 ]; then G='\033[32m' R='\033[31m' Y='\033[33m' N='\033[0m'; else G='' 
 pass(){ PASS=$((PASS+1)); printf "  ${G}PASS${N}  %s\n" "$1"; }
 fail(){ FAIL=$((FAIL+1)); printf "  ${R}FAIL${N}  %s\n" "$1"; [ $# -gt 1 ] && [ -n "$2" ] && printf '        %s\n' "$2"; }
 skip(){ SKIP=$((SKIP+1)); printf "  ${Y}SKIP${N}  %s\n" "$1"; }
-# boot the test disk headless: drive.py [steps...]; the serial log lands in build/dev/serial.txt
+# boot the test disk headless: drive.py [steps...]; the serial log lands in build/dev/serial.txt. No fixed waits: a boot ends when the
+# log shows its last program ended (until:RE:N) or when the disk's last command, shutdown, turns the VM off (off:N); N is only the
+# limit for a hang. The boots that end with until: stop without a shutdown, which also checks that changes get saved while running
 boot(){ timeout 600 python3 tools/dev/drive.py --reuse "$@" >>"$OUT/drive.log" 2>&1; }
 # mk "command" ...: a fresh test disk from $EMPTY (TD=default mk ...: from build/dev/testdata). The old disk is deleted first, so a
 # failed build cannot leave the previous section's disk to be booted (and blamed) instead
@@ -41,12 +43,31 @@ boot_pc(){ p=$1; shift; PC=$p timeout 600 python3 tools/dev/drive.py --reuse "$@
 echo "Building"
 if make -s all >"$OUT/build.log" 2>&1; then pass "build (kernel and apps)"; else fail "build" "see $OUT/build.log"; exit 1; fi
 
+# ---- drivers for hardware QEMU does not have, on the host, all at the same time: the USB input parser (descriptors of real devices,
+#      then damaged ones), the Realtek network and Qualcomm Wi-Fi drivers on pretend chips, the touchpad driver on pretend pads ----
+if echo 'int main(void){ return 0; }' | gcc -fsanitize=address,undefined -x c -o build/dev/asantest - 2>/dev/null; then
+  hosttest(){   # hosttest NAME DEFINE [MORE FOR GCC]: exit status 0 passed, 1 failed or did not build
+    gcc -D$2 -O1 -fsanitize=address,undefined -Wall -o build/dev/$1 tools/dev/$1.c ${3-} >"$OUT/$1.txt" 2>&1 && build/dev/$1 >>"$OUT/$1.txt" 2>&1; }
+  hosttest hidtest HID_HOST & p1=$!; hosttest rtltest RTL_HOST & p2=$!; hosttest tptest TP_HOST & p3=$!; hosttest tcptest NET_HOST -Wno-misleading-indentation & p5=$!; p4=""
+  if command -v rustc >/dev/null; then
+    { rustc --edition 2021 --crate-type staticlib -O -o build/dev/libwifi_rs.a src/rust/src/wifi.rs >"$OUT/wifitest-rust.txt" 2>&1 &&
+      b=third_party/bearssl && hosttest wifitest WIFI_HOST "build/dev/libwifi_rs.a -I$b/inc -I$b/src $b/src/hash/sha1.c $b/src/mac/hmac.c $b/src/symcipher/aes_ct64*.c $b/src/codec/*32?e.c"; } & p4=$!; fi
+  if wait $p1; then pass "USB keyboard/mouse/touchpad descriptions (hidtest)"; else fail "hidtest" "see $OUT/hidtest.txt"; fi
+  if wait $p2; then pass "Realtek network driver on a pretend chip (rtltest)"; else fail "rtltest" "see $OUT/rtltest.txt"; fi
+  if wait $p3; then pass "touchpad: moving, tapping, scrolling, dragging on pretend pads (tptest)"; else fail "tptest" "see $OUT/tptest.txt"; fi
+  wait $p5; r=$?
+  if [ $r = 0 ]; then pass "TCP against Linux's, with lost, late and repeated packets (tcptest)"
+  elif [ $r = 77 ]; then skip "tcptest (needs unprivileged network namespaces and /dev/net/tun)"; else fail "tcptest" "see $OUT/tcptest.txt"; fi
+  if [ -z "$p4" ]; then skip "wifitest (Rust is not installed)"
+  elif wait $p4; then pass "Wi-Fi driver with a pretend chip and access point (wifitest)"; else fail "wifitest" "see $OUT/wifitest.txt and wifitest-rust.txt"; fi
+else skip "hidtest, rtltest, tptest, tcptest, wifitest (gcc's address sanitizer is not installed)"; fi
+
 # ---- one boot runs every suite; each writes its report to C:\Documents ----
 echo "API suites and network"
-set -- "sleep 8" "apitest > /Documents/t1.txt" "apitest2 > /Documents/t2.txt" "apitest3 > /Documents/t3.txt" "nettest > /Documents/t4.txt"
-[ -f apps/cxxtest.exe ] && set -- "$@" "cxxtest > /Documents/t5.txt"
+set -- "sleep 8" "apitest > /Documents/t1.txt" "apitest2 > /Documents/t2.txt" "apitest3 > /Documents/t3.txt" "nettest > /Documents/t4.txt" "wifi > /Documents/wifi.txt" "ls /System/firmware/qca9377 >> /Documents/wifi.txt"
+end=nettest; [ -f apps/cxxtest.exe ] && { set -- "$@" "cxxtest > /Documents/t5.txt"; end=cxxtest; }
 TESTDATA=$EMPTY tools/dev/mktest.sh "$@" >"$OUT/mktest.log" 2>&1 || { fail "making the test disk" "see $OUT/mktest.log"; exit 1; }
-boot wait75 shot1
+boot "until:< $end.exe exited:120" wait4 shot1                          # (wait4: changes are saved within 2 s)
 cp build/dev/serial.txt "$OUT/serial-suites.txt" 2>/dev/null; cp build/dev/1.png "$OUT/suites.png" 2>/dev/null
 python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk" >/dev/null 2>&1
 suite(){                                                               # suite FILE NAME
@@ -62,6 +83,10 @@ suite t1 apitest; suite t2 apitest2; suite t3 apitest3
 if [ -f apps/cxxtest.exe ]; then suite t5 "cxxtest (C++ exceptions)"; else skip "cxxtest (MinGW-w64 is not installed)"; fi
 n=$(sed -n 's/.*-- \([0-9]*\) bytes received --.*/\1/p' "$OUT/disk/Documents/t4.txt" 2>/dev/null | tail -n 1)
 if [ -n "$n" ] && [ "$n" -gt 0 ]; then pass "nettest: $n bytes over HTTP"; else fail "nettest" "$(tail -n 1 "$OUT/disk/Documents/t4.txt" 2>/dev/null) (no network from the VM?)"; fi
+w="$OUT/disk/Documents/wifi.txt"; if grep -q 'no supported Wi-Fi card' "$w" 2>/dev/null; then pass "wifi says there is no card"; else fail "wifi without a card" "see $w"; fi
+if [ ! -f build/firmware/System/firmware/qca9377/firmware.bin ]; then skip "Wi-Fi firmware (no linux-firmware on this PC)"
+elif grep -q 'firmware.bin' "$w" 2>/dev/null && grep -q 'wifi. no supported card; the firmware is on this disk' "$OUT/serial-suites.txt"; then pass "the Wi-Fi driver finds its firmware on the disk"   # (from the Terminal, whose current folder is Documents)
+else fail "Wi-Fi firmware on the disk" "see $w and $OUT/serial-suites.txt"; fi
 
 # ---- the boot itself ----
 echo "Boot"
@@ -78,8 +103,9 @@ c=$(grep -c 'CPU exception' "$S"); if [ "$c" -eq 0 ]; then pass "no program cras
 # ---- saved files survive reboots: fstest checks every file the previous boot wrote, then creates, rewrites (smaller, bigger, too
 #      big for their record) and deletes files at random; four boots of the same disk, starting from a packed (format 2) area ----
 echo "Saved files"
-mk "fstest >> /Documents/fstest.txt"
-for b in 1 2 3 4; do boot wait22; done
+mk "fstest >> /Documents/fstest.txt" "shutdown"
+off=0; for b in 1 2 3 4; do boot off:60 && off=$((off+1)); done
+if [ $off = 4 ]; then pass "shutdown turns the PC off"; else fail "shutdown turns the PC off" "only in $off of 4 boots"; fi
 python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk-fs" >/dev/null 2>&1
 f="$OUT/disk-fs/Documents/fstest.txt"; ok=$(grep -c "ALL TESTS PASSED" "$f" 2>/dev/null)
 if [ "$ok" = 4 ]; then pass "files survive 4 reboots: $(tail -n 1 "$f" | sed 's/.*boot [0-9]*: //; s/; ALL.*//') each"
@@ -89,8 +115,8 @@ else fail "files survive reboots ($ok of 4 boots passed)" "$(grep -v PASSED "$f"
 echo "Registry"
 K=HKCU/Software/WillowsTest
 mk "reg query $K >> /Documents/reg.txt" "reg add $K /v Num /t REG_DWORD /d 42" "reg add $K/Sub /v Str /d persisted" \
-  "reg add HKLM/HARDWARE/WillowsTest /v Gone /d x"
-boot wait20 && boot wait20
+  "reg add HKLM/HARDWARE/WillowsTest /v Gone /d x" "shutdown"
+boot off:60; boot off:60
 python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk-reg" >/dev/null 2>&1
 r="$OUT/disk-reg/Documents/reg.txt"
 if grep -q 'Num .*REG_DWORD .*0x2a (42)' "$r" 2>/dev/null && grep -q 'WillowsTest\\Sub' "$r"; then pass "registry values survive a reboot"
@@ -108,8 +134,8 @@ w = wave.open(sys.argv[1], "wb"); w.setnchannels(2); w.setsampwidth(2); w.setfra
 w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (int(9000 * math.sin(2 * math.pi * 660 * i / 44100)) for i in range(35280)))); w.close()
 PY
 rm -f build/dev/audio.wav build/dev/test.img
-if TESTDATA=$AUD tools/dev/mktest.sh "sleep 2" "beep 440 1000" "sleep 1" "soundtest > /Documents/sound.txt" "sleep 1" "play /Documents/tone.wav" >>"$OUT/mktest.log" 2>&1; then
-  AUDIO=1 timeout 300 python3 tools/dev/drive.py --reuse wait30 >>"$OUT/drive.log" 2>&1
+if TESTDATA=$AUD tools/dev/mktest.sh "sleep 2" "beep 440 1000" "sleep 1" "soundtest > /Documents/sound.txt" "sleep 1" "play /Documents/tone.wav" "sleep 2" "shutdown" >>"$OUT/mktest.log" 2>&1; then
+  AUDIO=1 timeout 300 python3 tools/dev/drive.py --reuse off:60>>"$OUT/drive.log" 2>&1
   cp build/dev/serial.txt "$OUT/serial-sound.txt"; python3 tools/dev/wavcheck.py > "$OUT/sound.txt" 2>&1
   python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk-sound" >/dev/null 2>&1
   if grep -q "Sound: HD Audio" "$OUT/serial-sound.txt"; then pass "HD Audio card found and set up"; else fail "HD Audio" "see $OUT/serial-sound.txt"; fi
@@ -125,6 +151,19 @@ print(got); sys.exit(0 if ok else 1)
 PY
 else fail "making the sound test disk" "see $OUT/mktest.log"; fi
 
+# ---- a laptop: a pretend battery (tools/dev/battery.asl: 64 %, then charging) with an embedded controller that never answers. The
+#      Start menu's System log (with the mouse only) saves the kernel log, and the power button turns the PC off ----
+echo "Laptop"
+if mk "sleep 1"; then
+  QEMU_EXTRA="-acpitable file=$PWD/tools/dev/battery.aml" boot 'until:acpi. battery 0:40' wait1 at610,686 mb1 wait0.3 mb0 wait1 at495,524 mb1 wait0.3 mb0 wait4 shot1 mon:system_powerdown off:20; off=$?
+  cp build/dev/serial.txt "$OUT/serial-laptop.txt"; cp build/dev/1.png "$OUT/laptop.png" 2>/dev/null
+  python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk-laptop" >/dev/null 2>&1; l="$OUT/disk-laptop/Documents/system-log.txt"
+  if grep -q 'battery 0: state 1, 3200 left of 5000' "$OUT/serial-laptop.txt"; then pass "battery read through ACPI ($OUT/laptop.png)"; else fail "battery" "see $OUT/serial-laptop.txt"; fi
+  if grep -aq '^Willows ' "$l" 2>/dev/null && grep -aq 'battery 0: state 1' "$l"; then pass "System log (dmesg) shows and saves the kernel log"; else fail "System log" "no kernel log in $l"; fi
+  if [ $off = 0 ] && grep -q 'acpi. power button' "$OUT/serial-laptop.txt"; then pass "the power button shuts down"; else fail "power button" "see $OUT/serial-laptop.txt"; fi
+  if grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-laptop.txt"; then fail "no crash on the laptop" "see $OUT/serial-laptop.txt"; else pass "no crash on the laptop"; fi
+fi
+
 # ---- a PC like current ones: UEFI firmware, no PS/2 controller, keyboard, mouse and the boot disk on USB (xHCI). Two boots of
 #      the USB stick: typed text and fstest's files must be saved to it; the second boot has the keyboard and mouse behind a hub ----
 echo "Modern PC (UEFI, USB only)"
@@ -133,18 +172,31 @@ if [ -z "$ovmf" ]; then skip "UEFI and USB (OVMF is not installed)"
 else
   mk "fstest >> /Documents/fstest.txt"
   rm -f build/dev/ovmf_vars.fd
-  boot_pc modern wait40 'typeecho typed on a usb keyboard >> /Documents/usb.txt' ret wait4 at610,686 mb1 wait0.3 mb0 wait2 shot1
+  # (the keyboard and mouse are set up again 3 s after the desktop appears, wake_silent in usb.c; then the keyboard drops out and comes back)
+  boot_pc modern 'until:< fstest.exe exited:90' 'until:port 7. silent since boot:20' wait2 'typeecho typed on a usb keyboard >> /Documents/usb.txt' ret wait2 mon:device_del\ ukbd 'until:disconnected after:10' wait1 'mon:device_add usb-kbd,bus=xhci.0,id=ukbd' wait3 'typeecho typed after it came back >> /Documents/usb.txt' ret wait4 at610,686 mb1 wait0.3 mb0 wait2 shot1
   cp build/dev/serial.txt "$OUT/serial-usb1.txt"; cp build/dev/1.png "$OUT/usb-start-menu.png" 2>/dev/null
-  boot_pc modern-hub wait40; cp build/dev/serial.txt "$OUT/serial-usb2.txt"
+  # (behind the hub: a second keyboard at full speed, as most real ones are, plugged in while running, and an absolute pointer, which has no boot protocol)
+  boot_pc modern-hub 'until:< fstest.exe exited:90' 'until:usb. controller 0 port 1 :40' 'mon:device_add usb-tablet,bus=xhci.0,port=3' 'mon:device_add usb-kbd,bus=xhci.0,port=4.3,usb_version=1' wait4 'typeecho typed behind the hub >> /Documents/usb.txt' ret wait4; cp build/dev/serial.txt "$OUT/serial-usb2.txt"
   python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk-usb" >/dev/null 2>&1
   S1="$OUT/serial-usb1.txt" S2="$OUT/serial-usb2.txt"
   if grep -q 'Multiboot 2' "$S1" && grep -q 'no PS/2 controller' "$S1"; then pass "boots with UEFI firmware and no PS/2 controller"; else fail "UEFI boot" "see $S1"; fi
   if grep -q 'saved files on the USB drive' "$S1" && grep -q 'saved files on the USB drive' "$S2"; then pass "saved files go to the USB stick"; else fail "USB stick as the saved-files disk" "see $S1"; fi
   if grep -q 'typed on a usb keyboard' "$OUT/disk-usb/Documents/usb.txt" 2>/dev/null; then pass "USB keyboard types"; else fail "USB keyboard" "no typed text in C:\\Documents\\usb.txt"; fi
-  if grep -q 'hub' "$S2" && grep -q 'USB: keyboard connected' "$S2" && grep -q 'USB: mouse connected' "$S2"; then pass "USB keyboard and mouse behind a hub"; else fail "USB hub" "see $S2"; fi
+  if grep -q 'silent since boot' "$S1" && grep -q 'typed after it came back' "$OUT/disk-usb/Documents/usb.txt" 2>/dev/null; then pass "USB keyboard set up again when silent, and after dropping out"; else fail "USB keyboard dropping out" "see $S1"; fi
+  if grep -q 'hub' "$S2" && grep -q 'USB: mouse connected' "$S2" && grep -q 'typed behind the hub' "$OUT/disk-usb/Documents/usb.txt" 2>/dev/null; then pass "USB mouse and a hot-plugged keyboard behind a hub"; else fail "USB hub" "see $S2"; fi
+  if grep -q 'interface 0: tablet' "$S2"; then pass "USB pointer without the boot protocol"; else fail "USB tablet" "see $S2"; fi
+  if grep -aq '\[usb\] controller 0 port 1 .* in use' "$OUT/disk-usb/System/boot-log.txt" 2>/dev/null; then pass "the kernel log is saved to the stick by itself"; else fail "saved boot log" "nothing in $OUT/disk-usb/System/boot-log.txt"; fi
   ok=$(grep -c "ALL TESTS PASSED" "$OUT/disk-usb/Documents/fstest.txt" 2>/dev/null)
   if [ "$ok" = 2 ]; then pass "files on the USB stick survive a reboot"; else fail "files on the USB stick ($ok of 2 boots passed)" "see $OUT/disk-usb/Documents/fstest.txt"; fi
   c=$(cat "$S1" "$S2" | grep -c 'CPU exception\|\*\*\* PANIC'); if [ "$c" -eq 0 ]; then pass "no crash on the modern PC"; else fail "no crash on the modern PC" "$c crash report(s) in $S1 / $S2"; fi
+  # a stick that takes a second for every write: saving must not hold up the desktop, and turning off must wait until all is written
+  mk "sleep 4" "echo first > /Documents/slow1.txt" "sleep 5" "echo second > /Documents/slow2.txt" "sleep 5" "shutdown"
+  boot_pc modern 'until:desktop after:60' 'mon:block_set_io_throttle stick 0 0 0 0 0 1' off:90; r=$?
+  S3="$OUT/serial-slowstick.txt"; cp build/dev/serial.txt "$S3"; python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk-slow" >/dev/null 2>&1
+  if ! grep -q 'took [0-9]* ms to write' "$S3"; then fail "slow USB stick" "the stick was not slow in this run, so nothing was tested: see $S3"
+  elif sed '1,/desktop after/d' "$S3" | grep -q '\[stall\]\|held everything up'; then fail "slow USB stick: the desktop stood still while saving" "see $S3"
+  elif [ $r = 0 ] && grep -q first "$OUT/disk-slow/Documents/slow1.txt" && grep -q second "$OUT/disk-slow/Documents/slow2.txt"; then pass "a slow USB stick does not hold up the desktop, and nothing is lost at shutdown"
+  else fail "slow USB stick: files missing after the shutdown" "see $S3"; fi
 fi
 
 # ---- the panic paths: each halts its machine, then the report is checked ----
@@ -152,7 +204,7 @@ if [ $PANIC = 1 ]; then
   echo "Kernel panics"
   for k in c rust fault; do
     mk "panic $k"
-    boot wait25 shot1; cp build/dev/serial.txt "$OUT/serial-panic-$k.txt"; cp build/dev/1.png "$OUT/panic-$k.png" 2>/dev/null
+    boot 'until:\*\*\* PANIC:40' wait3 shot1; cp build/dev/serial.txt "$OUT/serial-panic-$k.txt"; cp build/dev/1.png "$OUT/panic-$k.png" 2>/dev/null
     case $k in c) want='test panic requested' ;; rust) want='Rust panic: ' ;; fault) want='panic_service+' ;; esac
     if grep -q '\*\*\* PANIC: Willows stopped' "$OUT/serial-panic-$k.txt" && grep -q "$want" "$OUT/serial-panic-$k.txt"
     then pass "panic $k: report and screen ($OUT/panic-$k.png)"

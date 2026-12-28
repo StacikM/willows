@@ -133,7 +133,7 @@ int pipe_write_ov(u64 h, const void *buf, u32 n, u32 *wrote, u8 *ov){
   p->w[tr]+=n; if(wrote) *wrote=n;
   if(pipe_trace()) kdbg("  [pipe] %p: write %u bytes%s (pid %d)\n",(void*)h,n,ov? " overlapped" : "",cur->pid);
   if(ov) ov_finish(h,ov,0,n,1);
-  pipe_kick(p); return 1;
+  pipe_kick(p); SCHED_WAKE(); return 1;                            /* (a reader may be waiting: give it the CPU soon) */
 }
 int pipe_write(u64 h, const void *buf, u32 n, u32 *wrote){ return pipe_write_ov(h,buf,n,wrote,0); }
 static BOOL WINAPI i_CreatePipe(u64 *rd, u64 *wr, void *sa, DWORD size){
@@ -237,11 +237,11 @@ static u64 map_create(u64 hfile, DWORD prot, DWORD hi, DWORD lo, const char *nam
   if(hfile!=(u64)-1){ f=fs_handle_file(hfile); if(!f){ win32_set_last_error(ERR_INVALID_HANDLE); return 0; } if(!size) size=f->size; }
   if(!size){ win32_set_last_error(ERR_INVALID_PARAMETER); return 0; }
   if(name && *name) for(int i=0;i<MAXMAP;i++) if(M[i].used && !stricmp(M[i].name,name)){ M[i].refs++; win32_set_last_error(ERR_ALREADY_EXISTS); return MAPBASE+(u64)i; }
-  int idx=-1; for(int i=0;i<MAXMAP;i++) if(!M[i].used){ idx=i; break; } if(idx<0){ win32_set_last_error(8); return 0; }
+  int idx=-1; for(int i=0;i<MAXMAP;i++) if(!M[i].used){ idx=i; break; } if(idx<0){ kdbg("  [map!] CreateFileMapping(%u KB): all %d mappings in use (pid %d)\n",(u32)(size>>10),MAXMAP,cur->pid); win32_set_last_error(8); return 0; }
   struct fmap *m=&M[idx]; memset(m,0,sizeof *m);
   int ro=(prot&0xFF)==0x02 || (prot&0xFF)==0x20;                  /* PAGE_READONLY, PAGE_EXECUTE_READ */
   if(f && f->data && ro && size<=f->size){ m->base=f->data; m->borrowed=1; }   /* read-only view of a file: its data is in memory already, every process shares it */
-  else { u64 cap=(size+0xFFF)&~0xFFFull; m->base=heap_alloc(cap); if(!m->base){ win32_set_last_error(8); return 0; } }
+  else { u64 cap=(size+0xFFF)&~0xFFFull; m->base=heap_alloc(cap); if(!m->base){ kdbg("  [map!] CreateFileMapping(%u KB): out of memory (pid %d)\n",(u32)(size>>10),cur->pid); win32_set_last_error(8); return 0; } }
   m->used=1; m->refs=1; m->size=size; m->f=f; m->write=(prot&(0x04|0x08|0x40|0x80))!=0;
   if(name) for(unsigned k=0;name[k]&&k<63;k++) m->name[k]=name[k];
   if(f && f->data && !m->borrowed){ u64 n=f->size<size? f->size : size; memcpy(m->base,f->data,n); }
@@ -256,7 +256,7 @@ static u64 WINAPI i_OpenFileMappingW(DWORD acc, BOOL inh, const u16 *name){ char
 static void *view_map(u64 h, DWORD hi, DWORD lo, u64 bytes){
   if(!map_is_handle(h)){ win32_set_last_error(ERR_INVALID_HANDLE); return 0; }
   struct fmap *m=&M[h-MAPBASE]; u64 off=((u64)hi<<32)|lo; if(off>=m->size){ win32_set_last_error(ERR_INVALID_PARAMETER); return 0; }
-  int v=-1; for(int i=0;i<MAXVIEW;i++) if(!V[i].p){ v=i; break; } if(v<0){ win32_set_last_error(8); return 0; }
+  int v=-1; for(int i=0;i<MAXVIEW;i++) if(!V[i].p){ v=i; break; } if(v<0){ kdbg("  [map!] MapViewOfFile: all %d views in use (pid %d)\n",MAXVIEW,cur->pid); win32_set_last_error(8); return 0; }
   V[v].p=m->base+off; V[v].len=bytes? bytes : m->size-off; V[v].map=(int)(m-M); m->views++; return V[v].p;
 }
 static void *WINAPI i_MapViewOfFile(u64 h, DWORD acc, DWORD hi, DWORD lo, u64 bytes){ void *r=view_map(h,hi,lo,bytes);

@@ -8,6 +8,7 @@
 //! - [`log`]: `kprint!`, `kprintln!` and `kdbg!`.
 //! - [`panic`]: the kernel's panic path (`kernel_panic` from C, CPU faults in the kernel, Rust's `panic!`).
 //! - [`symbols`]: kernel function names for addresses (`C:\System\kernel.sym`).
+//! - [`wifi`]: reads the beacons Wi-Fi networks send (untrusted data from the air).
 //!
 //! Add a function: write it in a module as `#[no_mangle] pub extern "C" fn name(...)`, declare it in `src/kernel.h`, and call it
 //! from C. Call C functions through the declarations in [`kernel`].
@@ -20,6 +21,7 @@ pub mod kernel;
 pub mod log;
 pub mod panic;
 pub mod symbols;
+pub mod wifi;
 
 use alloc::{boxed::Box, vec::Vec};
 use core::alloc::{GlobalAlloc, Layout};

@@ -219,7 +219,11 @@ static void WINAPI x_OutputDebugStringW(const u16 *s){ (void)s; }
 static void WINAPI x_DebugBreak(void){}
 static u32 WINAPI x_SetErrorMode(u32 m){ (void)m; return 0; }
 static BOOL WINAPI x_IsWow64Process(HANDLE h, BOOL *w){ (void)h; if(w) *w=0; return 1; }
-static BOOL WINAPI x_GetSystemPowerStatus(u8 *s){ memset(s,0,12); s[1]=1; s[2]=100; s[3]=0x80; return 1; }
+static BOOL WINAPI x_GetSystemPowerStatus(u8 *s){                                    /* SYSTEM_POWER_STATUS: mains, battery flags, percent, saver, then two times in seconds (-1: unknown) */
+  memset(s,0,12); *(u32*)(s+4)=*(u32*)(s+8)=0xFFFFFFFF; int p=battery.percent;
+  if(!battery.present){ s[0]=1; s[1]=128; s[2]=255; return 1; }                       /* a desktop PC: on mains power, no battery */
+  s[0]= battery.ac<0? 255 : (u8)battery.ac; s[2]= p<0? 255 : (u8)p;
+  s[1]=(u8)((p<0? 0 : p>66? 1 : p<5? 4 : p<33? 2 : 0)|(battery.charging? 8 : 0)); return 1; }
 static void WINAPI x_RaiseFailFastException(const u32 *rec, void *ctx, DWORD fl){      /* immediate termination, as on Windows; the log says who asked */
   (void)ctx;(void)fl; char at[64]; if(!dll_addr_name((u64)__builtin_return_address(0),at,sizeof at)) ksnprintf(at,sizeof at,"%p",__builtin_return_address(0));
   u32 code= rec? rec[0] : 0xC0000409; kprintf("\n*** RaiseFailFastException 0x%x from %s: the program ends\n",code,at); kdbg("  [exit] RaiseFailFastException 0x%x from %s\n",code,at);

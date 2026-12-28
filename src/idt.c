@@ -54,7 +54,7 @@ void timer_init(void){
 }
 static void sput(const char *s){ for(;*s;s++){ while(!(inb(0x3FD)&0x20)); outb(0x3F8,*s); } }
 void timer_tick(void){
-  ticks++;
+  ticks++; tp_tick();
   usb_poll();                                                           /* USB keyboards and mice: their reports, key repeat */
   audio_tick();                                                         /* keep the sound card's ring filled */
   if(ticks%3000==0 && cur && cur!=&procs[0] && cur->img.is32){                  /* debugging aid: a 32-bit program that is still running -> its latest Windows calls go to the serial log */

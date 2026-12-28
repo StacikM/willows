@@ -19,12 +19,12 @@ static void store(const char *k, const char *v){
 static void save(void){
   static char buf[NSET*70]; int n=0;
   for(int i=0;i<nset;i++){ for(const char *p=set[i].k;*p;p++) buf[n++]=*p; buf[n++]='='; for(const char *p=set[i].v;*p;p++) buf[n++]=*p; buf[n++]='\n'; }
-  fs_mkdir("System"); struct ramfile *f=fs_create("System/settings.cfg"); if(!f) return;
+  fs_mkdir("/System"); struct ramfile *f=fs_create("/System/settings.cfg"); if(!f) return;      /* (absolute: this runs in the program that changes a setting, in its current folder) */
   fs_append(f,buf,n); f->persist=1; f->dirty=1; fs_flush();
 }
 void settings_set(const char *k, const char *v){ store(k,v); apply(k,v); save(); }
 void settings_load(void){
-  struct ramfile *f=fs_find("System/settings.cfg"); if(!f||f->isdir) return;
+  struct ramfile *f=fs_find("/System/settings.cfg"); if(!f||f->isdir) return;
   char *d=(char*)f->data; u64 sz=f->size, i=0;
   while(i<sz){
     char k[24], v[40]; int kn=0, vn=0; while(i<sz && d[i]!='=' && d[i]!='\n'){ if(kn<23) k[kn++]=d[i]; i++; }

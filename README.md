@@ -19,12 +19,13 @@ desktop (taskbar, Start menu, file manager, terminal, text editor, settings) and
 | **Classic Win32 programs** | PuTTY's real configuration dialog and terminal; dialog-based and GDI programs; console programs. |
 | **Desktop** | Taskbar with program icons, Start menu, desktop icons, file manager with search and list/grid views, terminal with pipes and redirection, Notes, Settings (US and French AZERTY keyboards, wallpaper themes). |
 | **Files** | `C:\` file system saved to the boot disk (up to 4 GB: an IDE disk or the USB stick Willows booted from), with the Windows behaviour programs rely on. |
-| **PCs** | Boots on BIOS and UEFI PCs from a USB stick; USB keyboards, mice and hubs (xHCI) or PS/2 ones. |
-| **Network** | Intel e1000, IPv4 (DHCP, DNS, TCP, UDP, ICMP), Winsock 2, TLS 1.2 with verified certificates, WinINet. |
+| **PCs** | Boots on BIOS and UEFI PCs from a USB stick; USB keyboards, mice, touchpads (as a mouse) and hubs (xHCI) or PS/2 ones; a laptop's battery level (ACPI; works on an Acer Aspire E 15). |
+| **Network** | Intel e1000 and Realtek RTL8168 (new, not tried on a real card yet), IPv4 (DHCP, DNS, TCP, UDP, ICMP), Winsock 2, TLS 1.2 with verified certificates, WinINet. |
+| **Wi-Fi** | Qualcomm QCA9377 only. `wifi` lists the networks nearby; `wifi connect NAME` joins one with a WPA2 password or none and remembers it. Works on an Acer Aspire E 15. |
 | **SSH** | `ssh user@host` (keys from `ssh -keygen`, passwords, known hosts) and an SSH server (`sshd -password`, then `run sshd`); both work with OpenSSH. |
 | **Sound** | HD Audio sound cards; programs play through waveOut, PlaySound, Beep and WASAPI (LibreWolf's Web Audio plays; its `<audio>`/`<video>` playback still has gaps). |
 | **Exceptions** | Windows structured exception handling: C++ `throw`/`catch` (tested with MinGW-built programs), vectored handlers, unwinding; `__try`/`__except` and MSVC's C++ handler are implemented but not yet tested with real programs. |
-| **Not yet** | Video playback in LibreWolf, 32-bit programs beyond simple ones, Wi-Fi and network cards other than Intel e1000, NVMe and SATA (AHCI) disks, microphones, Secure Boot. |
+| **Not yet** | Video playback in LibreWolf, 32-bit programs beyond simple ones, Wi-Fi cards other than the Qualcomm QCA9377, WPA3, network cards other than Intel e1000 and Realtek RTL8168, NVMe and SATA (AHCI) disks, microphones, Secure Boot. |
 
 How each part works is described in [docs/INTERNALS.md](docs/INTERNALS.md).
 
@@ -56,9 +57,17 @@ Writing **erases the stick**. Then boot the PC from the stick (usually F12, F11 
 Willows saves your files on the stick itself. It never writes to the PC's own disks: it saves only to a disk that has Willows'
 partition layout and disk ID (the stick), and other disks are left alone even when it can see them. What works on real hardware: the
 desktop on the firmware's framebuffer, USB and PS/2 keyboards and mice, saving to the stick, power off and restart. The network
-needs an Intel e1000-family card (most PCs have other cards), so LibreWolf can't be downloaded there yet: download it in QEMU
-first (`getlibrewolf`), then write the image to the stick. Programs load from the stick into RAM at boot, so a big saved-data
-area makes booting slower.
+needs a cable and an Intel e1000-family or Realtek RTL8168/8111 port, or a Qualcomm QCA9377 Wi-Fi card. The Realtek driver has
+only been tested on a pretend chip so far, so to be safe download LibreWolf in QEMU first (`getlibrewolf`), then write the image to
+the stick. Programs load from the stick into RAM at boot, so a big saved-data area makes booting slower.
+
+For Wi-Fi, type `wifi` in the Terminal to see the networks, then `wifi connect NAME`; it asks for the password. The network is
+remembered on the stick (`C:\System\wifi.cfg`, with a key that opens that network, so do not share that file); `wifi forget` removes it.
+
+If a keyboard, touchpad or something else does not work, open **Start → System log** (the mouse is enough): it shows what Willows
+found on USB and saves the whole kernel log as `Documents\system-log.txt`. In the Terminal, `dmesg` shows it.
+With no working mouse or keyboard, leave the PC on for two minutes: Willows also saves the log by itself, as `C:\System\boot-log.txt`
+on the stick. Read it on a Linux PC with `sudo python3 tools/dev/datafs.py /dev/sdX extract DIR`, which only reads the stick.
 
 ## Getting LibreWolf
 Open **Start → Get LibreWolf**, or type `getlibrewolf` in the Terminal. Willows downloads the newest official portable build
@@ -73,7 +82,7 @@ distributed by its own project under its own license.
 | `apps/` | Built-in programs (all ordinary Windows programs): file manager, terminal, notes, settings, browser and its engine (`apps/web`), QuickJS (`apps/qjs`), tests. |
 | `files/` | Files copied onto the disk at boot (`C:\Documents`, fonts in `C:\Windows\Fonts`). |
 | `tools/` | Build scripts (disk image, PE writer, C/DLL builders) and `tools/dev/`, the test and debugging tools. |
-| `third_party/` | BearSSL. |
+| `third_party/` | BearSSL (TLS) and uACPI (the firmware's ACPI code). |
 | `docs/` | Documentation. |
 
 ## Development
@@ -88,6 +97,7 @@ distributed by its own project under its own license.
 Willows is free software under the [GNU General Public License, version 3](LICENSE). You may use, study, change and share it;
 anything you distribute that is built from it must be released under the same license, with its source.
 
-Third-party parts keep their own licenses: BearSSL (`third_party/bearssl/LICENSE.txt`, MIT), QuickJS-ng (`apps/qjs/LICENSE`, MIT),
+Third-party parts keep their own licenses: BearSSL (`third_party/bearssl/LICENSE.txt`, MIT), uACPI 7.0.0 (`third_party/uacpi/LICENSE`, MIT), QuickJS-ng (`apps/qjs/LICENSE`, MIT),
 the Open Sans and Hack fonts (`files/Windows/Fonts/LICENSE-*.txt`), musl's math functions (`apps/qjs/math/COPYRIGHT`, MIT). LibreWolf, Firefox and
-other Windows programs mentioned here belong to their own projects.
+other Windows programs mentioned here belong to their own projects. The Wi-Fi chip's firmware is Qualcomm's and is not in this
+repository: building an image copies it from the PC's `linux-firmware` package, if installed, so an image you share contains it.

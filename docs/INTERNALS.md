@@ -29,15 +29,37 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
   ACPI (the FADT from the XSDT or RSDT; the reset register, then port 0xCF9), with the PS/2 controller only as a last resort.
 - Input: PS/2 keyboard and mouse when there is a controller (`ps2_present`: PCs without one read 0xFF from its ports), and USB.
   `src/usb.c` drives xHCI controllers by polling (the 1 kHz timer reads the event rings): it takes the controller from the firmware
-  (BIOS handoff), resets ports, sets devices up (Enable Slot, Address Device, descriptors, Configure Endpoint), and serves HID boot
-  keyboards (reports become PS/2 scancodes for `src/keyboard.c`, with key repeat), boot mice, hubs (USB 2 and 3, transaction
-  translators for low/full-speed devices behind high-speed hubs) and bulk-only USB storage (SCSI READ/WRITE(10) through a bounce
-  buffer). Devices plugged in later are set up by `usb_service` in the System process's loop.
+  (BIOS handoff), resets ports, sets devices up (Enable Slot, Address Device, descriptors, Configure Endpoint), and serves HID
+  devices, hubs (USB 2 and 3, transaction translators for low/full-speed devices behind high-speed hubs) and bulk-only USB storage
+  (SCSI READ/WRITE(10) through a bounce buffer). Devices plugged in later are set up by `usb_service` in the System process's loop;
+  a device that fails to set up is reset and tried again, and a failed report transfer is recovered; if reports keep failing, the
+  device is set up again. Keyboards and mice on the PC's own ports that are still silent 3 s after the desktop appeared are set up
+  again once (`wake_silent`: a Surface Go's Type Cover did not work from boot, only when attached later).
+- HID: `src/hid.c` parses each interface's report descriptor into the fields Willows uses (keys as bits or as a list, movement,
+  positions, wheel, buttons, with report IDs), so touchpads in mouse mode, tablets and second keyboard interfaces work, not only
+  boot-protocol devices; a boot device with an unusable descriptor gets the boot protocol. Keys become PS/2 scancodes for
+  `src/keyboard.c`, with key repeat. The raw descriptors are in the kernel log.
+- Boot screen: `src/splash.c` (`splash_step(text, percent)`), until the window manager starts. The boot messages it hides are in the
+  kernel log, with the time each step began. Most of the time goes into reading the saved files, all of which are loaded into RAM.
+- Kernel log: everything sent to the serial port is also kept in memory (`klog_read` in `src/console.c`: the first 48 KB and the
+  last 128 KB). The Terminal's `dmesg` reads it through a Willows-only kernel32 function, `WillowsKernelLog`; Start > System log
+  runs `dmesg -s usb`, which also saves it all to `Documents\system-log.txt`. `klog_service` saves it by itself 20, 60 and 120 s
+  after boot (`System\boot-log.txt`), with the state of the USB ports and the PCI devices, and again when a USB device drops out.
+- Battery: `src/acpi.c` reads it through the firmware's ACPI code, which uACPI (`third_party/uacpi`) interprets: `_BST`, `_BIX` or
+  `_BIF`, `_PSR`, every 10 s from the System process's loop. It includes an embedded controller driver (polled; the ACPI interrupt
+  stays masked). PCs whose tables mention no battery (PNP0C0A) are left alone: uACPI is not started and ACPI mode stays off. Once
+  ACPI mode is on, the power button is watched too and shuts Willows down properly. The tray and `GetSystemPowerStatus` show `battery`.
+
+- Laptop touchpads on the PS/2 port (`src/touchpad.c`): Synaptics and Elan pads are switched from pretending to be a mouse to reporting
+  finger positions, which become pointer movement with acceleration, taps, tap and drag, two-finger scrolling (the page follows the
+  fingers) and clicks (right: two fingers, or the bottom right corner of a pad that is pressed as a whole). Other makes stay mice.
+  Only tested on the pretend pads of `tools/dev/tptest.c` so far.
 
 ## Sound
 - `src/hda.c` drives Intel HD Audio controllers (every PC since ~2006, QEMU's `intel-hda`): codec commands through the CORB/RIRB
   rings, then from each connected output pin (line out, speaker, headphones) a path back to a DAC through mixers and selectors,
   unmuted (only the amplifiers a widget has); every DAC plays the same stream, 48 kHz 16-bit stereo, from a ring of 8 DMA buffers.
+  Realtek codecs also need vendor settings before the speaker amplifier turns on (`realtek_setup()`; not confirmed on real laptops yet).
 - `src/audio.c` is the mixer: up to 16 streams in any PCM/float format and rate, converted and resampled (linear) in integer code,
   mixed from the timer interrupt 40 ms ahead of the card. Without a card, streams are consumed in real time all the same.
 - `src/winmm.c`: waveOut (a helper thread per device feeds the mixer and returns buffers through the callback the program chose),
@@ -65,6 +87,10 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
 - The area is a header ("WLFS", format 3) and records in a row: a 512-byte record header (path, kind, size, sectors reserved), then
   the data. A changed file is rewritten in place when it fits (records keep a quarter more room to grow), otherwise its record
   becomes free space that later files reuse; the whole area is packed again only when much of it is free.
+- Background saving must not freeze the desktop on a slow stick: it works in slices of about 60 ms with pauses between them, and of a
+  file over 64 KB only the pieces that changed are written (`changed()`, up to 64 pieces per file). A big file in a new place is
+  written first and its record header last, so a power cut in between leaves free space there, not half a file. A `[stall]` line in
+  the log means the desktop stood still; an `[fs]` line names a save that took too long.
 - Windows semantics that programs rely on: directory listings return `.` and `..`; a file deleted while open stays readable through
   its open handles; `DuplicateHandle` of a file is a counted reference; names with an alternate data stream (`file:stream`) are
   refused, as on FAT32; `GetDiskFreeSpaceEx` reports the real saved-data space.
@@ -116,7 +142,7 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
   `gcc -O2 -o /tmp/mkfont tools/host/mkfont.c -Itools/host -lm && /tmp/mkfont > src/fontdata.c`.
 
 ## Desktop and apps
-- The desktop is 1280x720 by default; the GRUB menu has one entry per resolution (`tools/patchres.py` patches the Multiboot header).
+- The desktop is 1280x720 by default; the GRUB menu (Esc during the first 2 seconds) has one entry per resolution (`tools/patchres.py` patches the Multiboot header).
 - The taskbar is a floating dock: Start button, one button per window (with the program's icon), network and clock. The Start menu
   lists the built-in programs, installed programs from `C:\System\shortcuts.cfg` (`Name|C:\path\program.exe` per line), "Get
   LibreWolf" while it is not installed, and Restart / Shut down.
@@ -129,16 +155,40 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
 - `getlibrewolf` (Terminal, or Start → Get LibreWolf) downloads the newest official LibreWolf portable build, checks its published
   SHA-256, unpacks it to `C:\Programs\LibreWolf` and adds a shortcut.
 
+## Saving to a USB stick
+Writes to a stick go into a queue in memory (`usb_disk_write` in `src/usb.c`) and `usb_write_pump`, called wherever the kernel waits,
+sends them one step at a time, in order. Waiting for the stick instead froze everything for 2 seconds at every save on a real stick.
+The stick is told to empty its own cache at most every 10 seconds; turning off or restarting waits until the queue and that cache are
+empty (`usb_disk_drain`). A new save starts only when the previous one is on the stick, and a write that fails makes the next save write
+everything again. IDE disks are still written directly.
+
 ## Networking and HTTPS
-- An Intel e1000 driver (QEMU's default NIC) and an IPv4 stack: ARP, ICMP, UDP, DHCP, DNS, TCP (client and server, sliding window
-  with retransmission, non-blocking connect, loopback connections).
+- `src/nic.c` picks the network card's driver: `src/e1000.c` (Intel, QEMU's default) or `src/rtl8168.c` (Realtek RTL8168/8111,
+  in most laptops with a network port). The Realtek driver has only run on the pretend chip of `tools/dev/rtltest.c`, not on a real
+  card yet. The cable is checked twice a second: DHCP starts again when it is plugged in, the address goes when it is pulled out.
+- Wi-Fi (`src/wifi.c`): the Qualcomm QCA9377 (PCI 168c:0042). Listing networks (`wifi` in the Terminal) and connecting
+  (`wifi connect NAME`) work on a real card (Acer Aspire E 15); `tools/dev/wifitest.c` has a pretend chip and access point. The comment at the top of the file explains the chip's layers. The chip is only started when a program
+  asks for something, in that program's thread, and is switched off before a restart.
+  - Connecting: WPA2 with a password (AES for our traffic; broadcasts in AES or TKIP), or no password. Not WPA3, WEP, the first WPA or
+    company accounts. The key exchange is in `wifi.c`, its arithmetic in `src/wpa.c`; the chip does the encryption itself. We join as
+    an 802.11a/g station: up to 54 Mbit/s, none of the faster 802.11n/ac ways yet.
+  - The network is remembered in `C:\System\wifi.cfg`: its name, the key computed from the password, and the last channel. That key is
+    as good as the password for getting on that network, so do not share the file. `apps/wificon.c -auto`, started at boot when the
+    file exists, connects and reconnects; `wifi forget` removes it.
+  - `src/nic.c` uses Wi-Fi while no cable is plugged in; `src/net.c` then asks for a new address.
+  - Beacons and key messages come from anyone nearby, so they are read in Rust (`src/rust/src/wifi.rs`).
+  - The firmware is not in the repository: `tools/wififw.sh` takes it from the building PC's `linux-firmware` package and the image
+    has it in `C:\System\firmware\qca9377`. The `[wifi]` lines of the System log show how far a start or a connection got; they
+    leave out the networks' names.
+- An IPv4 stack: ARP, ICMP, UDP, DHCP, DNS, TCP (client and server, sliding window with retransmission, window scaling,
+  selective acknowledgements, non-blocking connect, loopback connections). `tools/dev/tcptest.c` runs it against Linux's TCP.
 - Winsock 2 (`ws2_32`, plus `wsock32` with its own ordinals), `select`, `getaddrinfo`, the ICMP API and the iphlpapi queries that
   browsers make. The taskbar shows the IP address. In QEMU the host is 10.0.2.2.
 - TLS 1.2 through [BearSSL](https://bearssl.org) (`third_party/bearssl`) with Mozilla's root certificates built in
   (`src/trust_anchors.h`; `tools/mkcerts.sh` regenerates it). Certificates are verified: chain, host name and dates. Programs get it
   through WinINet (`InternetOpenUrl`, `InternetReadFile`, `HttpQueryInfo`; redirects, chunked) and URLMon. Programs that bring their
   own TLS (Firefox) use `BCryptGenRandom` and friends.
-- Not supported: TLS 1.3 in the built-in client, IPv6, other network cards, IP fragments, DHCP renewal.
+- Not supported: TLS 1.3 in the built-in client, IPv6, other network and Wi-Fi cards, WPA3, IP fragments, DHCP renewal.
 
 ## Willows' own browser
 `apps/browser.c` with its engine in `apps/web/` (plain C, no OS calls, so it can be tested on the host): an HTML parser, CSS (cascade,

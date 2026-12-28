@@ -27,3 +27,5 @@ ssh.exe 25
 sshd.exe 26
 t.exe 27
 soundtest.exe 28
+latencytest.exe 29
+wificon.exe 30

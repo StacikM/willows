@@ -35,11 +35,13 @@ with commands that run in a terminal at boot. `tools/dev/drive.py --reuse` boots
 saves screenshots to `build/dev/*.png`; the serial log goes to `build/dev/serial.txt`.
 
 **Run `./TESTS.sh` before calling a change done.** It builds, boots the test disk once and checks the API suites (apitest 43,
-apitest2 33, apitest3 35 and cxxtest 8 checks), the network, that saved files survive reboots (`fstest`, four boots), that registry changes survive a reboot (two boots), the kernel's C++/Rust self-tests (`Languages: C++ ok, Rust ok` in
+apitest2 33, apitest3 35 and cxxtest 8 checks), the network, that saved files survive reboots (`fstest`, four boots), that `shutdown` turns the PC off, that registry changes survive a reboot (two boots), the kernel's C++/Rust self-tests (`Languages: C++ ok, Rust ok` in
 the serial log), sound (Beep, waveOut and PlaySound recorded from an HD Audio card and checked for pitch and length), a UEFI PC
-with only USB input and a USB stick as the disk (`PC=modern`, two boots, one through a hub) and that nothing crashed or panicked;
+with only USB input and a USB stick as the disk (`PC=modern`, two boots, one through a hub, and a third with a very slow stick), a laptop with a pretend battery (`tools/dev/battery.asl`), the USB input parser on the
+host (`tools/dev/hidtest.c`), the Realtek network driver on a pretend chip (`tools/dev/rtltest.c`), the Wi-Fi driver on another (`tools/dev/wifitest.c`), TCP against Linux's over a lossy pretend network (`tools/dev/tcptest.c`), the touchpad driver on pretend pads (`tools/dev/tptest.c`) and that nothing crashed or panicked;
 exit status 0 means everything passed. `./TESTS.sh --panic` adds the three
-panic paths, `--librewolf` a LibreWolf smoke test, `--all` both (about 4 minutes). Logs and screenshots: `build/dev/tests/`.
+panic paths (under 3 minutes in all), `--librewolf` a LibreWolf smoke test, `--all` both. Logs and screenshots:
+`build/dev/tests/`. In new tests, end a boot with `until:RE:N` or `shutdown` + `off:N` (drive.py steps), not a fixed `waitN`.
 
 The same by hand, for one scenario:
 

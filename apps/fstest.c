@@ -23,6 +23,33 @@ static int read_file(const char *p, void *d, int max){                       /* 
   HANDLE h = API(kernel32, CreateFileA)(p, 0x80000000u, 1, 0, 3, 0, 0); if(h == (HANDLE)~0ull) return -1;
   DWORD n = 0; API(kernel32, ReadFile)(h, d, (DWORD)max, &n, 0); API(kernel32, CloseHandle)(h); return (int)n;
 }
+/* One big file (up to 12 MB) changed the way databases are: small writes all over it, now and then cut shorter or grown again. Only the
+   changed pieces are saved, over several short steps, while the program goes on writing (the pauses let that happen). What it should
+   contain after N boots is found by doing the same changes to a copy in memory (h = 0). */
+#define BIGMAX (12 << 20)
+static unsigned char big[BIGMAX], bigf[BIGMAX];
+static int big_step(HANDLE h, int boot, int size){
+  unsigned keep = rng; rng = 0xB16F11Eu + (unsigned)boot * 7919u;
+  for(int s = 0; s < 40; s++){
+    int what = (int)(rnd() % 10), at = 0, n = 0; DWORD w = 0;
+    if(!size){ at = 0; n = 9 << 20; }                                          /* the first boot: 9 MB at once */
+    else if(what == 0){ size -= (int)(rnd() % (unsigned)(size / 4)); if(h){ API(kernel32, SetFilePointer)(h, size, 0, 0); API(kernel32, SetEndOfFile)(h); } continue; }
+    else if(what == 1){ at = size + (int)(rnd() % 300000); n = 1000; if(at + n > BIGMAX) continue; memset(big + size, 0, (size_t)(at - size)); }   /* past the end: zeros between */
+    else { n = 1 + (int)(rnd() % (what == 2 ? 200000 : 5000)); at = (int)(rnd() % (unsigned)(size - n)); }
+    unsigned v = rnd(); for(int k = 0; k < n; k++){ v = v * 1664525u + 1013904223u; big[at + k] = (unsigned char)(v >> 24); }
+    if(at + n > size) size = at + n;
+    if(h){ API(kernel32, SetFilePointer)(h, at, 0, 0); if(!API(kernel32, WriteFile)(h, big + at, (DWORD)n, &w, 0) || (int)w != n){ printf("FAIL: big file write\n"); break; } API(kernel32, Sleep)(s % 8 == 7 ? 700 : 30); }
+  }
+  rng = keep; return size;
+}
+static int big_test(int boot){                                                 /* the number of failures */
+  int size = 0, bad = 0; for(int b = 0; b < boot; b++) size = big_step(0, b, size);
+  if(boot){ int n = read_file("/Documents/fst/big.bin", bigf, BIGMAX);
+    if(n != size){ printf("FAIL: the big file has %d bytes, expected %d\n", n, size); bad++; }
+    else if(memcmp(big, bigf, (size_t)n)){ int k = 0; while(big[k] == bigf[k]) k++; printf("FAIL: the big file has a wrong byte at %d of %d\n", k, n); bad++; } }
+  HANDLE h = API(kernel32, CreateFileA)("/Documents/fst/big.bin", 0xC0000000u, 0, 0, 4, 0, 0); if(h == (HANDLE)~0ull){ printf("FAIL: cannot open the big file\n"); return bad + 1; }
+  big_step(h, boot, size); API(kernel32, CloseHandle)(h); return bad;
+}
 int main(void){
   static int ver[NF]; int boot = 0, bad = 0, checked = 0; char p[64];
   API(kernel32, CreateDirectoryA)("/Documents/fst", 0);
@@ -36,6 +63,7 @@ int main(void){
     if(n != want){ printf("FAIL: f%02d version %d: %d bytes, expected %d\n", i, ver[i], n, want); bad++; continue; }
     if(memcmp(got, buf, (size_t)want)){ int k = 0; while(got[k] == buf[k]) k++; printf("FAIL: f%02d version %d: wrong byte at %d of %d\n", i, ver[i], k, want); bad++; }
   }
+  bad += big_test(boot);
   rng = 0x9E3779B9u ^ (unsigned)boot * 2246822519u;
   int ops = 0;
   for(int step = 0; step < 60; step++){                                       /* this boot's changes */

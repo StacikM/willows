@@ -93,6 +93,8 @@ long_mode:
     mov %rax, %cr0
     mov %cr4, %rax
     or  $0x600, %rax                    /* OSFXSR | OSXMMEXCPT */
+    and $~0x40000, %rax                 /* no OSXSAVE: thread switches save only the SSE state (fxsave), so programs must not see
+                                           AVX; UEFI firmware may have left it on, and AVX registers would leak between threads */
     mov %rax, %cr4
     fninit
     mov mb_magic(%rip), %edi

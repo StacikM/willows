@@ -12,6 +12,10 @@ BROBJ   = $(BRSRC:.c=.o)
 BRFLAGS = -m64 -ffreestanding -fno-pie -fno-pic -mcmodel=small -mno-red-zone -fno-stack-protector -mgeneral-regs-only -O2 -nostdinc \
           -isystem $(shell gcc -print-file-name=include) -Ithird_party/shim -Ithird_party/bearssl/inc -Ithird_party/bearssl/src \
           -DBR_AES_X86NI=0 -DBR_SSE2=0 -DBR_RDRAND=0 -DBR_USE_UNIX_TIME=0 -DBR_USE_WIN32_TIME=0
+# uACPI (third_party/uacpi): the interpreter for the firmware's ACPI code, used by src/acpi.c. No code of the firmware may loop for more than 2 s
+UASRC   = $(wildcard third_party/uacpi/source/*.c)
+UAOBJ   = $(UASRC:.c=.o)
+UAFLAGS = -isystem $(shell gcc -print-file-name=include) -Ithird_party/uacpi/include -DUACPI_DEFAULT_LOOP_TIMEOUT_SECONDS=2
 # musl's math functions (apps/qjs/math) also serve as the C runtime's math library: built with the Microsoft ABI and SSE
 KMSRC   = $(wildcard apps/qjs/math/*.c)
 KMOBJ   = $(patsubst apps/qjs/math/%.c,build/kmath/%.o,$(KMSRC))
@@ -26,13 +30,15 @@ RUSTLIB = build/rust/x86_64-unknown-none/release/libwillows_rs.a
 else
 RUSTLIB = src/rust/none.o
 endif
-OBJ     = $(SRC:.c=.o) $(CXXSRC:.cpp=.o) src/boot.o $(BROBJ) $(KMOBJ) $(RUSTLIB)
+OBJ     = $(SRC:.c=.o) $(CXXSRC:.cpp=.o) src/boot.o $(BROBJ) $(UAOBJ) $(KMOBJ) $(RUSTLIB)
 # Guest RAM in MB for every run target (the kernel uses up to 3 GB):  make run-img MEM=2048
 MEM     ?= 3072
+# Sound: an HD Audio card played through the host's PulseAudio/PipeWire. Other hosts: SOUND="-audiodev alsa,id=snd ..."; none: SOUND=
+SOUND   ?= -audiodev pa,id=snd -device intel-hda -device hda-output,audiodev=snd
 # Use hardware virtualisation (KVM) when the host allows it: far faster than QEMU's software CPU emulation.
 ACCEL   := $(shell test -w /dev/kvm && echo "-enable-kvm -cpu host" || echo "-cpu max")
 DLLS    = apps/wdep.dll apps/wlib.dll apps/wdyn.dll
-APPS    = apps/hello32.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe apps/dlltest.exe $(DLLS) apps/dlgtest.exe apps/hello.exe apps/exit42.exe apps/echo.exe apps/gfx.exe apps/crt.exe apps/paint.exe apps/ping.exe apps/nettest.exe apps/httpd.exe apps/fetch.exe apps/browser.exe apps/terminal.exe apps/notes.exe apps/files.exe apps/settings.exe apps/jstest.exe apps/fstest.exe apps/ssh.exe apps/sshd.exe apps/soundtest.exe
+APPS    = apps/hello32.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe apps/dlltest.exe $(DLLS) apps/dlgtest.exe apps/hello.exe apps/exit42.exe apps/echo.exe apps/gfx.exe apps/crt.exe apps/paint.exe apps/ping.exe apps/nettest.exe apps/httpd.exe apps/fetch.exe apps/browser.exe apps/terminal.exe apps/notes.exe apps/files.exe apps/settings.exe apps/jstest.exe apps/fstest.exe apps/ssh.exe apps/sshd.exe apps/soundtest.exe apps/latencytest.exe apps/wificon.exe
 # cxxtest: C++ exceptions through Windows SEH, built with MinGW-w64 when it is installed (a real compiler-built Windows program)
 ifneq ($(shell command -v x86_64-w64-mingw32-g++ 2>/dev/null),)
 APPS   += apps/cxxtest.exe
@@ -56,8 +62,13 @@ src/rust/none.o: src/rust/none.c
 # BearSSL (third_party/): freestanding build without CPU-specific intrinsics
 $(BROBJ): %.o: %.c
 	$(CC) $(BRFLAGS) -c $< -o $@
-# the TLS/HTTP glue talks to BearSSL, so it needs its headers
-src/tls.o src/inet.o: src/%.o: src/%.c src/kernel.h
+$(UAOBJ): %.o: %.c
+	$(CC) $(CFLAGS) $(UAFLAGS) -c $< -o $@
+src/acpi.o: src/acpi.c src/kernel.h
+	$(CC) $(CFLAGS) $(UAFLAGS) -c $< -o $@
+src/usb.o src/hid.o: src/hid.h
+# the TLS/HTTP glue and the Wi-Fi password code talk to BearSSL, so they need its headers
+src/tls.o src/inet.o src/wpa.o: src/%.o: src/%.c src/kernel.h
 	$(CC) $(CFLAGS) -isystem $(shell gcc -print-file-name=include) -Ithird_party/shim -Ithird_party/bearssl/inc -c $< -o $@
 src/boot.o: src/boot.S
 	$(CC) -m64 -c $< -o $@
@@ -66,7 +77,7 @@ apps/%.o: apps/%.c apps/win.h
 apps/%.exe: apps/%.o tools/mkpe.py
 	python3 tools/mkpe.py $< $@
 # programs that use the libc shim (stdio/stdlib/string) instead of apps/win.h
-apps/terminal.exe apps/notes.exe apps/files.exe apps/settings.exe apps/dlgtest.exe apps/dlltest.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe apps/fstest.exe apps/soundtest.exe: apps/%.exe: apps/%.c apps/winui.h $(wildcard apps/web/*.h) apps/shim/shim.c tools/buildc.sh tools/mkpe.py
+apps/terminal.exe apps/notes.exe apps/files.exe apps/settings.exe apps/dlgtest.exe apps/dlltest.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe apps/fstest.exe apps/soundtest.exe apps/latencytest.exe apps/wificon.exe: apps/%.exe: apps/%.c apps/winui.h $(wildcard apps/web/*.h) apps/shim/shim.c tools/buildc.sh tools/mkpe.py
 	./tools/buildc.sh apps/$*.c $@
 
 # programs that embed the QuickJS engine (the browser also embeds apps/web/prelude.js, its DOM layer)
@@ -94,7 +105,7 @@ apps/dlltest.exe: $(DLLS)
 run: all
 	qemu-system-x86_64 $(ACCEL) -m $(MEM) -nic user,model=e1000,hostfwd=tcp::18080-:8080 -kernel kernel.elf -initrd "apps/exit42.exe,apps/hello.exe,apps/crt.exe" -serial stdio -display none -no-reboot
 run-gui: all
-	qemu-system-x86_64 $(ACCEL) -m $(MEM) -nic user,model=e1000,hostfwd=tcp::18080-:8080 -kernel kernel.elf -initrd "apps/exit42.exe,apps/hello.exe,apps/crt.exe" -serial stdio
+	qemu-system-x86_64 $(ACCEL) -m $(MEM) $(SOUND) -nic user,model=e1000,hostfwd=tcp::18080-:8080 -kernel kernel.elf -initrd "apps/exit42.exe,apps/hello.exe,apps/crt.exe" -serial stdio
 
 img: all
 	./tools/mkdisk.sh willows.img
@@ -103,30 +114,30 @@ img: all
 usb:
 	python3 tools/usb-install.py willows.img
 run-img: img
-	qemu-system-x86_64 $(ACCEL) -m $(MEM) -nic user,model=e1000,hostfwd=tcp::18080-:8080 -drive file=willows.img,format=raw -serial stdio
+	qemu-system-x86_64 $(ACCEL) -m $(MEM) $(SOUND) -nic user,model=e1000,hostfwd=tcp::18080-:8080 -drive file=willows.img,format=raw -serial stdio
 
 # BIOS-only ISO (UEFI needs mtools for grub-mkrescue)
 iso: all
 	./tools/gencfg.sh
 	rm -rf iso/apps && mkdir -p iso/apps && cp kernel.elf iso/boot/ && python3 tools/patchres.py kernel.elf iso/boot && cp $(APPS) iso/apps/ && (cp user/*.exe user/*.dll iso/apps/ 2>/dev/null || true)
-	rm -rf iso/files && mkdir -p iso/files && cp -r files/. iso/files/
+	rm -rf iso/files && mkdir -p iso/files && cp -r files/. build/firmware/. iso/files/
 	grub-mkrescue -d /usr/lib/grub/i386-pc -o willows.iso iso
 run-iso: iso
-	qemu-system-x86_64 $(ACCEL) -m $(MEM) -nic user,model=e1000,hostfwd=tcp::18080-:8080 -cdrom willows.iso -serial stdio
+	qemu-system-x86_64 $(ACCEL) -m $(MEM) $(SOUND) -nic user,model=e1000,hostfwd=tcp::18080-:8080 -cdrom willows.iso -serial stdio
 # Test your own program:  make run-exe EXE=path/to/prog.exe   (copies it into user/, builds, boots in QEMU)
 run-exe: all
 	@test -n "$(EXE)" || { echo "usage: make run-exe EXE=path/to/prog.exe"; exit 1; }
 	cp "$(EXE)" user/
 	$(MAKE) img
-	qemu-system-x86_64 $(ACCEL) -m $(MEM) -nic user,model=e1000,hostfwd=tcp::18080-:8080 -drive file=willows.img,format=raw -serial stdio
+	qemu-system-x86_64 $(ACCEL) -m $(MEM) $(SOUND) -nic user,model=e1000,hostfwd=tcp::18080-:8080 -drive file=willows.img,format=raw -serial stdio
 # Test a plain C program:  make run-c SRC=mine.c   (compiled against apps/shim, a tiny libc)
 run-c: all
 	@test -n "$(SRC)" || { echo "usage: make run-c SRC=prog.c"; exit 1; }
 	./tools/buildc.sh "$(SRC)"
 	$(MAKE) img
-	qemu-system-x86_64 $(ACCEL) -m $(MEM) -nic user,model=e1000,hostfwd=tcp::18080-:8080 -drive file=willows.img,format=raw -serial stdio
+	qemu-system-x86_64 $(ACCEL) -m $(MEM) $(SOUND) -nic user,model=e1000,hostfwd=tcp::18080-:8080 -drive file=willows.img,format=raw -serial stdio
 clean:
-	rm -f kernel64.elf src/*.o $(BROBJ) apps/*.o apps/*.exe kernel.elf willows.iso willows.img; rm -rf build
+	rm -f kernel64.elf src/*.o $(BROBJ) $(UAOBJ) apps/*.o apps/*.exe kernel.elf willows.iso willows.img; rm -rf build
 
 # wm.c includes the dialog/GDI files
 src/wm.o: $(wildcard src/*.inc)

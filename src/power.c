@@ -6,7 +6,7 @@ static inline u16 inw(u16 p){ u16 v; __asm__ volatile("inw %1,%0":"=a"(v):"Nd"(p
 static int sig(const void *a, const char *s, int n){ const char *p=a; for(int i=0;i<n;i++) if(p[i]!=s[i]) return 0; return 1; }
 static int csum(const u8 *p, u32 n){ u8 s=0; while(n--) s+=*p++; return s==0; }
 
-static const u8 *find_rsdp(void){
+const u8 *find_rsdp(void){                                                          /* (also used by acpi.c) */
   const u8 *b=boot_rsdp(); if(b && sig(b,"RSD PTR ",8)) return b;                  /* UEFI: GRUB passes it (Multiboot 2, bootinfo.c) */
   extern u16 bda_ebda_seg; const u8 *e=(const u8*)(u64)(bda_ebda_seg<<4);           /* saved at boot: page 0 is unmapped (mm_guard_null) */
   if(!boot_uefi) for(const u8 *p=e; e && p<e+1024; p+=16) if(sig(p,"RSD PTR ",8) && csum(p,20)) return p;
@@ -76,9 +76,9 @@ static void shutdown_screen(const char *title, const char *step){
 }
 void power_off(void){
   shutdown_screen("Shutting down","Saving your files and settings...");
-  reg_flush(); fs_flush();                                                        /* changes not saved yet (saving is deferred up to 2 s) */
+  klog_write(); reg_flush(); fs_flush(); usb_disk_drain();                        /* changes not saved yet (saving is deferred up to 2 s), and what is still on its way to the stick */
   shutdown_screen("Shutting down","Turning off...");
-  __asm__ volatile("cli");
+  __asm__ volatile("cli"); wifi_off();
   acpi_off();
   outw(0x604,0x2000); outw(0xB004,0x2000); outw(0x4004,0x3400);     /* QEMU / Bochs / VirtualBox */
   if(gfx_ok) shutdown_screen("Goodbye","It is now safe to turn off your computer.");   /* still running: no ACPI power-off here */
@@ -87,9 +87,9 @@ void power_off(void){
 }
 void power_restart(void){
   shutdown_screen("Restarting","Saving your files and settings...");
-  reg_flush(); fs_flush();
+  klog_write(); reg_flush(); fs_flush(); usb_disk_drain();
   shutdown_screen("Restarting","See you in a moment...");
-  __asm__ volatile("cli");
+  __asm__ volatile("cli"); wifi_off();                               /* (its chip must not write into the next system's memory) */
   const u8 *t=find_fadt();                                           /* the ACPI reset register (what Windows uses) */
   if(t && *(const u32*)(t+4)>=129 && (*(const u32*)(t+112)&(1u<<10))){
     u8 space=t[116], val=t[128]; u64 a=*(const u64*)(t+120);

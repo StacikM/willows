@@ -24,8 +24,8 @@ static BOOL WINAPI y_WaitOnAddress(volatile void *addr, void *cmp, u64 size, DWO
     idle_wait();
   }
 }
-static void WINAPI y_WakeByAddressSingle(void *a){ (void)a; }
-static void WINAPI y_WakeByAddressAll(void *a){ (void)a; }
+static void WINAPI y_WakeByAddressSingle(void *a){ (void)a; SCHED_WAKE(); }   /* (waiters recheck the value themselves: this only gets them the CPU sooner) */
+static void WINAPI y_WakeByAddressAll(void *a){ (void)a; SCHED_WAKE(); }
 
 /* SLIST_HEADER: {first entry, depth}; entries start with a Next pointer */
 static void WINAPI y_InitializeSListHead(u64 *h){ h[0]=0; h[1]=0; }

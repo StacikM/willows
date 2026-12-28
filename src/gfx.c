@@ -305,7 +305,7 @@ u32 gfx_raw_get(int x,int y){ return rawget(x,y); }
 void gfx_raw_put(int x,int y,u32 c){ begin(x,y,1,1); rawput(x,y,c); end(); }
 /* anti-aliased line segment; thick16 = thickness in 1/16 pixel */
 void gfx_line_aa(int x0,int y0,int x1,int y1,int thick16,u32 c){
-  int minx=(x0<x1?x0:x1)-2, maxx=(x0>x1?x0:x1)+2, miny=(y0<y1?y0:y1)-2, maxy=(y0>y1?y0:y1)+2;
+  int m=thick16/32+2, minx=(x0<x1?x0:x1)-m, maxx=(x0>x1?x0:x1)+m, miny=(y0<y1?y0:y1)-m, maxy=(y0>y1?y0:y1)+m;
   i64 ax=x0*16+8, ay=y0*16+8, bx=x1*16+8, by=y1*16+8, vx=bx-ax, vy=by-ay, len2=vx*vx+vy*vy; if(!len2) len2=1;
   begin(minx,miny,maxx-minx+1,maxy-miny+1);
   for(int y=miny;y<=maxy;y++) for(int x=minx;x<=maxx;x++){

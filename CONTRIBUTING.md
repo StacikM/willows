@@ -30,7 +30,7 @@ You need Linux with `gcc`, `binutils`, `python3`, the GRUB 2 tools, `sfdisk`, `x
 Before sending a change, run the tests. They boot a private test disk headless in QEMU and never touch your own
 `willows.img`:
 
-    ./TESTS.sh            # about a minute; ./TESTS.sh --all adds the kernel panic paths and a LibreWolf smoke test
+    ./TESTS.sh            # 2 to 3 minutes; ./TESTS.sh --all adds the kernel panic paths and a LibreWolf smoke test
 
 All checks must pass (the script ends with ALL TESTS PASSED and exit status 0). If you change the desktop or an app, include a screenshot; if you fix a program (PuTTY, LibreWolf, ...),
 describe how you tested it.

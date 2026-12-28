@@ -23,21 +23,43 @@ int procs_alive(void){ int n=0; for(int i=1;i<MAXPROC;i++) if(procs[i].used) n++
    Only program code is interrupted this way: the kernel is not written to be re-entered halfway through one of its functions. */
 static u32 slice_t0;
 #define SLICE_MS 10
+/* Waking threads quickly. Waits here are loops that recheck their condition whenever the thread gets the CPU, and the CPU goes round
+   all threads in turn; a thread that computes keeps it for a whole slice. So a hand-off between two threads (an event, a condition
+   variable, WakeByAddress) used to take until the next timer tick when idle, and 10 ms per busy thread otherwise - far too slow for
+   Firefox's media pipeline, whose decoder, state machine and audio sink hand work to each other many times a second (sound came
+   out with gaps, video stalled). Windows boosts a thread woken from a wait; here, anything that can end a wait sets wake_pending:
+   the running program is then preempted at the next tick, the idle loop does not halt the CPU, and schedule() first gives every
+   waiting thread one turn to recheck (a "sweep") before the round goes on. */
+volatile int wake_pending;
+static int sweep_end=-1;                                             /* during a sweep: the slot it started from */
 void timer_preempt(u64 rip, u64 cs){
   extern char kernel_text_end[];
   if(cs!=0x08 || !cur || cur==&procs[0]) return;                    /* 64-bit code of a program (not WOW's 32-bit mode, not the kernel's own loop) */
   if(rip<(u64)kernel_text_end) return;                               /* inside the kernel */
-  if((u32)(ticks-slice_t0)<SLICE_MS) return;
+  if((u32)(ticks-slice_t0)<SLICE_MS && !wake_pending) return;
   schedule();
+}
+static int slot_runnable(int q){
+  if(q<MAXPROC) return procs[q].used && !procs[q].main_done && !procs[q].main_suspended;
+  return thread_runnable(q-MAXPROC);
 }
 /* Run the next runnable thread: slots 0..MAXPROC-1 are the processes' main threads, MAXPROC.. the extra threads (thread.c). */
 void schedule(void){
   slice_t0=ticks;
   const int N=MAXPROC+MAXTHR; int pos= cur_thr? MAXPROC+(int)(cur_thr-threads) : (int)(cur-procs);
-  for(int k=1;k<=N;k++){
+  if(wake_pending){ wake_pending=0; sweep_end=pos; }
+  int pick=-1;
+  if(sweep_end>=0){                                                  /* the next waiting thread before we come round to where the sweep began */
+    for(int k=1;k<=N;k++){ int q=(pos+k)%N; if(q==sweep_end){ sweep_end=-1; break; } if(q!=pos && slot_runnable(q) && thread_slot_waiting(q)){ pick=q; break; } }
+    if(pick<0) sweep_end=-1;
+  }
+  for(int k=1;k<=N && pick<0;k++){
     int q=(pos+k)%N;
-    if(q<MAXPROC){ if(!procs[q].used || procs[q].main_done || procs[q].main_suspended) continue; }
-    else if(!thread_runnable(q-MAXPROC)) continue;
+    if(!slot_runnable(q)) continue;
+    pick=q;
+  }
+  {
+    int q=pick; if(q<0) return;
     if(q==pos) return;
     u64 *save= cur_thr? &cur_thr->rsp : &cur->rsp, next;
     __asm__ volatile("cli");
@@ -52,8 +74,8 @@ void schedule(void){
 /* Wait for something to happen: let other processes run; sleep the CPU if nobody else wants it. */
 void idle_wait(void){
   static u32 last;
-  net_poll();
-  if(procs_alive()==0 || cur==&procs[0]){ if(last==ticks) __asm__ volatile("hlt"); last=ticks; }
+  net_poll(); usb_write_pump();
+  if(procs_alive()==0 || cur==&procs[0]){ if(last==ticks && !wake_pending && sweep_end<0) __asm__ volatile("hlt"); last=ticks; }   /* (not while a woken thread waits for its turn) */
   schedule();
 }
 
@@ -122,7 +144,8 @@ static int spawn_core(const char *display, const void *data, u64 size, const cha
   if(cwd){ unsigned k=0; for(;cwd[k]&&k<127;k++) p->cwd[k]=cwd[k]; p->cwd[k]=0; }
   p->img=img;
   win32_init_proc(p,&img,cmdline? cmdline : display);
-  kdbg("  [proc] pid %d command line: %s (%d arguments)\n",slot,p->cmdline,p->argc);
+  int quiet= name_matches(p->name,"wificon");                           /* its argument is a network's name, which the log leaves out: people share logs */
+  kdbg("  [proc] pid %d command line: %s (%d arguments)\n",slot,quiet? "wificon ..." : p->cmdline,p->argc);
   u64 *sp=(u64*)(img.stack_top&~15ull); sp-=8;        /* r15 r14 r13 r12 rbx rbp ret + pad */
   for(int k=0;k<6;k++) sp[k]=0;
   sp[6]=(u64)proc_start;

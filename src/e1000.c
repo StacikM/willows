@@ -1,5 +1,5 @@
 #include "kernel.h"
-/* Intel 82540EM-family (e1000) driver, polled. QEMU's default NIC, also common on real boards. */
+/* Intel 82540EM-family (e1000) driver, polled. QEMU's default NIC, also common on real boards. (nic.c picks the driver) */
 #define NRX 32
 #define NTX 16
 struct rxd { u64 addr; u16 len, csum; u8 status, errors; u16 special; } __attribute__((packed));
@@ -13,7 +13,7 @@ static void wr(u32 r,u32 v){ *(volatile u32*)(mmio+r)=v; }
 static void wait_ms(u32 ms){ u32 t=ticks+ms; while((i32)(ticks-t)<0) __asm__ volatile("hlt"); }
 static u16 eeprom(u8 a){ wr(0x14,((u32)a<<8)|1); for(int i=0;i<100000;i++){ u32 v=rd(0x14); if(v&0x10) return v>>16; } return 0; }
 
-int nic_init(u8 mac[6]){
+int e1000_init(u8 mac[6]){
   int found=0; u8 B=0,D=0,F=0;
   for(int b=0;b<8 && !found;b++) for(int d=0;d<32 && !found;d++){
     u32 id=pci_r(b,d,0,0); if((id&0xFFFF)!=0x8086) continue;
@@ -43,7 +43,7 @@ int nic_init(u8 mac[6]){
   wr(0x400,(1<<1)|(1<<3)|(0x10<<4)|(0x40<<12)); wr(0x410,0x0060200A);/* TX enable, pad short packets */
   rx_cur=0; tx_cur=0; ok=1; return 1;
 }
-int nic_send(const void *frame, u32 len){
+int e1000_send(const void *frame, u32 len){
   if(!ok||len>1514) return -1;
   struct txd *d=&tx[tx_cur];
   for(int i=0;i<200000 && !(d->status&1);i++);                       /* wait until the descriptor is free */
@@ -53,12 +53,13 @@ int nic_send(const void *frame, u32 len){
   tx_cur=(tx_cur+1)%NTX; wr(0x3818,tx_cur);
   return 0;
 }
-const u8 *nic_rx(u32 *len){
+const u8 *e1000_rx(u32 *len){
   if(!ok) return NULL;
   struct rxd *d=&rx[rx_cur];
   if(!(d->status&1)) return NULL;
   *len=d->len; return rxbuf+rx_cur*2048;
 }
-void nic_rx_done(void){
+void e1000_rx_done(void){
   struct rxd *d=&rx[rx_cur]; d->status=0; wr(0x2818,rx_cur); rx_cur=(rx_cur+1)%NRX;
 }
+int e1000_link(void){ if(!ok) return 0; u32 s=rd(8); return !(s&2)? 0 : (s>>6)&2? 1000 : (s>>6)&1? 100 : 10; }

@@ -145,10 +145,12 @@ static void c_help(int argc, char **argv, const char *in){
   outp("  " GRN "wget" RST " <url> [file] download to a file  " GRN "nslookup" RST " <name>   resolve a name\n");
   outp("  " GRN "unzip" RST " <zip> [dir] extract a .zip file   " GRN "getlibrewolf" RST " [-f]  install/update LibreWolf\n");
   outp("  " GRN "ipconfig" RST "          network address     " GRN "ps" RST ", " GRN "kill" RST " <pid>    processes\n");
+  outp("  " GRN "wifi" RST "              Wi-Fi networks nearby; " GRN "wifi connect" RST " NAME, " GRN "wifi status" RST ", " GRN "wifi forget" RST "\n");
   outp("  " GRN "run" RST " <app> [args]  start a program     " GRN "date" RST ", " GRN "uptime" RST ", " GRN "free" RST "   system info\n");
   outp("  " GRN "calc" RST " 2+3*(4-1)    calculator          " GRN "neofetch" RST "          about this system\n");
   outp("  " GRN "reg" RST " query|add|delete <key> [/v name /t type /d data]   the registry, e.g. reg query HKCU\\Software\n");
-  outp("  " GRN "ssh" RST " user@host     log in to another computer (" GRN "ssh -keygen" RST ": make a key)\n");
+  outp("  " GRN "dmesg" RST " [-s] [text]  the kernel log, e.g. dmesg usb (-s: also save it in Documents)\n");
+  outp("  " GRN "ssh" RST " user@host    log in to another computer (" GRN "ssh -keygen" RST ": make a key)\n");
   outp("  " GRN "play" RST " <file.wav>   play a sound        " GRN "beep" RST " [Hz] [ms]     a tone\n");
   outp("  " GRN "sshd -password" RST ", then " GRN "run sshd" RST "   let others log in here with ssh\n");
   outp("  " GRN "history" RST ", " GRN "clear" RST ", " GRN "exit" RST ", " GRN "reboot" RST ", " GRN "shutdown" RST "\n");
@@ -435,6 +437,24 @@ static void c_getlibrewolf(int argc, char **argv, const char *in){
     k += snprintf(nw + k, 200, "LibreWolf|%s\n", exe); write_file("C:\\System\\shortcuts.cfg", nw, k); free(nw); }
   outp(GRN "LibreWolf %s is installed (%d files)." RST " Open it from the Start menu.\n", ver, files);
 }
+/* dmesg [-s] [text]: the kernel log (Willows only), or its lines that contain the text; -s also saves all of it to a file. The Start
+   menu's "System log" runs "dmesg -s usb", which works with only a mouse (when it is the keyboard that does not work). */
+static void c_dmesg(int argc, char **argv, const char *in){
+  (void)in; int save = 0; const char *want = 0;
+  for(int i = 1; i < argc; i++) if(!strcmp(argv[i], "-s")) save = 1; else want = argv[i];
+  DWORD (WINAPI *f)(char *, DWORD) = API(kernel32, GetProcAddress)(API(kernel32, GetModuleHandleA)("kernel32.dll"), "WillowsKernelLog");
+  if(!f){ outp(RED "this system has no WillowsKernelLog\n" RST); return; }
+  DWORD n = f(0, 0); char *b = malloc(n + 1); if(!b){ outp(RED "dmesg: not enough memory\n" RST); return; }
+  n = f(b, n); b[n] = 0; for(DWORD i = 0; i < n; i++) if(!b[i]) b[i] = ' ';
+  if(save && !write_file("/Documents/system-log.txt", b, (int)n)) save = 0;
+  int wl = want ? (int)strlen(want) : 0;
+  for(char *l = b; *l;){ char *e = l; while(*e && *e != '\n') e++; char c = *e; *e = 0; int hit = !want;
+    for(char *q = l; !hit && *q; q++) hit = !strncasecmp_(q, want, wl);
+    if(hit) outp("%s\n", l);
+    if(!c) break; l = e + 1; }
+  if(save) outp(GRN "The whole log is saved as Documents\\system-log.txt." RST "\n");
+  free(b);
+}
 /* panic c|rust|fault: stop the kernel on purpose, to test the panic screen (Willows only; it really halts the computer) */
 static void c_panic(int argc, char **argv, const char *in){
   (void)in; int kind = argc < 2 ? -1 : !strcmp(argv[1], "c") ? 0 : !strcmp(argv[1], "rust") ? 1 : !strcmp(argv[1], "fault") ? 2 : -1;
@@ -443,6 +463,40 @@ static void c_panic(int argc, char **argv, const char *in){
   int (WINAPI *f)(int) = API(kernel32, GetProcAddress)(API(kernel32, GetModuleHandleA)("kernel32.dll"), "WillowsTestPanic");
   if(!f){ outp(RED "this system has no WillowsTestPanic\n" RST); return; }
   outp("stopping the kernel (%s)...\n", argv[1]); live(); f(kind);
+}
+/* wifi: the networks nearby (WillowsWifiScan, src/wifi.c; the structure is struct wifi_bss in src/kernel.h) */
+struct wifinet { unsigned char bssid[6], len, channel, ssid[32]; unsigned short caps, interval; unsigned char akm, pairwise, group, mfp, wpa1, ht, vht, pad; int signal; };
+static int try_launch(int argc, char **argv);
+static void c_wifi(int argc, char **argv, const char *in){ (void)in;
+  HANDLE k = API(kernel32, GetModuleHandleA)("kernel32.dll"); static struct wifinet net[64];
+  int (WINAPI *scan)(struct wifinet *, int) = API(kernel32, GetProcAddress)(k, "WillowsWifiScan");
+  int (WINAPI *error)(char *, int) = API(kernel32, GetProcAddress)(k, "WillowsWifiError");
+  int (WINAPI *forget)(int) = API(kernel32, GetProcAddress)(k, "WillowsWifiForget");
+  int (WINAPI *status)(unsigned char *, int *, int *) = API(kernel32, GetProcAddress)(k, "WillowsWifiStatus");
+  if(!scan || !error || !forget || !status){ outp(RED "this system has no Wi-Fi\n" RST); return; }
+  unsigned char on[33]; int onch = 0, onsig = 0, onlen = status(on, &onch, &onsig);
+  if(argc > 1 && !stricmp_(argv[1], "connect")){                    /* a program of its own: it asks for the password */
+    if(argc < 3){ outp("usage: wifi connect NAME   (\"wifi\" lists the names)\n"); return; }
+    argv[1] = "wificon"; if(!try_launch(argc - 1, argv + 1)) outp(RED "wifi: cannot start wificon\n" RST);
+    return; }
+  if(argc > 1 && (!stricmp_(argv[1], "disconnect") || !stricmp_(argv[1], "forget"))){
+    int file = !stricmp_(argv[1], "forget"); if(!forget(file)){ char e[200]; error(e, sizeof e); outp(RED "wifi: %s\n" RST, e); return; }
+    outp(file ? "Disconnected; the network and its key are forgotten.\n" : "Disconnected until the next start.\n"); return; }
+  if(argc > 1 && !stricmp_(argv[1], "status")){ if(onlen) outp("connected on channel %d, %d dBm\n", onch, onsig); else outp("not connected\n"); return; }
+  if(argc > 1){ outp("usage: wifi | wifi connect NAME | wifi status | wifi disconnect | wifi forget\n"); return; }
+  outp("Looking for networks (up to half a minute the first time)...\n"); live();
+  int n = scan(net, 64);
+  if(n < 0){ char e[200]; error(e, sizeof e); outp(RED "wifi: %s\n" RST, e); return; }
+  if(!n){ outp("no networks found\n"); return; }
+  outp(CYN "%-32s  signal      channel  security\n" RST, "name");
+  for(int i = 0; i < n; i++){ struct wifinet *w = &net[i]; char name[33]; int l = w->len > 32 ? 32 : w->len, blank = 1;
+    for(int j = 0; j < l; j++){ name[j] = w->ssid[j] < 32 || w->ssid[j] == 127 ? '?' : (char)w->ssid[j]; if(w->ssid[j]) blank = 0; }     /* anyone can name a network anything: no control characters */
+    name[l] = 0;
+    const char *sec = w->akm & 4 ? (w->akm & 9 ? "WPA2/WPA3" : "WPA3") : w->akm & 9 ? "WPA2" : w->akm & 2 ? "WPA2 Enterprise" : w->akm ? "other" : w->wpa1 ? "WPA" : w->caps & 0x10 ? "WEP" : "open";
+    int q = w->signal >= -50 ? 100 : w->signal <= -100 ? 0 : 2 * (w->signal + 100);
+    int here = onlen && onlen == l && !memcmp(on, w->ssid, l);
+    outp("%-32s  %3d%% %4d  %4d     %s%s\n", blank ? "(hidden)" : name, q, w->signal, w->channel, sec, here ? GRN "  connected" RST : ""); }
+  outp(GRY "%d network%s. To connect: wifi connect NAME\n" RST, n, n == 1 ? "" : "s");
 }
 /* integer calculator: + - * / % and parentheses */
 static const char *cp; static int calc_err;
@@ -579,7 +633,7 @@ static const struct { const char *name; cmdfn fn; } cmds[] = {
   {"help",c_help},{"?",c_help},{"echo",c_echo},{"ls",c_ls},{"dir",c_ls},{"cat",c_cat},{"type",c_cat},{"rm",c_rm},{"del",c_rm},{"cp",c_cp},{"copy",c_cp},
   {"mv",c_mv},{"ren",c_mv},{"touch",c_touch},{"pwd",c_pwd},{"cd",c_cd},{"mkdir",c_mkdir},{"md",c_mkdir},{"rmdir",c_rmdir},{"open",c_open},{"whoami",c_whoami},{"hostname",c_hostname},{"uname",c_uname},{"ver",c_uname},{"date",c_date},
   {"set",c_set},{"export",c_set},{"uptime",c_uptime},{"free",c_free},{"mem",c_free},{"ps",c_ps},{"kill",c_kill},{"run",c_run},{"start",c_run},{"ping",c_ping},{"nslookup",c_nslookup},{"host",c_nslookup},
-  {"ipconfig",c_ipconfig},{"ifconfig",c_ipconfig},{"curl",c_curl},{"wget",c_wget},{"unzip",c_unzip},{"getlibrewolf",c_getlibrewolf},{"panic",c_panic},{"reg",c_reg},{"calc",c_calc},{"beep",c_beep},{"play",c_play},{"neofetch",c_neofetch},{"about",c_neofetch},{"reboot",c_reboot},
+  {"ipconfig",c_ipconfig},{"ifconfig",c_ipconfig},{"curl",c_curl},{"wget",c_wget},{"unzip",c_unzip},{"getlibrewolf",c_getlibrewolf},{"dmesg",c_dmesg},{"panic",c_panic},{"reg",c_reg},{"calc",c_calc},{"beep",c_beep},{"play",c_play},{"wifi",c_wifi},{"neofetch",c_neofetch},{"about",c_neofetch},{"reboot",c_reboot},
   {"shutdown",c_shutdown},{"poweroff",c_shutdown},{"exit",c_exit},{"sleep",c_sleep},{"clear",c_clear},{"cls",c_clear},{"history",c_history},
   {"grep",c_grep},{"wc",c_wc},{"head",c_head},{"tail",c_tail},{"sort",c_sort},
 };

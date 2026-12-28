@@ -48,13 +48,52 @@ void console_init(void){
   else for(int i=0;i<80*25;i++) vga[i]=(attr<<8)|' ';
   cx=cy=0;
 }
+/* The kernel log: everything that goes to the serial port is also kept in memory, for the Terminal's dmesg command (real PCs have no
+   serial port to read it from). The first part, the boot messages, is kept for good; after that the newest replaces the oldest. */
+#define KLOG_BOOT 49152
+#define KLOG_RING 131072
+static char klog[KLOG_BOOT+KLOG_RING]; static u64 klog_n;               /* klog_n: characters logged so far */
+static void ser_put(char c){
+  while(!(inb(0x3FD)&0x20)); outb(0x3F8,c);
+  if(klog_n<KLOG_BOOT) klog[klog_n]=c; else klog[KLOG_BOOT+(klog_n-KLOG_BOOT)%KLOG_RING]=c;
+  klog_n++;
+}
+/* copies the log (at most n bytes) and returns its length; with buf=0 only the length */
+u32 klog_read(char *buf, u32 n){
+  u64 all=klog_n, rn= all>KLOG_BOOT? all-KLOG_BOOT : 0, bn=all-rn, lost=0; char gap[64]; int gn=0;
+  if(rn>KLOG_RING){ lost=rn-KLOG_RING; gn=ksnprintf(gap,sizeof gap,"\n[... %llu characters not kept ...]\n",lost); }
+  u32 len=(u32)(bn+(u64)gn+rn-lost); if(!buf) return len;
+  u32 k=0; for(u64 i=0;i<bn && k<n;i++) buf[k++]=klog[i];
+  for(int i=0;i<gn && k<n;i++) buf[k++]=gap[i];
+  for(u64 i=lost;i<rn && k<n;i++) buf[k++]=klog[KLOG_BOOT+i%KLOG_RING];
+  return k;
+}
+/* Saves the log 20, 60 and 120 seconds after boot, to the disk Willows booted from: a PC where no keyboard or mouse works can still be
+   diagnosed, by reading the stick on another one (tools/dev/datafs.py) */
+volatile int klog_save;                                 /* set by usb.c: save the log again soon */
+void klog_service(void){
+  static const u32 at[3]={20000,60000,120000}; static int n, extra; static u32 last;
+  if(n<3 && ticks>=at[n]) n++;
+  else if(klog_save && extra<30 && ticks>=at[0] && (u32)(ticks-last)>=10000) extra++;   /* a USB device dropped out: worth keeping (not endlessly: sticks wear) */
+  else return;
+  last=ticks; if(!fs_persistence()){ n=3; extra=30; klog_save=0; return; }
+  klog_write();
+}
+void klog_write(void){                                  /* (also at shutdown, power.c: what happened after the last of those) */
+  klog_save=0; if(!fs_persistence()) return;
+  usb_log_state(); nic_log_state(); hda_log_state(); tp_log_state();
+  u32 len=klog_read(0,0); char *b=heap_alloc(len+1); if(!b) return;
+  len=klog_read(b,len); fs_mkdir("/System"); struct ramfile *f=fs_create("/System/boot-log.txt");
+  if(f){ fs_append(f,b,len); fs_commit(f); } heap_free(b);
+}
 #define CAPSZ 32768
 void kputc(char c){
   if(cur && cur->out_h){ pipe_write(cur->out_h,&c,1,0); return; }                                                                         /* stdout redirected into a pipe by its parent */
   if(cur && cur->cap_on && cur->cap){ u32 w=cur->cap_w; if(w-cur->cap_r<CAPSZ){ cur->cap[w%CAPSZ]=c; cur->cap_w=w+1; } return; }          /* a program started from the terminal: its output goes there */
-  while(!(inb(0x3FD)&0x20)); outb(0x3F8,c);          /* serial mirror */
+  ser_put(c);                                          /* serial mirror */
   if(prog_out_silent) return;                          /* (prog_putc: a GUI program's own output) */
   if(con_on){ con_put(c); return; }                    /* desktop mode: text goes to the Console window */
+  if(splash_on) return;                                /* the boot screen is up: the log only */
   if(c=='\n'){ cx=0; cy++; }
   else if(c=='\r') cx=0;
   else if(c=='\b'){ if(cx) cx--; }
@@ -111,7 +150,7 @@ static void WINAPI vfmt(putfn put, void *cx, const char *f, margs ap0){
   #undef NEXT
 }
 static void put_con(char c, void *cx){ (void)cx; kputc(c); }
-static void put_ser(char c, void *cx){ (void)cx; while(!(inb(0x3FD)&0x20)); outb(0x3F8,c); }
+static void put_ser(char c, void *cx){ (void)cx; ser_put(c); }
 void WINAPI kdbg(const char *f, ...){ margs ap; __builtin_ms_va_start(ap,f); vfmt(put_ser,0,f,ap); __builtin_ms_va_end(ap); }
 void WINAPI kvprintf(const char *f, margs ap){ vfmt(put_con,0,f,ap); }
 void WINAPI kprintf(const char *f, ...){ margs ap; __builtin_ms_va_start(ap,f); vfmt(put_con,0,f,ap); __builtin_ms_va_end(ap); }

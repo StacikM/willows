@@ -64,6 +64,38 @@ u32 hda_ring_bytes(void){ return NBDL*BDSZ; }
 u8 *hda_ring(void){ return dma; }
 u32 hda_position(void){ return ok? r32(sd+4)%(NBDL*BDSZ) : 0; }      /* LPIB: where the hardware is reading */
 
+/* Realtek codecs (most laptops) have coefficient registers behind widget 0x20 (some behind others). By default the chip switches the
+   speaker amplifier (EAPD) by itself and may keep it off; Linux gives the control to the driver on each family (patch_realtek.c). */
+static u32 coef_r(int cad, int nid, u32 ix){ u32 v=0; verb(cad,nid,0x50000|ix,0); verb(cad,nid,0xC0000,&v); return v&0xFFFF; }
+static void coef_w(int cad, int nid, u32 ix, u32 v){ verb(cad,nid,0x50000|ix,0); verb(cad,nid,0x40000|v,0); }
+static void coef_mod(int cad, int nid, u32 ix, u32 clear, u32 set){ coef_w(cad,nid,ix,(coef_r(cad,nid,ix)&~clear)|set); }
+static void realtek_setup(int cad, u32 vid){
+  if(vid>>16!=0x10EC) return;
+  u32 c=vid&0xFFFF, was=coef_r(cad,0x20,0x10);
+  switch(c){
+    case 0x215: case 0x285: case 0x289: coef_mod(cad,0x20,0x36,1u<<13,0); __attribute__((fallthrough));
+    case 0x230: case 0x233: case 0x235: case 0x236: case 0x245: case 0x255: case 0x256: case 0x257: case 0x282: case 0x283:
+    case 0x286: case 0x287: case 0x288: case 0x298: case 0x300: coef_mod(cad,0x20,0x10,1u<<9,0); break;
+    case 0x225: case 0x295: case 0x299: coef_mod(cad,0x20,0x67,0xF000,0x3000); coef_mod(cad,0x20,0x36,1u<<13,0); coef_mod(cad,0x20,0x10,1u<<9,0); break;
+    case 0x234: case 0x274: case 0x294: case 0x700: case 0x701: case 0x703: case 0x711: coef_mod(cad,0x20,0x10,1u<<15,0); break;
+    case 0x280: case 0x284: case 0x290: case 0x292: coef_mod(cad,0x20,4,1u<<15,0); break;
+    case 0x293: coef_mod(cad,0x20,0xA,1u<<13,0); break;
+    case 0x269: { u32 rev=coef_r(cad,0x20,0)&0xF0; if(rev==0x10) coef_mod(cad,0x20,0xD,0,1u<<14); if(rev==0x20) coef_mod(cad,0x20,4,1u<<15,0); if(rev==0x30) coef_mod(cad,0x20,0x10,1u<<9,0); break; }
+    case 0x262: coef_mod(cad,0x20,7,0,1u<<5); break;
+    case 0x267: case 0x268: coef_mod(cad,0x20,7,0,1u<<13); break;
+    case 0x272: case 0x273: case 0x663: case 0x665: case 0x670: case 0x671: case 0x672: coef_mod(cad,0x20,0xD,0,1u<<14); break;
+    default: return;
+  }
+  if(c==0x255){                                                        /* headphones: the output amplifier under our control, no headset detection */
+    coef_w(cad,0x20,0x1B,0x0C0B); coef_w(cad,0x20,0x45,0xD089); coef_mod(cad,0x57,5,1u<<14,0); coef_w(cad,0x20,6,0x6104); coef_w(cad,0x57,3,0x8AA6); }
+  kdbg("  [hda] codec %d: Realtek ALC%x, amplifier control taken over (register 10: %x, now %x)\n",cad,c,was,coef_r(cad,0x20,0x10));
+}
+/* for the saved log: is the card playing? (the position has to move) */
+void hda_log_state(void){
+  if(!ok) return; u32 a=hda_position(); delay_ms(5); u32 b=hda_position();
+  kdbg("  [hda] stream control %x status %x, position %u then %u%s\n",r32(sd)&0xFFFFFF,r8(sd+3),a,b,a==b? " (not moving!)" : "");
+}
+
 static int setup_codec(int cad){
   u32 vid=0; int e=verb(cad,0,0xF0000,&vid);
   kdbg("  [hda] codec %d: vendor %x%s\n",cad,vid,e? " (no answer)" : "");
@@ -71,7 +103,10 @@ static int setup_codec(int cad){
   u32 sub=param(cad,0,4); int fg0=(sub>>16)&0xFF, nfg=sub&0xFF, afg=-1;
   for(int f=fg0;f<fg0+nfg;f++) if((param(cad,f,5)&0xFF)==1){ afg=f; break; }
   if(afg<0){ kdbg("  [hda!] codec %d: no audio function group (nodes %x, first type %x)\n",cad,sub,param(cad,fg0,5)); return 0; }
-  verb(cad,afg,0x70500,0);                                             /* power state D0 */
+  verb(cad,afg,0x70500,0);                                             /* power state D0, which takes a moment on a real codec */
+  for(int i=0;i<20;i++){ u32 ps=0; verb(cad,afg,0xF0500,&ps); if(!((ps>>4)&0xF)) break; delay_ms(5); }
+  if(vid>>16==0x10EC) delay_ms(20);
+  realtek_setup(cad,vid);
   u32 ws=param(cad,afg,4); wn0=(ws>>16)&0xFF; wn=ws&0xFF; if(wn>MAXN) wn=MAXN;
   for(int i=0;i<wn;i++){ int nid=wn0+i; W[i].caps=param(cad,nid,9); W[i].type=(W[i].caps>>20)&0xF; W[i].used=0; W[i].nconn=0;
     if(W[i].caps&(1u<<8)){                                             /* connection list */
@@ -112,6 +147,9 @@ void hda_init(void){
       u64 base=(b0&~0xFull)|((u64)b1<<32); if(!base) continue;
       if((id&0xFFFF)==0x1002 || (id&0xFFFF)==0x1022){                    /* AMD/ATI: let the controller snoop the CPU caches */
         u32 v=pci_rd((u8)b,(u8)dv,(u8)f,0x40); pci_wr((u8)b,(u8)dv,(u8)f,0x40,(v&~0x700u)|0x200u); }
+      if((id&0xFFFF)==0x8086){                                           /* Intel: the firmware may leave the sound buffers to be read past the CPU caches (silence or noise) */
+        u32 v=pci_rd((u8)b,(u8)dv,(u8)f,0x44); if(v&7) pci_wr((u8)b,(u8)dv,(u8)f,0x44,v&~7u);                    /* TCSEL: normal traffic class */
+        v=pci_rd((u8)b,(u8)dv,(u8)f,0x78); if((v&0x800) && (id>>16)!=0x2668) pci_wr((u8)b,(u8)dv,(u8)f,0x78,(v&0xFFFF)&~0x800u); }   /* DEVC: no "no snoop" (the upper half, status, is cleared by writing ones). QEMU's ICH6 has no such register */
       R=mm_map_dev(base,0x4000,0); if(!R) continue;
       /* controller reset */
       w32(0x08,r32(0x08)&~1u); for(int i=0;i<100 && (r32(0x08)&1);i++) delay_ms(1);

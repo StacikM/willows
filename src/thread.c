@@ -20,6 +20,7 @@ static int my_slot(void){ return cur_thr? MAXPROC+(int)(cur_thr-threads) : (int)
 #define DONE_WAITING() (w_what[my_slot()]=0)
 void thread_note_wait(const char *what, u64 arg, u64 ra){ int s=my_slot(); w_what[s]=what; w_arg[s]=arg; w_ra[s]=ra; }   /* for waits in other files */
 void thread_end_wait(void){ DONE_WAITING(); }
+int thread_slot_waiting(int slot){ return w_what[slot]!=0; }        /* (schedule(): woken threads get their turn first) */
 static void dump_stack(u64 rsp, u64 top){
   char nm[64]; int shown=0, ks=0; kdbg("      stack:");
   extern char kernel_text_end[];
@@ -223,7 +224,7 @@ static HANDLE WINAPI_ t_CreateEventExW(void *sa, const u16 *n, DWORD fl, DWORD a
 static HANDLE open_named(const char *n, int kind){ struct kobj *o=ko_named(n,kind,0,0); return o? ko_handle(o) : 0; }
 static HANDLE WINAPI_ t_OpenEventA(DWORD acc, BOOL inh, const char *n){ (void)acc;(void)inh; return open_named(n,KO_EVENT); }
 static HANDLE WINAPI_ t_OpenEventW(DWORD acc, BOOL inh, const u16 *n){ (void)acc;(void)inh; char a[128]; w2a_(n,a,128); return open_named(a,KO_EVENT); }
-static BOOL WINAPI_ t_SetEvent(HANDLE h){ struct kobj *o=ko_get(h); if(!o||o->kind!=KO_EVENT){ set_err(6); return 0; } o->count=1; return 1; }
+static BOOL WINAPI_ t_SetEvent(HANDLE h){ struct kobj *o=ko_get(h); if(!o||o->kind!=KO_EVENT){ set_err(6); return 0; } if(!o->count) SCHED_WAKE(); o->count=1; return 1; }
 static BOOL WINAPI_ t_ResetEvent(HANDLE h){ struct kobj *o=ko_get(h); if(!o||o->kind!=KO_EVENT){ set_err(6); return 0; } o->count=0; return 1; }
 static BOOL WINAPI_ t_PulseEvent(HANDLE h){ struct kobj *o=ko_get(h); if(!o){ set_err(6); return 0; } o->count=1; schedule(); o->count=0; return 1; }
 static HANDLE make_mutex(const char *name, BOOL own){
@@ -238,7 +239,7 @@ static HANDLE WINAPI_ t_OpenMutexW(DWORD acc, BOOL inh, const u16 *n){ (void)acc
 static BOOL WINAPI_ t_ReleaseMutex(HANDLE h){
   struct kobj *o=ko_get(h); if(!o||o->kind!=KO_MUTEX){ set_err(6); return 0; }
   if(!o->count || o->owner!=thread_cur_tid()){ set_err(288); return 0; }                 /* ERROR_NOT_OWNER */
-  if(--o->count==0) o->owner=0; return 1;
+  if(--o->count==0){ o->owner=0; SCHED_WAKE(); } return 1;
 }
 static HANDLE make_sema(const char *name, i32 init, i32 mx){
   int ex; struct kobj *o=ko_named(name,KO_SEMA,1,&ex); if(!o) return 0;
@@ -252,9 +253,9 @@ static HANDLE WINAPI_ t_OpenSemaphoreW(DWORD acc, BOOL inh, const u16 *n){ (void
 static BOOL WINAPI_ t_ReleaseSemaphore(HANDLE h, i32 c, i32 *prev){
   struct kobj *o=ko_get(h); if(!o||o->kind!=KO_SEMA){ set_err(6); return 0; }
   if(c<=0 || o->count+c>o->max){ set_err(298); return 0; }                               /* ERROR_TOO_MANY_POSTS */
-  if(prev) *prev=o->count; o->count+=c; return 1;
+  if(prev) *prev=o->count; o->count+=c; SCHED_WAKE(); return 1;
 }
-static u32 WINAPI_ t_NtSetEvent(HANDLE h, i32 *prev){ struct kobj *o=ko_get(h); if(!o) return 0xC0000008; if(prev) *prev=o->count; o->count=1; return 0; }
+static u32 WINAPI_ t_NtSetEvent(HANDLE h, i32 *prev){ struct kobj *o=ko_get(h); if(!o) return 0xC0000008; if(prev) *prev=o->count; if(!o->count) SCHED_WAKE(); o->count=1; return 0; }
 static u32 WINAPI_ t_NtResetEvent(HANDLE h, i32 *prev){ struct kobj *o=ko_get(h); if(!o) return 0xC0000008; if(prev) *prev=o->count; o->count=0; return 0; }
 static u32 WINAPI_ t_NtCreateEvent(HANDLE *out, DWORD acc, void *oa, DWORD type, BOOL init){ (void)acc;(void)oa; HANDLE h=make_event(0,type==0,init); if(!h) return 0xC0000017; *out=h; return 0; }
 
@@ -285,6 +286,7 @@ static BOOL WINAPI_ t_CancelWaitableTimer(HANDLE h){ struct kobj *o=ko_get(h); i
 #define MAXASSOC 256
 static struct { HANDLE h, port; u64 key; } assoc[MAXASSOC];
 static int iocp_post(struct kobj *o, u32 bytes, u64 key, u64 ov){
+  SCHED_WAKE();                                                    /* a thread may be in GetQueuedCompletionStatus for it (Firefox's IPC, AudioIPC) */
   if(o->qt-o->qh>=o->qcap){                                        /* grow */
     u32 n= o->qcap? o->qcap*2 : 64; struct packet *q=heap_alloc((u64)n*sizeof *q); if(!q) return 0;
     for(u32 i=0;i<o->qt-o->qh;i++) q[i]=o->q[(o->qh+i)%o->qcap];
@@ -374,7 +376,7 @@ static u8 WINAPI_ t_TryAcquireSRWLockShared(volatile u64 *l){ if(*l&1) return 0;
 
 /* ================= condition variables: the word counts wake-ups; a sleeper waits until it changes ================= */
 static void WINAPI_ t_InitializeConditionVariable(volatile u64 *c){ *c=0; }
-static void WINAPI_ t_WakeConditionVariable(volatile u64 *c){ *c+=2; }          /* waking every sleeper is allowed (spurious wake-ups) */
+static void WINAPI_ t_WakeConditionVariable(volatile u64 *c){ *c+=2; SCHED_WAKE(); }   /* waking every sleeper is allowed (spurious wake-ups) */
 static int cv_wait(volatile u64 *c, u64 gen, DWORD ms){ for(u32 t0=ticks; *c==gen; ){ if(expired(t0,ms)) return 0; idle_wait(); } return 1; }
 static BOOL WINAPI_ t_SleepConditionVariableCS(volatile u64 *c, struct cs *cs, DWORD ms){
   u64 gen=*c; i32 rec=cs->rec; cs->rec=0; cs->owner=0; cs->lock=-1;

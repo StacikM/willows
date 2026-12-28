@@ -21,12 +21,13 @@ static int has_autostart_any(const char *cmd){ for(const char *p=cmd;*p;p++) if(
 void kmain(u32 magic, u32 mbi_addr){
   struct mb_info *mbi=boot_info(magic,mbi_addr);                /* copied first: GRUB on UEFI leaves it where the heap will be */
   console_init();
-  if(mbi && gfx_init(mbi)) console_init();                       /* restart console on the framebuffer */
+  if(mbi && gfx_init(mbi)){ console_init(); splash_start(); }    /* restart console on the framebuffer, under the boot screen */
   kputs("Willows 0.3 (x86-64) - a tiny OS that wants to run Windows programs\n");
   if(!mbi){ kprintf("Not booted by a Multiboot loader (magic=%x)\n",magic); return; }
   kernel_end_addr=(u64)&kernel_end;
   idt_init(); lapic_virtual_wire(); timer_init(); keyboard_init();
-  int mouse=mouse_init(); if(mouse && gfx_ok) gfx_cursor_enable(mouse_x,mouse_y);
+  splash_step("Starting...",3);
+  int mouse=mouse_init();
 
   struct mb_module *mods=(void*)(u64)mbi->mods_addr; u32 nmods=(mbi->flags&8)?mbi->mods_count:0;
   for(u32 i=0;i<nmods;i++){ if(mods[i].start<mod_lo) mod_lo=mods[i].start; if(mods[i].end>mod_hi) mod_hi=mods[i].end; }
@@ -50,7 +51,7 @@ void kmain(u32 magic, u32 mbi_addr){
   }
   if(gfx_ok) kprintf("Video: %ux%u framebuffer\n",gfx_w,gfx_h);
   if(gfx_ok && boot_fb_red_pos!=16) kdbg("  [video!] the framebuffer is RGB, not BGR (red at bit %u): red and blue are swapped\n",boot_fb_red_pos);
-  kprintf("Mouse: %s\n",mouse? (mouse_has_wheel()? "PS/2 detected (with scroll wheel)" : "PS/2 detected") : "no PS/2 mouse");
+  kprintf("Mouse: %s\n",mouse? tp_name()? tp_name() : (mouse_has_wheel()? "PS/2 detected (with scroll wheel)" : "PS/2 detected") : "no PS/2 mouse");
   kprintf("Memory: %u MB heap at %p, %u MB above 4 GB, %u module(s)%s\n",(u32)((memtop-heap)>>20),heap,(u32)(mm_high_total()>>20),nmods,boot_uefi? " (Multiboot 2)" : "");
   { extern void cxx_init(void); extern int cxx_selftest(void); extern int rust_selftest(void);     /* the heap exists: C++ globals, then the language self-tests */
     cxx_init(); int c=cxx_selftest(), r=rust_selftest();
@@ -68,17 +69,21 @@ void kmain(u32 magic, u32 mbi_addr){
     if(l>4 && stricmp(n+l-4,".exe")==0) app_register(n,(void*)(u64)mods[i].start,mods[i].end-mods[i].start,demo);
     else fs_add(n,(void*)(u64)mods[i].start,mods[i].end-mods[i].start);
   }
+  splash_step("Looking for USB devices...",8);
   usb_init();                                                     /* USB keyboards, mice and disks (the stick Willows booted from) */
+  splash_step("Setting up sound...",18);
   hda_init();                                                     /* sound (HD Audio) */
+  splash_step("Looking for your files...",20);
   if(fs_load_disk()) kputs("Disk: saved files enabled (changes are written to the boot disk)\n");
   else kputs("Disk: no Willows disk found: files and settings stay in RAM and are lost at shutdown\n");
+  splash_step("Starting the desktop...",97);
   settings_load();
   kprintf("Programs: %d, files: %d\n",app_count(),fs_count());
 
-  if(net_init()){ kputs("Network: Intel e1000 found, requesting an address (DHCP)\n"); } else kputs("Network: no supported NIC (needs Intel e1000)\n");
+  if(net_init()) kprintf("Network: %s found, requesting an address (DHCP)\n",nic_name()); else kputs("Network: no supported network card (Intel e1000 or Realtek RTL8168)\n");
 
   procs[0].used=1; procs[0].pid=0; memcpy(procs[0].name,"System",7);
-  if(gfx_ok) wm_desktop_start();
+  if(gfx_ok){ wm_desktop_start(); splash_on=0; gfx_cursor_show(1); if(mouse) gfx_cursor_enable(mouse_x,mouse_y); kdbg("  [boot] desktop after %u ms\n",ticks); }
 
   /* programs named in autostart=... start immediately; without a window system, run them one after another */
   int seq=!gfx_ok, next=0;
@@ -89,15 +94,22 @@ void kmain(u32 magic, u32 mbi_addr){
     struct ramfile *ar=fs_find("System/autorun.cfg");
     if(ar && !ar->isdir && ar->size) proc_spawn_cmd("terminal","terminal -c @/System/autorun.cfg");     /* each line is run in turn */
   }
+  if(gfx_ok) wifi_boot();                                         /* the Wi-Fi network used last, in the background */
   for(;;){
-    if(seq){                                                        /* text mode: run every program in order */
+    if(seq){                                                       /* text mode: run every program in order */
       if(procs_alive()==0 && next<app_count()){ if(!cmd||!has_autostart_any(cmd)||has_autostart(cmd,app_name(next))) proc_spawn(app_name(next)); next++; }
       else if(procs_alive()==0 && next>=app_count()){ kputs("\nNothing left to run. System idle.\n"); seq=0; }
     }
     if(debug_dump_request){ debug_dump_request=0; debug_dump(); }   /* Ctrl+F12 */
     reg_service();                                                  /* registry changes go to C:\System\registry.dat */
+    { static u32 seen, said; u32 gap=ticks-seen;                    /* a freeze (something held the CPU) leaves a trace in the log */
+      if(seen && gap>1000 && said<100){ said++; kdbg("  [stall] the desktop stood still for %u ms, until %u s after boot\n",gap,ticks/1000); }
+      seen=ticks; }
     fs_service();                                                   /* deferred saving of changed files (at most every 2 s) */
     usb_service();                                                  /* USB devices plugged in or out */
+    acpi_service();                                                 /* the battery */
+    wifi_poll();                                                    /* the Wi-Fi card's messages, once it runs */
+    klog_service();                                                /* the kernel log goes to C:\System\boot-log.txt */
     { extern void panic_service(void); panic_service(); }           /* a test panic asked for by WillowsTestPanic */
     wm_service();
     idle_wait();

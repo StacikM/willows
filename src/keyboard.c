@@ -66,6 +66,7 @@ void keyboard_scancode(u8 sc){
   if(up){ if(code) push_up(code); return; }
   if(code && (e || code==0x10 || code==0x11 || code==0x12 || code==0x14 || (code>=0x70 && code<=0x7B))) push_ev(code,0);   /* arrows, Home/End/Delete, modifiers, F keys */
   if(!up && !e && sc<NSC && key_lo(sc)){
+    if(!ctrl) tp_typed();
     unsigned char lc=key_lo(sc), ac=key_ag(sc), c;
     if(altgr && ac) c=ac; else c=(shift^(caps&&lc>='a'&&lc<='z'))? key_hi(sc) : lc;
     if(ctrl && c>='a' && c<='z') c-=96;
