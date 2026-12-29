@@ -93,9 +93,12 @@ struct lst { int n, cap, sel, top; char **s; u64 *data; };
 #define MF_GRAYED 1
 #define MF_DISABLED 2
 #define MF_CHECKED 8
-struct menu_item { u32 flags; u64 id; char text[64]; };
-struct menu { u8 used; int n; struct menu_item it[40]; };
-static struct menu menus[32];
+struct menu_item { u32 flags, wid; u64 id, data; char text[64]; };           /* id: the submenu's handle when MF_POPUP is set (wid: its own number then) */
+struct menu { u8 used, owner; int n; struct menu_item it[40]; };
+#define MAXMENU 256
+static struct menu menus[MAXMENU];
+static u64 bar_win; static int bar_next = -1;                               /* the window whose menu bar has its menu open; the bar's item to go to next */
+static int bar_step(int d);
 static i64 g_menu_result; static int g_menu_done, g_menu_row; static u64 g_menu_win;      /* the popup menu that is open (TrackPopupMenu) */
 struct tvi { char *text; u64 lparam; int parent, first, last, next, expanded, used; };
 struct tree { struct tvi *it; int n, cap, sel, top; };
@@ -111,6 +114,7 @@ static int ctrl_enabled(struct wnd *w){ return !w->disabled; }
 static int strip_amp(const char *s, char *out, int max){
   int k = 0; for(; *s && k < max - 1; s++){ if(*s == '&'){ if(s[1] == '&'){ out[k++] = '&'; s++; } continue; } out[k++] = *s; } out[k] = 0; return k;
 }
+static int menu_letter(const char *s){ for(; *s && *s != '\t'; s++) if(*s == '&'){ if(s[1] == '&'){ s++; continue; } int c = (u8)s[1]; return c >= 'a' && c <= 'z' ? c - 32 : c; } return 0; }
 static struct lst *lst_of(struct wnd *w){
   if(!w->ext){ w->ext = kmalloc(sizeof(struct lst), 16); }
   return (struct lst *)w->ext;
@@ -428,6 +432,12 @@ static i64 ctrl_proc(u64 h, u32 m, u64 wp, i64 lp){
         int vk = (int)wp; int s = l->sel; if(vk == 0x28 && s < l->n - 1) s++; else if(vk == 0x26 && s > 0) s--; else if(vk == 0x24) s = 0; else if(vk == 0x23) s = l->n - 1; else if(vk == 0x22) s = s + vis < l->n ? s + vis : l->n - 1; else if(vk == 0x21) s = s - vis > 0 ? s - vis : 0;
         else if(vk == 0x0D && w->id == 0xC0DE){ ctrl_proc(h, WM_LBUTTONDOWN, 0, ((i64)(2 + (l->sel - l->top) * rh) << 16)); return 0; }
         else if(vk == 0x1B && w->id == 0xC0DD){ g_menu_done = 1; destroy(h); return 0; }
+        else if((vk == 0x25 || vk == 0x27) && w->id == 0xC0DD){                                    /* left, right: into a submenu, or the menu bar's next menu */
+          if(vk == 0x27 && l->sel >= 0 && (menus[w->check].it[l->sel].flags & MF_POPUP)) return ctrl_proc(h, WM_LBUTTONDOWN, 0, ((i64)(2 + (l->sel - l->top) * rh) << 16));
+          if(bar_step(vk == 0x25 ? -1 : 1)) destroy(h); return 0; }
+        else if(w->id == 0xC0DD && ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z'))){         /* the underlined letter of an item */
+          const struct menu *mm = &menus[w->check]; for(int i = 0; i < mm->n && i < l->n; i++) if(menu_letter(mm->it[i].text) == vk) return ctrl_proc(h, WM_LBUTTONDOWN, 0, ((i64)(2 + (i - l->top) * rh) << 16));
+          return 0; }
         else if(vk == 0x0D && w->id == 0xC0DD){ ctrl_proc(h, WM_LBUTTONDOWN, 0, ((i64)(2 + (l->sel - l->top) * rh) << 16)); return 0; }
         else if(vk == 0x1B && w->id == 0xC0DE){ struct wnd *cb = &W[w->check]; if(cb->used) cb->userdata = 0; destroy(h); return 0; }
         else return 0;

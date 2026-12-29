@@ -70,6 +70,8 @@ struct wnd {
   u8 alpha;                                                       /* frameless popup whose pixels carry alpha (Firefox menus): blended over what is behind */
   u8 ownpix;                                                      /* pix was allocated for this window (backing store): freed with it */
   u64 icon_s, icon_b;                                             /* WM_SETICON (icons.inc) */
+  i32 erase[4];                                                   /* what BeginPaint has to fill with the background first (WM_ERASEBKGND) */
+  u64 menu; int menu_hot;                                        /* the menu bar (menu.inc), and which of its menus is open (1...) */
   u8 notab, flash, prog_state; u16 prog; u32 *badge;              /* its button in the dock: not wanted, asking to be looked at, a progress bar (0..1000), a small picture on it (16 x 16) */
 };
 static void icon_cleanup(int pid); static u64 set_icon(struct wnd *w,u64 which,u64 h); static const u32 *window_icon(struct wnd *w,int sz); static const u32 *file_icon(const char *path,int index,int sz);
@@ -88,13 +90,21 @@ static struct wnd *get(u64 h){
 }
 static u64 hof(struct wnd *w){ return HW(w-W); }
 static u64 top_visible(void){ for(int i=nz-1;i>=0;i--){ struct wnd *w=get(Z[i]); if(w&&w->visible&&!w->minimized) return Z[i]; } return 0; }
+static u64 g_menu_win;
+/* the window drawn as the active one: the front one, or the one whose menu is open in front of it */
+static int is_active(const struct wnd *w){
+  u64 t=top_visible(); if(t && t==g_menu_win){ t=get(t)->ownerw; while(get(t) && (get(t)->style&WS_CHILD)) t=get(t)->parent; } return get(t)==w;
+}
+static struct { u32 vk, ch; } key_char[MAXPROC];      /* the character of the last key message a program got: a 32-bit program's MSG has no room for it */
 int wm_active(void){ return created; }
 
 /* ---- window classes ---- */
 /* WNDCLASSA and WNDCLASSEXA have the same x64 layout from offset 8 on: proc 8, cbClsExtra 16, cbWndExtra 20, hInstance 24, hIcon 32,
    hCursor 40, hbrBackground 48, menu name 56, class name 64. A class name may also be given as the atom RegisterClass returned. */
 #define MAXCLS 1024                                                 /* per-process classes: every Firefox process registers its own */
-struct cls { char name[64]; u64 proc, inst, icon, cursor, bg64; u32 bg, style; i32 clsextra, wndextra; int used, owner; };
+static u64 load_menu(u64 inst, const char *name); static int menu_syskey(struct wnd *w, u32 ch); static void menubar_open(struct wnd *w, int i); static int menubar_at(struct wnd *w, int mx);
+static void menubar_draw(struct wnd *w, int ox, int oy); static void menus_cleanup(int pid); static void menubar_hover(struct wnd *w, int i);
+struct cls { u64 menu; char menu_name[32];                                 /* lpszMenuName: a number, or a name (then menu points to menu_name) */ char name[64];u64 proc, inst, icon, cursor, bg64; u32 bg, style; i32 clsextra, wndextra; int used, owner; };
 static struct cls classes[MAXCLS];
 static void cpy(char *d, const char *s, int n){ int i=0; for(;s[i]&&i<n-1;i++) d[i]=s[i]; d[i]=0; }
 /* window classes belong to the process that registered them (as on Windows): another process - or a new run of the same program
@@ -112,6 +122,7 @@ static u64 WINAPI w_RegisterClassA(const u8 *wc){
     struct cls *c=&classes[i]; memset(c,0,sizeof *c); c->used=1; c->owner=cur->pid;
     c->style=*(u32*)(wc+4); c->proc=*(u64*)(wc+8); c->clsextra=*(i32*)(wc+16); c->wndextra=*(i32*)(wc+20); c->inst=*(u64*)(wc+24);
     c->icon=*(u64*)(wc+32); c->cursor=*(u64*)(wc+40); c->bg64=*(u64*)(wc+48); c->bg=(u32)c->bg64;
+    c->menu=*(u64*)(wc+56); if(c->menu>=0x10000){ cpy(c->menu_name,(const char*)c->menu,32); c->menu=(u64)c->menu_name; }
     cpy(c->name,n,64); return 0xC000+i;
   }
   win32_set_last_error(8); return 0;
@@ -136,13 +147,15 @@ static void settext(struct wnd *w, const char *s){
 
 /* ---- geometry ---- */
 static int has_frame(struct wnd *w){ return !(w->style&WS_CHILD) && (w->style&WS_CAPTION)==WS_CAPTION && !w->custom_frame; }
+#define MENU_H 20                                                  /* = GetSystemMetrics(SM_CYMENU): programs add it up themselves */
+static int menu_h(struct wnd *w){ return w->menu && has_frame(w)? MENU_H : 0; }
 static void client_size(struct wnd *w, int *cw, int *ch){
-  if(has_frame(w)){ *cw=w->w-2*FRAME; *ch=w->h-FRAME-TITLE_H-FRAME; } else { *cw=w->w; *ch=w->h; }
+  if(has_frame(w)){ *cw=w->w-2*FRAME; *ch=w->h-FRAME-TITLE_H-FRAME-menu_h(w); if(*ch<0) *ch=0; } else { *cw=w->w; *ch=w->h; }
 }
 static void client_origin(struct wnd *w, int *ox, int *oy){        /* absolute screen position of the client area */
   if(w->style&WS_CHILD){
     struct wnd *p=get(w->parent); int px=0, py=0; if(p) client_origin(p,&px,&py); *ox=px+w->x; *oy=py+w->y;
-  } else if(has_frame(w)){ *ox=w->x+FRAME; *oy=w->y+FRAME+TITLE_H; } else { *ox=w->x; *oy=w->y; }
+  } else if(has_frame(w)){ *ox=w->x+FRAME; *oy=w->y+FRAME+TITLE_H+menu_h(w); } else { *ox=w->x; *oy=w->y; }
 }
 static void outer_origin(struct wnd *w, int *ox, int *oy){
   if(has_frame(w)){ *ox=w->x; *oy=w->y; } else client_origin(w,ox,oy);
@@ -201,7 +214,12 @@ static u64 first_edit(u64 parent){
   for(int i=0;i<MAXW;i++) if(W[i].used && W[i].parent==parent && W[i].kind==K_EDIT && (W[i].style&WS_CHILD)) return HW(i);
   return 0;
 }
+static void erase_later(struct wnd *w, const i32 *r){               /* this part (0: everything) gets the class's background at the next BeginPaint */
+  static const i32 all[4]={0,0,32767,32767}; if(!r) r=all; i32 *e=w->erase; if(e[2]<=e[0]){ for(int i=0;i<4;i++) e[i]=r[i]; return; }
+  for(int i=0;i<2;i++){ if(r[i]<e[i]) e[i]=r[i]; if(r[2+i]>e[2+i]) e[2+i]=r[2+i]; }
+}
 static void invalidate(struct wnd *w){                              /* ask the program to repaint (WM_PAINT, coalesced) */
+  if(w->kind==K_APP) erase_later(w,0);
   if(w->kind==K_APP && !w->paint_pending){ w->paint_pending=1; post(hof(w),WM_PAINT,0,0); }
   dirty=1;
 }
@@ -215,6 +233,7 @@ static void on_show_ex(struct wnd *w, int activate){
 static void on_show(struct wnd *w){ on_show_ex(w,1); }
 
 /* ---- default + built-in window procedures ---- */
+static i64 class_erase(struct wnd *w, u64 dc);
 static void destroy(u64 h);
 static void set_max(struct wnd *w, int on, int in_thread); static void minimize(struct wnd *w);
 static i64 def_proc(u64 h, u32 m, u64 wp, i64 lp){
@@ -225,8 +244,12 @@ static i64 def_proc(u64 h, u32 m, u64 wp, i64 lp){
       case 0xF120: if(w->minimized){ w->minimized=0; dirty=1; } else set_max(w,0,1); return 0;   /* SC_RESTORE */
       case 0xF020: minimize(w); return 0;                               /* SC_MINIMIZE */
       case 0xF060: post(h,WM_CLOSE,0,0); return 0;                      /* SC_CLOSE */
+      case 0xF090: menubar_open(w,menubar_at(w,(int)(short)(lp&0xFFFF))); return 0;   /* SC_MOUSEMENU: a click on the menu bar */
+      case 0xF100: menu_syskey(w,(u32)lp); return 0;                    /* SC_KEYMENU */
       } return 0;
-    case 0x83: if(wp && lp && !(w->style&WS_CHILD) && (w->style&WS_CAPTION)==WS_CAPTION){ i32 *r=(i32*)lp; r[0]+=FRAME; r[1]+=FRAME+TITLE_H; r[2]-=FRAME; r[3]-=FRAME; }   /* WM_NCCALCSIZE: our frame */
+    case 0x106: { u64 t=h; while(get(t) && (get(t)->style&WS_CHILD)) t=get(t)->parent;      /* WM_SYSCHAR: Alt and a letter opens that menu of the bar */
+      if(get(t) && menu_h(get(t))) send(t,0x112,0xF100,(i64)(wp&0xFFFF)); return 0; }
+    case 0x83: if(wp && lp && !(w->style&WS_CHILD) && (w->style&WS_CAPTION)==WS_CAPTION){ i32 *r=(i32*)lp; r[0]+=FRAME; r[1]+=FRAME+TITLE_H+(w->menu? MENU_H : 0); r[2]-=FRAME; r[3]-=FRAME; }   /* WM_NCCALCSIZE: our frame */
       return 0;
     case 0x47: { const u8 *wpos=(const u8*)lp; u32 fl= wpos? *(const u32*)(wpos+32) : 0;     /* WM_WINDOWPOSCHANGED: as on Windows, WM_SIZE and WM_MOVE follow */
       if(!(fl&1)){ int a,b; client_size(w,&a,&b); send(h,WM_SIZE,w->maximized? 2 : 0,((i64)b<<16)|(a&0xFFFF)); }
@@ -235,7 +258,7 @@ static i64 def_proc(u64 h, u32 m, u64 wp, i64 lp){
     case 0x80: return (i64)set_icon(w,wp,(u64)lp);                       /* WM_SETICON */
     case 0x7F: return (i64)(wp==1? w->icon_b : w->icon_s);               /* WM_GETICON */
     case WM_NCCREATE: return 1;
-    case WM_ERASEBKGND: return 1;
+    case WM_ERASEBKGND: return class_erase(w,wp);
     case WM_CLOSE: destroy(h); return 0;
     case WM_SETTEXT: settext(w,(const char*)lp); dirty=1; if(wm_trace() && !(w->style&WS_CHILD)) kdbg("  [wm] %p title: %s\n",(void*)h,lp? (const char*)lp : "(null)"); return 1;
     case WM_GETTEXT: { u64 n=wp? (w->tlen<wp-1? w->tlen : wp-1) : 0; if(wp){ memcpy((void*)lp,w->text?w->text:"",n); ((char*)lp)[n]=0; } return n; }
@@ -314,9 +337,9 @@ static void kill_window(int i){                         /* silent removal (owner
   if(W[i].ownpix && W[i].pix){ heap_free(W[i].pix); W[i].pix=0; } heap_free(W[i].badge); W[i].badge=0;
   W[i].used=0; dirty=1;
 }
-static void gdi_cleanup(int pid);
+static void gdi_cleanup(int pid); static i32 WINAPI w_DestroyMenu(u64 h);
 void wm_cleanup(int pid){
-  extern void shellapi_cleanup(int pid); gdi_cleanup(pid); icon_cleanup(pid); shellapi_cleanup(pid);
+  extern void shellapi_cleanup(int pid); gdi_cleanup(pid); icon_cleanup(pid); menus_cleanup(pid); shellapi_cleanup(pid);
   for(int i=0;i<MAXW;i++) if(W[i].used && W[i].owner==pid) kill_window(i);
   for(int i=0;i<MAXCLS;i++) if(classes[i].used && classes[i].owner==pid) classes[i].used=0;   /* its window classes go with it */
   if(!get(g_track_leave)) g_track_leave=0;
@@ -330,6 +353,7 @@ static void destroy(u64 h){
   if(g_focus==h) g_focus=0; if(g_capture==h) g_capture=0; if(g_drag==h) g_drag=0; if(g_track_leave==h) g_track_leave=0;
   for(int i=0;i<nz;i++) if(Z[i]==h){ for(int j=i;j<nz-1;j++) Z[j]=Z[j+1]; nz--; break; }
   if(w->ownpix && w->pix){ heap_free(w->pix); w->pix=0; } heap_free(w->badge); w->badge=0;
+  if(w->menu){ w_DestroyMenu(w->menu); w->menu=0; }                       /* a window's menu bar goes with it */
   w->used=0; dirty=1;
   if(!g_focus && nz) set_focus(top_visible());
 }
@@ -360,6 +384,7 @@ static u64 WINAPI w_CreateWindowExA(u32 ex, const char *cls, const char *name, u
     w->w=(u32)cw==CW_USEDEFAULT? 640 : cw; w->h=(u32)ch==CW_USEDEFAULT? 480 : ch;
   } else { w->x=x; w->y=y; w->w=cw; w->h=ch; }
   settext(w,name?name:"");
+  if(!(style&WS_CHILD) && c) w->menu= menu? menu : c->menu? load_menu(c->inst? c->inst : inst,(const char*)c->menu) : 0;       /* the menu given, or the class's */
   u64 h=hof(w);
   if(!(style&WS_CHILD) && !msgonly) Z[nz++]=h;
   if(wm_trace() && !(style&WS_CHILD)) kdbg("  [wm] CreateWindow %p class %s style %x ex %x at %d,%d %dx%d%s (pid %d)\n",(void*)h,cls,style,ex,w->x,w->y,w->w,w->h,msgonly? " message-only" : "",cur->pid);
@@ -479,7 +504,10 @@ static u64 WINAPI w_LoadCursorA(u64 i, const char *n){ return (!i && (u64)n<0x10
 static u64 WINAPI w_SetCursor(u64 c){ gfx_cursor_shape(c==32649? 1 : 0); return 1; }
 static u64 WINAPI w_SetFocus(u64 h){ u64 o=g_focus; if(get(h)) set_focus(h); return o; }
 static u64 WINAPI w_GetFocus(void){ return g_focus; }
-static i32 WINAPI w_InvalidateRect(u64 h, void *r, i32 e){ (void)r;(void)e; struct wnd *w=get(h); if(w) invalidate(w); else dirty=1; return 1; }
+static i32 WINAPI w_InvalidateRect(u64 h, void *r, i32 e){
+  struct wnd *w=get(h); if(!w){ dirty=1; return 1; } if(w->kind==K_APP && e) erase_later(w,r);
+  i32 k[4]; memcpy(k,w->erase,16); invalidate(w); memcpy(w->erase,k,16); return 1;                 /* (without bErase nothing is wiped) */
+}
 static i32 WINAPI w_UpdateWindow(u64 h){                          /* paint now if a repaint is pending */
   struct wnd *w=get(h); if(w && w->kind==K_APP && w->paint_pending && w->owner==cur->pid){ w->paint_pending=0; send(h,WM_PAINT,0,0); wm_service(); }
   return 1;
@@ -663,7 +691,7 @@ static u32 title_color(struct wnd *w, int *dark){
 static int ncap(struct wnd *w){ return w->kind==K_APP? 3 : w->kind==K_DIALOG? 1 : 2; }
 static int dots_width(struct wnd *w){ return DOT_PITCH*ncap(w)+DOT_EDGE-DOT_PITCH/2+8; }
 static void caption_buttons(struct wnd *w, int ox, int oy){
-  int n=ncap(w); int cy=oy+FRAME+TITLE_H/2; int active=(hof(w)==top_visible());
+  int n=ncap(w); int cy=oy+FRAME+TITLE_H/2; int active=is_active(w);
   for(int k=0;k<n;k++){
     int cx=ox+w->w-FRAME-DOT_EDGE-DOT_PITCH*k;
     int part= k==0? 2 : (w->kind==K_APP? (k==1? 3 : 4) : 4);
@@ -695,7 +723,7 @@ static void draw_wnd_inner(struct wnd *w, int ox, int oy){
   }
   int cx, cy, cw, ch;
   if(has_frame(w)){
-    int active=(hof(w)==top_visible());
+    int active=is_active(w);
     int dk; u32 tbg=title_color(w,&dk);
     gfx_rect(ox,oy,w->w,w->h,dk? 0x2A303C : (active? 0xC3C9D3 : 0xD5D9E0));         /* a thin neutral outline (the shadow marks the active window) */
     u32 bar= dk? tbg : (active? 0xFFFFFF : 0xF4F5F7);
@@ -706,7 +734,7 @@ static void draw_wnd_inner(struct wnd *w, int ox, int oy){
     const char *on=w->kind==K_CONSOLE? "Console" : owner_name(w); int tx=ox+14;
     if(on && on[0]){ wnd_icon(w,ox+12,oy+1+(TITLE_H-16)/2,16,on); tx=ox+36; }
     if(w->text){ int avail=w->w-(tx-ox)-dots_width(w)-12, k=fit(tf,w->text,w->tlen,avail); ui_text(tf,tx,oy+1+(TITLE_H-ui_lineh(tf))/2,w->text,k,dk? (active? 0xF3F4F6 : 0x9CA3AF) : (active? TXT_DARK : TXT_MUTED)); }
-    caption_buttons(w,ox,oy);
+    caption_buttons(w,ox,oy); if(menu_h(w)) menubar_draw(w,ox+FRAME,oy+FRAME+TITLE_H);
   }
   client_origin(w,&cx,&cy); client_size(w,&cw,&ch);
   if(w->kind==K_SURFACE){ gfx_blit_stride(cx,cy,w->pw,w->ph,w->pix,w->stride); return; }
@@ -726,7 +754,7 @@ static void draw_wnd(struct wnd *w, int ox, int oy){
   if(!w->visible) return;
   if(!has_frame(w) || w->kind==K_EDIT || w->kind==K_BUTTON || w->kind==K_STATIC || w->kind==K_CTRL){ draw_wnd_inner(w,ox,oy); return; }
   int R= w->maximized? 0 : 10; u32 sv[4][100];
-  { int active=(hof(w)==top_visible());                                          /* the active window floats higher: a deeper shadow */
+  { int active=is_active(w);                                                     /* the active window floats higher: a deeper shadow */
     if(!w->maximized && look_shadow) gfx_shadow(ox,oy,w->w,w->h,R,active? 30 : 18,active? 120 : 70,active? 10 : 5); }
   int cxs[4]={ox, ox+w->w-R, ox, ox+w->w-R}, cys[4]={oy, oy, oy+w->h-R, oy+w->h-R};
   if(R) for(int k=0;k<4;k++) for(int j=0;j<R;j++) for(int i=0;i<R;i++) sv[k][j*R+i]=gfx_raw_get(cxs[k]+i,cys[k]+j);
@@ -785,18 +813,18 @@ static int sm_th(void){                                            /* tile heigh
   int avail=tb_y()-16-SM_HEAD-SM_FOOT-2*SM_PAD, h=avail/sm_rows(); return h>92? 92 : h<52? 52 : h;
 }
 static int sm_code(int g){ if(demo_open) return g==0? 100 : 200+g-1; return g<nmain? g : 100; }   /* grid position -> item code */
-static int menu_h(void){ return SM_PAD+SM_HEAD+sm_rows()*sm_th()+SM_FOOT; }
+static int start_h(void){ return SM_PAD+SM_HEAD+sm_rows()*sm_th()+SM_FOOT; }
 static int menu_x(void){ return ((int)gfx_w-MW)/2; }
 static int menu_dy; static u32 start_t0;
-static int menu_y(void){ return tb_y()-menu_h()-6+menu_dy; }
+static int menu_y(void){ return tb_y()-start_h()-6+menu_dy; }
 static int sm_power_x(int k){ return menu_x()+MW-SM_PAD-(2-k)*48+4; }        /* the two round power buttons, bottom right */
 static int start_item_at(int mx,int my){
   int x0=menu_x(), y0=menu_y();
-  if(mx<x0||mx>=x0+MW||my<y0||my>=y0+menu_h()) return -1;
+  if(mx<x0||mx>=x0+MW||my<y0||my>=y0+start_h()) return -1;
   int gy=y0+SM_PAD+SM_HEAD, th=sm_th();
   if(my>=gy && my<gy+sm_rows()*th && mx>=x0+SM_PAD && mx<x0+MW-SM_PAD){
     int g=(my-gy)/th*SM_COLS+(mx-x0-SM_PAD)/SM_TW; return g<sm_count()? sm_code(g) : -1; }
-  int fy=y0+menu_h()-SM_FOOT+14;
+  int fy=y0+start_h()-SM_FOOT+14;
   for(int k=0;k<2;k++){ int bx=sm_power_x(k); if(mx>=bx && mx<bx+40 && my>=fy && my<fy+40) return 101+k; }
   return -1;
 }
@@ -927,7 +955,7 @@ static void grid_glyph(int x,int y,int s,u32 bg){ smooth(x,y,s,s,"",bg,0,0,grid_
 static void draw_start_menu(void){
   if(!start_open) return;
   menu_build();
-  int x0=menu_x(), y0=menu_y(), mh=menu_h(), th=sm_th(), n=sm_count();
+  int x0=menu_x(), y0=menu_y(), mh=start_h(), th=sm_th(), n=sm_count();
   gfx_shadow(x0,y0,MW,mh,20,30,120,10); panel(x0,y0,MW,mh,20,175);
   const struct font *hf=ui(FS_BOLD,17), *sf=ui(FS_REGULAR,12), *nf=ui(FS_REGULAR,13);
   const char *title= demo_open? "Demos & tests" : "Programs", *sub= demo_open? "Small programs that show and test what Willows can do" : "Everything installed on this computer";
@@ -1078,7 +1106,7 @@ static void wm_paint(void){
   for(int i=0;i<nz;i++){ struct wnd *w=get(Z[i]); if(w && !w->minimized){ int ox,oy; outer_origin(w,&ox,&oy); draw_wnd(w,ox,oy); } }
   desktop_ctx_draw(0);
   { int p=(int)(ticks-start_t0)*256/200; if(p>256) p=256; if(p<0) p=0; int q=256-p; int ease=256-(int)((long)q*q*q>>16);   /* ease-out cubic */
-    menu_dy= start_open && look_anim?(256-ease)*(menu_h()+16)/256 : 0; }
+    menu_dy= start_open && look_anim?(256-ease)*(start_h()+16)/256 : 0; }
   draw_start_menu(); draw_taskbar(); ti_popups(); draw_tray_popups(); desktop_ctx_draw(1);
   if(off) gfx_present();
 }
@@ -1131,10 +1159,13 @@ void wm_gdi_text(u64 dc,const struct font *f,int x,int y,const char *str,int n,u
   ui_text_to(f,s->pix,s->stride,s->pw,s->ph,x,y,str,n,fg); dirty=1;
 }
 /* StretchDIBits for 32-bit DIBs (top-down if biHeight<0). rop 0x00CC0020 = copy (alpha ignored), 0x00AA0029 = alpha-blend with the source alpha byte. */
+static u32 *dib_unpack(const u8 *bits, const u8 *bmi);
 static i32 WINAPI w_StretchDIBits(u64 dc,int dx,int dy,int dw,int dh,int sx,int sy,int sw,int sh,const u32 *bits,const u8 *bmi,u32 usage,u32 rop){
   (void)usage; struct wnd *t=dc_target(dc);
   if(!t||!bits||!bmi||!dw||!dh||!sw||!sh) return 0;
-  int bw=*(const i32*)(bmi+4), bh=*(const i32*)(bmi+8); int bpp=*(const u16*)(bmi+14); if(bpp!=32) return 0;
+  int bw=*(const i32*)(bmi+4), bh=*(const i32*)(bmi+8); int bpp=*(const u16*)(bmi+14);
+  if(bpp!=32){ u32 *px=dib_unpack((const u8*)bits,bmi); if(!px) return 0; u32 bi[10]={40,(u32)bw,(u32)(bh<0? bh : -bh),1|32u<<16};
+    i32 r=w_StretchDIBits(dc,dx,dy,dw,dh,sx,sy,sw,sh,px,(const u8*)bi,0,rop); heap_free(px); return r; }
   int topdown=bh<0; if(topdown) bh=-bh;
   /* As on Windows (and Wine): the source y is measured from the bottom of the image, for top-down DIBs too; a negative width or
      height mirrors that rectangle (it then spans x+w .. x-1), and the copy is flipped when source and destination signs differ. */
@@ -1162,6 +1193,7 @@ static i32 WINAPI w_StretchDIBits(u64 dc,int dx,int dy,int dw,int dh,int sx,int 
 static u64 WINAPI w_BeginPaint(u64 h, u8 *ps){
   struct wnd *w=get(h); if(!w||!ps) return 0; ensure_backing(w); w->paint_pending=0;
   memset(ps,0,72); *(u64*)ps=w->pix? DCBASE+(w-W) : 0; *(i32*)(ps+12)=0; *(i32*)(ps+16)=0; *(i32*)(ps+20)=w->pw; *(i32*)(ps+24)=w->ph;
+  if(w->pix && w->erase[2]>w->erase[0]){ *(u32*)(ps+8)= send(h,WM_ERASEBKGND,*(u64*)ps,0)==0; if(!get(h)) return 0; memset(w->erase,0,16); }        /* fErase: the program has to do it itself */
   return *(u64*)ps;
 }
 static i32 WINAPI w_EndPaint(u64 h, const u8 *ps){ (void)h;(void)ps; dirty=1; return 1; }
@@ -1203,6 +1235,7 @@ static u64 hit(int mx, int my, int *part, int *lx, int *ly){
       for(int k=0;k<ncap(w);k++){ int dc=ox+w->w-FRAME-DOT_EDGE-DOT_PITCH*k; if(mx>=dc-DOT_PITCH/2 && mx<dc+DOT_PITCH/2){ *part= k==0? 2 : (w->kind==K_APP? (k==1? 3 : 4) : 4); } }
       *lx=mx-ox; *ly=my-oy; return Z[i];
     }
+    if(menu_h(w) && my>=oy+FRAME+TITLE_H && my<oy+FRAME+TITLE_H+MENU_H){ *part=5; *lx=mx-ox; *ly=my-oy; return Z[i]; }      /* 5 the menu bar */
     u64 best=Z[i];
     for(int pass=0;pass<4;pass++){                                    /* deepest child under the pointer */
       u64 found=0;
@@ -1292,7 +1325,7 @@ static void pump_input(void){
     lrb=rb; }
   { int nt=-1; u64 nw=0; int np=0;                                      /* hover state for taskbar and caption buttons */
     if(my>=tb_y()){ nt= in_start_btn(mx,my)? -2 : tb_button_at(mx,my); }
-    else if(!(start_open && start_item_at(mx,my)>=0) && over_tray==T_NONE){ int part=0,ax=0,ay=0; u64 hh=hit(mx,my,&part,&ax,&ay); if(hh && part>=2){ nw=hh; np=part; } }
+    else if(!(start_open && start_item_at(mx,my)>=0) && over_tray==T_NONE){ int part=0,ax=0,ay=0; u64 hh=hit(mx,my,&part,&ax,&ay); if(hh && part>=2){ nw=hh; np=part; if(part==5){ int it=menubar_at(get(hh),mx); np=16+it; menubar_hover(get(hh),it); } } }
     if(nt!=hover_tb || nw!=hover_win || np!=hover_part){ hover_tb=nt; hover_win=nw; hover_part=np; dirty=1; } }
   { static int lmx=-1, lmy=-1; static u64 last_win;                  /* WM_MOUSEMOVE to the window under (or capturing) the pointer */
     if(mx!=lmx||my!=lmy){
@@ -1339,6 +1372,7 @@ static void pump_input(void){
         if(part==2){ if(w->kind==K_CONSOLE) destroy(h); else if(w->kind==K_SURFACE) proc_kill(w->owner); else post(h,WM_CLOSE,0,0); }
         else if(part==3) toggle_max(w);
         else if(part==4) minimize(w);
+        else if(part==5){ int it=menubar_at(w,mx); if(it>=0 && w->menu_hot!=it+1){ if(!get(g_focus)) set_focus(first_edit(h)?:h); post(h,0x112,0xF090,((i64)(my&0xFFFF)<<16)|(mx&0xFFFF)); } }   /* (a click on the open one only closes it) */
         else if(part==1){ if(!w->maximized){ g_drag=h; drag_dx=mx-w->x; drag_dy=my-w->y; } if(w->kind==K_CONSOLE||!first_edit(h)) set_focus(h); }
         else { g_capture=h; post(h,WM_LBUTTONDOWN,1,((i64)ay<<16)|(ax&0xFFFF)); if(w->kind!=K_EDIT && !(w->style&WS_CHILD)) set_focus(first_edit(h)?:h); }
         if(w->kind==K_EDIT) set_focus(h);
@@ -1402,7 +1436,7 @@ static i32 pop_msg_ex(u8 *msg, u64 h, u32 lo, u32 hi, int remove){
       else { for(u32 j=i;j!=p->qt;j=(j-1)&(MSGQ-1)) p->q[j]=p->q[(j-1)&(MSGQ-1)]; p->qt=(p->qt+1)&(MSGQ-1); i=(p->qt-1)&(MSGQ-1); continue; }   /* dropped: rescan */
     }
     if(!msg_matches(&p->q[i],me,h,lo,hi)) continue;
-    struct msg m=p->q[i];
+    struct msg m=p->q[i]; if(m.msg==WM_KEYDOWN || m.msg==0x104){ key_char[p->pid].vk=(u32)m.wp; key_char[p->pid].ch=(u32)((u64)m.lp>>32)&0xFFFF; }
     if(remove){ for(u32 j=i;j!=p->qt;j=(j-1)&(MSGQ-1)) p->q[j]=p->q[(j-1)&(MSGQ-1)]; p->qt=(p->qt+1)&(MSGQ-1);   /* close the gap */
       struct wnd *tw=get(m.hwnd); if(tw){ if(m.msg==WM_PAINT) tw->paint_pending=0; if(m.msg==WM_MOUSEMOVE) tw->mm_pending=0; }
       { static int t=-1; if(t<0){ struct ramfile *f=fs_find("/System/apitrace.cfg"); t= f && !f->isdir; } if(t && m.msg>=0xC000) kdbg("  [msg] got %x hwnd %p (tid %x, pid %d)\n",m.msg,(void*)m.hwnd,me,p->pid); } }
@@ -1433,7 +1467,8 @@ static i32 WINAPI w_PostThreadMessageA(u32 tid, u32 m, u64 wp, i64 lp){
 }
 static i32 WINAPI w_TranslateMessage(const u8 *msg){
   u32 m=*(const u32*)(msg+8);
-  if(m==WM_KEYDOWN || m==0x104){ u64 lp=*(const u64*)(msg+24); u32 ch=(u32)((lp>>32)&0xFFFF); if(ch) post(*(const u64*)msg,m==0x104? 0x106 : WM_CHAR,ch,(i64)(lp&0xFFFFFFFFu)); }   /* WM_SYSCHAR after WM_SYSKEYDOWN */
+  if(m==WM_KEYDOWN || m==0x104){ u64 lp=*(const u64*)(msg+24); u32 ch=(u32)((lp>>32)&0xFFFF); if(cur->img.is32) ch= key_char[cur->pid].vk==(u32)*(const u64*)(msg+16)? key_char[cur->pid].ch : 0;
+    if(ch) post(*(const u64*)msg,m==0x104? 0x106 : WM_CHAR,ch,(i64)(lp&0xFFFFFFFFu)); }   /* WM_SYSCHAR after WM_SYSKEYDOWN */
   return 1;
 }
 static i64 WINAPI w_DispatchMessageA(const u8 *msg){
@@ -1446,10 +1481,12 @@ static i64 WINAPI w_DispatchMessageA(const u8 *msg){
 #include "gdi.inc"
 #include "gdi2.inc"
 #include "icons.inc"
+#include "menu.inc"
 #include "notify.inc"
 const struct export wm_exports[]={
   ICON_EXPORTS
   NOTIFY_EXPORTS
+  MENU_EXPORTS
   GDI_EXPORTS
   GDI2_EXPORTS
   DLG_EXPORTS

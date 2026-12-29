@@ -34,6 +34,7 @@
   Example: `tools/dev/mktest.sh "apitest -v > /Documents/t1.txt" "/Downloads/librewolf/LibreWolf/librewolf.exe"`
 - `datafs.py IMAGE [list | extract DIR | settings | pack DIR]` reads the saved-data area of an image (read-only on `willows.img`; `pack` refuses it). Seed `testdata/` with `datafs.py willows.img extract build/dev/testdata`.
 - `missing.py app.exe [dll ...]` follows a program's whole DLL tree and lists the Windows functions Willows does not provide yet.
+- `mkwow.py` writes `src/wowsig.h`, the list of how 32-bit programs call each Windows function. Run it after adding a function to the kernel: `make -s all && python3 tools/dev/mkwow.py && make -s all`. It needs python-clang and MinGW-w64 for i686 and x86_64, and lists the functions it finds no signature for (add a line to `EXTRA`). `wowtest` in the Terminal checks the result.
 - Debugging in the running system (all output goes to `build/dev/serial.txt`):
   - crash reports name the module and offset (`at xul.dll+353b18`), scan the stack for return addresses, and print Firefox's `gMozCrashReason`;
   - `TRACE=1 mktest.sh ...` records every DLL's Windows calls (and functions found with GetProcAddress); crash reports list the program's last 40;

@@ -27,7 +27,8 @@ have C++ (`src/*.cpp`, include `src/cxx.h`: no exceptions, RTTI or standard libr
 `x86_64-unknown-none`); see [docs/INTERNALS.md](docs/INTERNALS.md#languages-in-the-kernel). Prefer C for small changes to C files;
 use C++ or Rust for new self-contained parts where they make the code simpler or safer (Rust for parsing untrusted data).
 Apps are built as Windows PE files by `tools/buildc.sh` (`-mabi=ms`, a small libc in `apps/shim`, imports declared in
-`apps/winui.h`); `apps/cxxtest.exe` and `apps/shelltest.exe` are built with MinGW-w64.
+`apps/winui.h`); `apps/cxxtest.exe` and `apps/shelltest.exe` are built with MinGW-w64, `apps/wowtest.exe` with the
+i686 one. After adding a Windows function, run `python3 tools/dev/mkwow.py` and build again, or 32-bit programs do not get it.
 
 ## Testing
 `tools/dev/mktest.sh` builds `build/dev/test.img` from the current build plus `build/dev/testdata/` (a folder that mirrors `C:\`),
@@ -35,7 +36,7 @@ with commands that run in a terminal at boot. `tools/dev/drive.py --reuse` boots
 saves screenshots to `build/dev/*.png`; the serial log goes to `build/dev/serial.txt`.
 
 **Run `./TESTS.sh` before calling a change done.** It builds, boots the test disk once and checks the API suites (apitest 43,
-apitest2 33, apitest3 46, cxxtest 8 and shelltest 23 checks), the network, that saved files survive reboots (`fstest`, four boots), that `shutdown` turns the PC off, that registry changes survive a reboot (two boots), the kernel's C++/Rust self-tests (`Languages: C++ ok, Rust ok` in
+apitest2 33, apitest3 46, cxxtest 8, shelltest 23 and, as a 32-bit program, wowtest 57 checks), the network, that saved files survive reboots (`fstest`, four boots), that `shutdown` turns the PC off, that registry changes survive a reboot (two boots), the kernel's C++/Rust self-tests (`Languages: C++ ok, Rust ok` in
 the serial log), sound (Beep, waveOut and PlaySound recorded from an HD Audio card and checked for pitch and length), a UEFI PC
 with only USB input and a USB stick as the disk (`PC=modern`, two boots, one through a hub, and a third with a very slow stick), a laptop with a pretend battery (`tools/dev/battery.asl`) whose keyboard and mouse interrupts are cut off, the tray's panel (Wi-Fi list, brightness, volume), that the desktop goes on under load (`latencytest load`), that 40 programs can run at once (`latencytest programs`), that programs run on 4 and 8 CPU cores (`smptest`, 10 checks, and the API suites) and with the kernel's lock on one core (`cores.cfg`), that files can be read from a slow USB stick and a slow SATA drive while others are being written, that the desktop goes on while a message box and a Save window are open, that settings chosen with the mouse survive a restart, USB drives (`usbtest`: FAT32 and exFAT sticks read, copied from and unchanged afterwards, one pulled out and plugged in again; the reader, `src/rust/src/fat.rs`, on the host), installing on
 a pretend SATA drive and updating it (in VMs of their own beside the other tests), partition tables (`src/rust/src/parts.rs`), shortcuts and icons (`src/rust/src/shell.rs`), a program's tray icon and pinning with the mouse, the USB input parser on the

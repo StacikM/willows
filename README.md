@@ -25,7 +25,7 @@ desktop (taskbar, Start menu, file manager, terminal, text editor, settings) and
 | **SSH** | `ssh user@host` (keys from `ssh -keygen`, passwords, known hosts) and an SSH server (`sshd -password`, then `run sshd`); both work with OpenSSH. |
 | **Sound** | HD Audio sound cards; programs play through waveOut, PlaySound, Beep and WASAPI (LibreWolf's Web Audio plays; its `<audio>`/`<video>` playback still has gaps). |
 | **Exceptions** | Windows structured exception handling: C++ `throw`/`catch` (tested with MinGW-built programs), vectored handlers, unwinding; `__try`/`__except` and MSVC's C++ handler are implemented but not yet tested with real programs. |
-| **Not yet** | Video playback in LibreWolf, 32-bit programs beyond simple ones, Wi-Fi cards other than the Qualcomm QCA9377, WPA3, network cards other than Intel e1000 and Realtek RTL8168, NVMe drives, writing to USB drives, NTFS, microphones, Secure Boot. |
+| **Not yet** | Video playback in LibreWolf, many 32-bit programs (classic ones like Minesweeper run; those that need COM or Microsoft C++ exceptions do not), Wi-Fi cards other than the Qualcomm QCA9377, WPA3, network cards other than Intel e1000 and Realtek RTL8168, NVMe drives, writing to USB drives, NTFS, microphones, Secure Boot. |
 
 How each part works is described in [docs/INTERNALS.md](docs/INTERNALS.md).
 

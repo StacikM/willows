@@ -160,7 +160,7 @@ struct proc {
   char exe[FS_PATH];                                            /* canonical path of the program file (GetModuleFileName), empty for built-in apps */
   u8 con_in;                                                     /* the program reads console input (so the terminal keeps it attached and forwards keys) */
   u64 cr3;                                                       /* its own page tables (mm_space_new), 0: the common ones */
-  u64 wow_rsp; u8 *teb32;                                      /* 32-bit programs: saved 64-bit stack while the program runs, and its 32-bit TEB (FS base) */
+  u8 *teb32, *peb32;                                            /* 32-bit programs: the main thread's 32-bit TEB (FS base) and the 32-bit PEB */
   u8 main_done;                                                 /* the main thread called ExitThread while other threads run on */
   u8 exiting, crashed;                                          /* proc_exit has started; the program crashed (no DllMain detach) */
   int killer;                                                   /* it is ending: only this slot (+1) of its threads may still run; -1: none */
@@ -169,7 +169,7 @@ struct proc {
 /* thread.c: extra threads of a process (the main thread is the proc itself). Same cooperative scheduling as processes. */
 #define MAXTHR 2560                                             /* Firefox: 30 threads in each of its processes, over 100 in the first */
 extern int thr_top;                                             /* threads[thr_top] and later are free: what schedule() need not look at */
-struct thread { int used, pid; u64 rsp; u64 *teb; u8 *stack; u32 tid; u8 done, suspended, zombie; u32 code; u64 fn, arg; u64 apc_fn[8], apc_arg[8]; int napc; char name[32]; };   /* name: SetThreadDescription */
+struct thread { int used, pid; u64 rsp; u64 *teb; u8 *stack; u32 tid; u8 done, suspended, zombie; u32 code; u64 fn, arg; struct apcq { u64 fn[8], arg[8]; int n; } apc; char name[32]; };   /* name: SetThreadDescription */
 extern struct thread threads[MAXTHR]; extern struct thread *cur_thr; extern u64 *cur_teb;   /* cur_thr: 0 while a main thread runs; cur_teb: TEB of the running thread */
 void thread_kill_all(int pid); int kobj_close(u64 h); int kobj_addref(u64 h); int kobj_addref_for(u64 h, int pid); int kobj_close_for(u64 h, int pid); void kobj_proc_exit(int pid); int kobj_is_handle(u64 h); int kobj_signaled(u64 h); u32 thread_cur_tid(void);
 int thread_runnable(int i); void thread_free_zombies(void); u64 thread_main_handle(int pid);/* proc.c: something that can end another thread's wait happened (an event set, WakeByAddress, a message posted...): that thread gets
@@ -181,8 +181,11 @@ extern volatile int debug_dump_request; void debug_dump(void); void thread_note_
 void vmem_cleanup(int pid); int vmem_owns(u64 a); void *vmem_alloc(u64 n); void *vmem_alloc_stack(u64 n); int vmem_grow_stack(u64 addr); void vmem_release(void *p); void *vmem_kbig_alloc(u64 n); void vmem_kbig_free(void *p, u64 n); int vmem_is_kbig(const void *p); u64 vmem_kbig_bytes(void);u64 vmem_committed(void); u64 vmem_reserved(void); u64 vmem_free_pages(void);
 void win32_set_last_error(u32 e); u32 win32_get_last_error(void); u64 *win32_cur_teb(void);
 /* wow.c: 32-bit (PE32) programs in compatibility mode */
-int pe32_load(const void *file, u64 size, struct pe_image *out); void wow_init_proc(struct proc *p, const struct pe_image *img); void wow_load_fs(struct proc *p);
-u64 wow_enter(u64 entry, u64 esp, u64 *save_slot); u32 wow_import(const char *dll, const char *name);
+int pe32_load(const void *file, u64 size, struct pe_image *out, int isdll); void wow_init_proc(struct proc *p, const struct pe_image *img); void wow_load_fs(struct proc *p);
+void wow_main(struct proc *p); u32 wow_import(const char *dll, const char *name, int pid); const char *win32_ordinal(const char *dll, const char *name); u64 pe_soft_unimpl(const char *what);
+void wow_tls_callbacks(u64 list, u64 base, u32 reason); int wow_dll_main(u64 entry, u64 base, u32 reason, u32 reserved); void wow_tls_sync(u64 *teb); u8 *wow_teb(struct proc *p, u8 *t, u32 tid, u64 top, u64 lo);
+extern int pe_bits32;                                              /* the process that DLLs are being loaded for is a 32-bit one: they must be too */
+extern int heap_low;                                               /* heap_alloc: memory for a 32-bit program that is being started */
 /* ipc.c: anonymous and named pipes, file mappings (shared memory) */
 struct ramfile; struct export;
 int pipe_is_handle(u64 h); int pipe_read(u64 h, void *buf, u32 n, u32 *got); int pipe_write(u64 h, const void *buf, u32 n, u32 *wrote); void pipe_close(u64 h); void pipe_addref(u64 h);

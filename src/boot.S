@@ -652,9 +652,9 @@ irq_spurious15_stub:
 
 /* ---------------------------------------------------------------------------------------------------------------
    32-bit (WOW64-style) support. A 32-bit Windows program runs in compatibility mode (CS=0x18) on its own stack below 4 GB.
-   Its imports point at small stubs ("push <index>; jmp wow_common32"). wow_common32 jumps into 64-bit code, wow_thunk64 turns the
-   32-bit stdcall arguments into a Win64 call of the real implementation (wow_table[index]), then returns to 32-bit mode and pops the
-   arguments (stdcall). wow_enter starts the program; when its entry function returns, wow_ret32 brings control back.
+   Its imports point at small stubs ("push <number>; jmp wow_common32"). wow_common32 jumps into 64-bit code, wow_dispatch (wow.c) makes the
+   Win64 call, and the arguments are popped on the way back. wow_call32 is the other direction, for the program's entry point, its window
+   procedures and so on; when that function returns, wow_ret32 brings control back.
    --------------------------------------------------------------------------------------------------------------- */
 .section .text
 .code32
@@ -662,111 +662,141 @@ irq_spurious15_stub:
 wow_common32:
     ljmp $0x08, $wow_thunk64
 .global wow_ret32
-wow_ret32:                          /* the program's entry returned: [esp] = pointer to the saved-rsp slot, eax = exit value */
-    movl (%esp), %ecx
+wow_ret32:                          /* a function that wow_call32 called returned */
     ljmp $0x08, $wow_back64
 .code64
-wow_thunk64:                        /* stack: [esp] = table index (4 bytes), then the 32-bit return address, then the arguments */
-    mov %esp, %esp                  /* zero-extend the 32-bit stack pointer */
-    movl (%rsp), %eax
-    add $4, %rsp
-    mov wow_pos(%rip), %ecx         /* remember the last 32 calls in a ring (shown when the program crashes or hangs) */
-    lea wow_ring(%rip), %r10
-    mov %eax, (%r10,%rcx,4)
-    inc %ecx
-    and $31, %ecx
-    mov %ecx, wow_pos(%rip)
-    shl $4, %rax
-    lea wow_table(%rip), %r11
-    add %rax, %r11
-    push %r12
-    push %r13
-    lea 16(%rsp), %r12              /* r12 -> the 32-bit return address, arguments follow */
-    movl 8(%r11), %r13d             /* number of 32-bit argument slots */
-    mov (%r11), %r10                /* the Win64 function */
-    sub $128, %rsp
-    and $-16, %rsp
-    mov %rsi, 96(%rsp)
-    mov %rdi, 104(%rsp)
-    mov %r10, 112(%rsp)
-    call bkl_enter                  /* (this is the 32-bit programs' gate) */
-    mov 96(%rsp), %rsi
-    mov 104(%rsp), %rdi
-    mov 112(%rsp), %r10
-    movl 4(%r12), %ecx              /* first four arguments in registers, the rest on the stack (zero-extended) */
-    movl 8(%r12), %edx
-    movl 12(%r12), %r8d
-    movl 16(%r12), %r9d
-    movl 20(%r12), %eax
-    mov %rax, 32(%rsp)
-    movl 24(%r12), %eax
-    mov %rax, 40(%rsp)
-    movl 28(%r12), %eax
-    mov %rax, 48(%rsp)
-    movl 32(%r12), %eax
-    mov %rax, 56(%rsp)
-    movl 36(%r12), %eax
-    mov %rax, 64(%rsp)
-    movl 40(%r12), %eax
-    mov %rax, 72(%rsp)
-    movl 44(%r12), %eax
-    mov %rax, 80(%rsp)
-    movl 48(%r12), %eax
-    mov %rax, 88(%rsp)
-    call *%r10
-    mov %rax, (%rsp)
-    mov %rsi, 96(%rsp)              /* esi/edi belong to the 32-bit program, but win32_set_context (System V) is free to clobber them */
-    mov %rdi, 104(%rsp)
-    mov cur(%rip), %rdi             /* the call may have switched processes: reload this process's GS and FS */
-    call win32_set_context
-    xor %edi, %edi
-    call bkl_leave
-    mov 96(%rsp), %rsi
-    mov 104(%rsp), %rdi
-    mov (%rsp), %rax
-    movl (%r12), %ecx               /* 32-bit return address */
-    lea 4(%r12,%r13,4), %rdx        /* esp after the callee pops its arguments (stdcall) */
-    mov -8(%r12), %r10              /* saved r12 */
-    mov -16(%r12), %r11             /* saved r13 */
-    lea -16(%rdx), %rsp             /* free stack below the final esp: build the far-return frame there */
-    mov %rcx, (%rsp)
+wow_thunk64:                        /* stack: [esp] = the entry's number, then the 32-bit return address, then the arguments */
+    mov %esp, %eax                  /* (zero-extends the 32-bit stack pointer) */
+    lea -64(%rax), %rsp
+    and $-16, %rsp                  /* 0..31: struct wow_res; 32, 40: esi and edi, which C code need not keep */
+    mov %rsi, 32(%rsp)
+    mov %rdi, 40(%rsp)
+    mov %rax, %rdi
+    mov %rsp, %rsi
+    cld
+    call wow_dispatch               /* (wow.c) */
+    mov 32(%rsp), %rsi
+    mov 40(%rsp), %rdi
+    mov 16(%rsp), %ecx              /* a float or a double goes back in st0 */
+    test %ecx, %ecx
+    jz 1f
+    cmp $1, %ecx
+    je 2f
+    fldl 8(%rsp)
+    jmp 1f
+2:  flds 8(%rsp)
+1:  mov (%rsp), %eax
+    mov 4(%rsp), %edx
+    mov 20(%rsp), %r8d              /* esp once the arguments are gone, and where to go on */
+    mov 24(%rsp), %r9d
+    lea -16(%r8), %rsp              /* the far-return frame: free stack below the final esp */
+    mov %r9, (%rsp)
     movq $0x18, 8(%rsp)
-    mov %r10, %r12
-    mov %r11, %r13
-    lretq                           /* back to 32-bit mode, eax = result */
-.comm wow_ring, 128, 8
-.comm wow_pos, 4, 4
-.global wow_enter
-wow_enter:                          /* void wow_enter(u64 entry32, u64 esp32, u64 *save_slot): returns the program's eax */
+    lretq                           /* back to 32-bit mode */
+
+/* u64 wow_call64(u64 fn, const u64 *slots, u64 n, u64 *xmm0): a Win64 call; the first four arguments go into both kinds of registers */
+.global wow_call64
+wow_call64:
+    push %rbp
+    mov %rsp, %rbp
+    push %rbx
+    push %r12
+    mov %rcx, %rbx
+    mov %rdi, %r10
+    mov %rdx, %rax
+    cmp $4, %rax
+    jae 1f
+    mov $4, %eax
+1:  inc %rax
+    and $-2, %rax
+    shl $3, %rax
+    sub %rax, %rsp
+2:  test %rdx, %rdx
+    jz 3f
+    dec %rdx
+    mov (%rsi,%rdx,8), %rax
+    mov %rax, (%rsp,%rdx,8)
+    jmp 2b
+3:  mov (%rsp), %rcx
+    mov 8(%rsp), %rdx
+    mov 16(%rsp), %r8
+    mov 24(%rsp), %r9
+    movq %rcx, %xmm0
+    movq %rdx, %xmm1
+    movq %r8, %xmm2
+    movq %r9, %xmm3
+    call *%r10
+    movq %xmm0, (%rbx)
+    lea -16(%rbp), %rsp
+    pop %r12
+    pop %rbx
+    pop %rbp
+    ret
+
+/* u64 wow_call32(u32 fn, const u32 *args, u32 n): 32-bit code, on this very stack. It keeps ebx, so our stack pointer waits there: whether the
+   function removes its arguments (stdcall) or not (cdecl) makes no difference then. */
+.global wow_call32
+wow_call32:
     push %rbx
     push %rbp
     push %r12
     push %r13
     push %r14
     push %r15
-    mov %rsp, (%rdx)
-    mov %esi, %esi
-    lea -8(%rsi), %rsi              /* 32-bit stack: [esp] = wow_ret32, [esp+4] = the save slot */
-    movl $wow_ret32, (%rsi)
-    mov %edx, 4(%rsi)
-    mov $0x20, %ax
-    mov %ax, %fs                    /* FS base = this program's TEB */
-    mov %rsi, %rsp
-    sub $16, %rsp
+    mov %rsp, %rbx
+    mov %edx, %edx
+    lea 0(,%rdx,4), %rax
+    mov %rsp, %rcx
+    sub %rax, %rcx
+    and $-16, %rcx                  /* (the arguments start at a multiple of 16, as newer compilers want it) */
+1:  test %edx, %edx
+    jz 2f
+    dec %edx
+    mov (%rsi,%rdx,4), %eax
+    mov %eax, (%rcx,%rdx,4)
+    jmp 1b
+2:  movl $wow_ret32, -4(%rcx)
+    lea -20(%rcx), %rsp
+    mov %edi, %edi
     mov %rdi, (%rsp)
     movq $0x18, 8(%rsp)
-    xor %eax, %eax
+    xor %ebp, %ebp
+    cld
     lretq
-wow_back64:                         /* entered from wow_ret32 in 64-bit mode: rcx = save slot, eax = result */
-    mov %ecx, %ecx
+wow_back64:
+    mov %ebx, %ebx
+    mov %rbx, %rsp
     mov %eax, %eax
-    mov (%rcx), %rsp
+    shl $32, %rdx
+    or %rdx, %rax
     pop %r15
     pop %r14
     pop %r13
     pop %r12
     pop %rbp
     pop %rbx
+    ret
+
+/* a function of the program, called by the kernel as if it were 64-bit code (r11d: its number in wow.c's cbs[]) */
+.global wow_cb64
+wow_cb64:
+    mov %rcx, 8(%rsp)               /* all arguments in a row, from the caller's home space on */
+    mov %rdx, 16(%rsp)
+    mov %r8, 24(%rsp)
+    mov %r9, 32(%rsp)
+    push %rsi
+    push %rdi
+    sub $40, %rsp
+    movdqu %xmm6, (%rsp)            /* Win64 functions keep these two, 32-bit ones do not */
+    movdqu %xmm7, 16(%rsp)
+    mov %r11d, %edi
+    lea 64(%rsp), %rsi
+    call wow_callback
+    movdqu (%rsp), %xmm6
+    movdqu 16(%rsp), %xmm7
+    add $40, %rsp
+    pop %rdi
+    pop %rsi
     ret
 
 .section .rodata

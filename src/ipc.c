@@ -243,7 +243,7 @@ static u64 map_create(u64 hfile, DWORD prot, DWORD hi, DWORD lo, const char *nam
   int idx=-1; for(int i=0;i<MAXMAP;i++) if(!M[i].used){ idx=i; break; } if(idx<0){ kdbg("  [map!] CreateFileMapping(%u KB): all %d mappings in use (pid %d)\n",(u32)(size>>10),MAXMAP,cur->pid); win32_set_last_error(8); return 0; }
   struct fmap *m=&M[idx]; memset(m,0,sizeof *m);
   int ro=(prot&0xFF)==0x02 || (prot&0xFF)==0x20;                  /* PAGE_READONLY, PAGE_EXECUTE_READ */
-  if(f && f->data && ro && size<=f->size && !(cur && cur->teb32 && (u64)f->data>>32)){ m->base=f->data; m->borrowed=1; }   /* read-only view of a file: its data is in memory already, every process shares it */
+  if(f && f->data && ro && size<=f->size && !(cur && cur->teb32 && (u64)f->data+f->size>A32_HI)){ m->base=f->data; m->borrowed=1; }   /* read-only view of a file: its data is in memory already, every process shares it */
   else { u64 cap=(size+0xFFF)&~0xFFFull; m->base=heap_alloc(cap); if(!m->base){ kdbg("  [map!] CreateFileMapping(%u KB): out of memory (pid %d)\n",(u32)(size>>10),cur->pid); win32_set_last_error(8); return 0; } }
   m->used=1; m->refs=1; m->size=size; m->f=f; m->write=(prot&(0x04|0x08|0x40|0x80))!=0;
   if(name) for(unsigned k=0;name[k]&&k<63;k++) m->name[k]=name[k];

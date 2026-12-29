@@ -177,9 +177,16 @@ without the file it uses one core and leaves the others asleep.
   the current folder and the system folders. Built-in DLLs (`kernel32`, `user32`, `ucrt`, ...) have small real PE images with export
   tables; a real file is used for names the built-ins do not provide (e.g. a bundled `msvcp140.dll`).
 - Unimplemented Windows APIs are reported by name when called; optional ones return a failure instead of stopping the program.
-- 32-bit (PE32) programs run in the CPU's compatibility mode (`src/wow.c`): each import is a stub that switches to 64-bit mode, widens
-  the stdcall arguments and calls the Win64 function. Stage 1: about 80 kernel32/user32 functions; no 32-bit callbacks, C runtime,
-  DLLs or SEH yet. Build a test with `tools/build32.sh prog.c out.exe`.
+- 32-bit (PE32) programs run in the CPU's compatibility mode (`src/wow.c`). Each import is a stub that switches to 64-bit
+  mode; `wow_dispatch` reads the function's signature from `src/wowsig.h`, widens the arguments, converts structures whose layout
+  differs and calls the same function that 64-bit programs use. `tools/dev/mkwow.py` writes `wowsig.h` from the export tables and the
+  Windows headers, so most new functions need nothing by hand; a few (`GetProcAddress`, window procedures, `setjmp`...) are written in `wow.c`.
+  Functions a program hands over (window procedures, thread functions, `qsort`) get a 64-bit stub that switches back (`wow_callback`).
+- 32-bit programs have the C runtime, their own 32-bit DLLs, threads with a 32-bit TEB, and exceptions through the chain at `fs:[0]`
+  (`src/wow32.c`). They run on the first CPU core only. Not there yet: C++ exceptions of Microsoft's compiler (`_CxxThrowException`),
+  COM objects, and `WM_NOTIFY` structures beyond their header. A message's `lParam` has 32 bits there, so `TranslateMessage`
+  remembers the character of the last key (`key_char` in `src/wm.c`). A program can lie below the kernel: ask `IN_KERNEL(address)`.
+- Menu bars, accelerators and the other window functions of older programs are in `src/menu.inc`.
 
 ## Exceptions
 Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/boot.S`):
@@ -331,7 +338,7 @@ ES modules, Web Workers, canvas, media, iframes.
 ## Test programs
 `apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 46
 checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `shelltest` (MinGW-w64 too) checks shortcuts, icons, the
-tray and the taskbar: 23 checks; `shelltest gui` shows them all, to click on. `nettest` checks HTTP, `dlltest`
+tray and the taskbar: 23 checks; `shelltest gui` shows them all, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 57 checks. `nettest` checks HTTP, `dlltest`
 the DLL loader, `jstest "1+2"` QuickJS.
 
 ## Languages in the kernel

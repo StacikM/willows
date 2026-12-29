@@ -270,16 +270,71 @@ static BOOL WINAPI x_GetProcessTimes(HANDLE h, u64 *c, u64 *e, u64 *k, u64 *u){ 
 static u64 WINAPI x_GetCurrentProcessToken(void){ return (u64)-4; }
 static BOOL WINAPI x_OpenProcessToken(HANDLE p, DWORD a, HANDLE *t){ (void)p;(void)a; if(t) *t=0x7001; return 1; }
 static BOOL WINAPI x_GetTokenInformation(HANDLE t, u32 c, void *i, DWORD n, DWORD *r){ (void)t;(void)c; if(r) *r=4; if(n>=4&&i){ *(u32*)i=1; return 1; } last_error=122; return 0; }
-static DWORD WINAPI x_FormatMessageA(DWORD fl, const void *src, DWORD id, DWORD lang, char *b, DWORD n, void *args){
-  (void)src;(void)lang;(void)args; char t[64]; int l=kvsnprintf_s(t,sizeof t,id);
-  if(fl&0x100){ char *p=heap_alloc_prog((u64)l+1); if(!p) return 0; memcpy(p,t,l+1); *(char**)b=p; return (DWORD)l; }   /* the program LocalFree()s it */
-  if((DWORD)l+1>n) return 0; memcpy(b,t,l+1); return (DWORD)l;
+/* FormatMessage: the text of an error, a message from a module's table, or the caller's own text, with %1 ... %99 filled in */
+static const char *sys_message(DWORD id){
+  if((id>>16)==0x8007) id&=0xFFFF;                                            /* HRESULT_FROM_WIN32 */
+  static const struct { DWORD id; const char *t; } m[]={ {0,"The operation completed successfully."}, {1,"Incorrect function."}, {2,"The system cannot find the file specified."}, {3,"The system cannot find the path specified."},
+    {4,"The system cannot open the file."}, {5,"Access is denied."}, {6,"The handle is invalid."}, {8,"Not enough memory resources are available to process this command."}, {11,"An attempt was made to load a program with an incorrect format."},
+    {13,"The data is invalid."}, {14,"Not enough memory resources are available to complete this operation."}, {15,"The system cannot find the drive specified."}, {17,"The system cannot move the file to a different disk drive."},
+    {18,"There are no more files."}, {19,"The media is write protected."}, {21,"The device is not ready."}, {31,"A device attached to the system is not functioning."}, {32,"The process cannot access the file because it is being used by another process."},
+    {33,"The process cannot access the file because another process has locked a portion of the file."}, {38,"Reached the end of the file."}, {50,"The request is not supported."}, {80,"The file exists."}, {87,"The parameter is incorrect."},
+    {109,"The pipe has been ended."}, {110,"The system cannot open the device or file specified."}, {112,"There is not enough space on the disk."}, {120,"This function is not supported on this system."},
+    {122,"The data area passed to a system call is too small."}, {123,"The filename, directory name, or volume label syntax is incorrect."}, {126,"The specified module could not be found."}, {127,"The specified procedure could not be found."},
+    {145,"The directory is not empty."}, {161,"The specified path is invalid."}, {183,"Cannot create a file when that file already exists."}, {193,"%1 is not a valid Win32 application."}, {203,"The system could not find the environment option that was entered."},
+    {206,"The filename or extension is too long."}, {230,"The pipe state is invalid."}, {231,"All pipe instances are busy."}, {232,"The pipe is being closed."}, {233,"No process is on the other end of the pipe."}, {234,"More data is available."},
+    {258,"The wait operation timed out."}, {259,"No more data is available."}, {267,"The directory name is invalid."}, {487,"Attempt to access invalid address."}, {995,"The I/O operation has been aborted because of either a thread exit or an application request."},
+    {996,"Overlapped I/O event is not in a signaled state."}, {997,"Overlapped I/O operation is in progress."}, {998,"Invalid access to memory location."}, {1060,"The specified service does not exist as an installed service."}, {1168,"Element not found."},
+    {1223,"The operation was canceled by the user."}, {1314,"A required privilege is not held by the client."}, {1400,"Invalid window handle."}, {1410,"Class already exists."}, {1411,"Class does not exist."}, {1460,"This operation returned because the timeout period expired."},
+    {1812,"The specified image file did not contain a resource section."}, {1813,"The specified resource type cannot be found in the image file."}, {1814,"The specified resource name cannot be found in the image file."},
+    {10013,"An attempt was made to access a socket in a way forbidden by its access permissions."}, {10035,"A non-blocking socket operation could not be completed immediately."}, {10038,"An operation was attempted on something that is not a socket."},
+    {10048,"Only one usage of each socket address (protocol/network address/port) is normally permitted."}, {10049,"The requested address is not valid in its context."}, {10050,"A socket operation encountered a dead network."},
+    {10051,"A socket operation was attempted to an unreachable network."}, {10053,"An established connection was aborted by the software in your host machine."}, {10054,"An existing connection was forcibly closed by the remote host."},
+    {10056,"A connect request was made on an already connected socket."}, {10057,"A request to send or receive data was disallowed because the socket is not connected."},
+    {10060,"A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond."},
+    {10061,"No connection could be made because the target machine actively refused it."}, {10065,"A socket operation was attempted to an unreachable host."}, {11001,"No such host is known."},
+    {0x80004001u,"Not implemented"}, {0x80004002u,"No such interface supported"}, {0x80004005u,"Unspecified error"}, {0x8000FFFFu,"Catastrophic failure"}, {0x80040154u,"Class not registered"} };
+  for(unsigned i=0;i<sizeof m/sizeof *m;i++) if(m[i].id==id) return m[i].t; return 0;
 }
-static DWORD WINAPI x_FormatMessageW(DWORD fl, const void *src, DWORD id, DWORD lang, u16 *b, DWORD n, void *args){
-  (void)src;(void)lang;(void)args; char t[64]; int l=kvsnprintf_s(t,sizeof t,id);
-  if(fl&0x100){ u16 *p=heap_alloc_prog(((u64)l+1)*2); if(!p) return 0; a2w(t,p,l+1); *(u16**)b=p; return (DWORD)l; }
-  if((DWORD)l+1>n) return 0; a2w(t,b,(int)n); return (DWORD)l;
+static int table_message(const void *mod, DWORD id, u16 *o, int max){          /* the module's message table (resource type 11): blocks { first, last, offset }, entries { u16 length, u16 is-wide, text } */
+  u64 (WINAPI *fr)(u64,u64,u64)=K32("FindResourceW"); DWORD (WINAPI *sr)(u64,u64)=K32("SizeofResource"); u64 r=fr? fr((u64)mod,1,11) : 0; if(!r) return -1;
+  const u8 *p=(const u8*)r; u64 sz=sr? sr((u64)mod,r) : 0; if(sz<4) return -1; u32 nb=*(const u32*)p;
+  for(u32 i=0;i<nb && 16+12ull*i<=sz;i++){ const u32 *b=(const u32*)(p+4+12*i); if(id<b[0] || id>b[1]) continue; u64 at=b[2];
+    for(u32 k=b[0];;k++){ if(at+4>sz) return -1; u16 l=*(const u16*)(p+at), w=*(const u16*)(p+at+2); if(l<4 || at+l>sz) return -1;
+      if(k==id){ int n=0; if(w&1){ const u16 *t=(const u16*)(p+at+4); for(;n<(l-4)/2 && n<max-1 && t[n];n++) o[n]=t[n]; } else { const u8 *t=p+at+4; for(;n<l-4 && n<max-1 && t[n];n++) o[n]=t[n]; } o[n]=0; return n; }
+      at+=l; } }
+  return -1;
 }
+static DWORD format_message(DWORD fl, const void *src, DWORD id, void *b, DWORD n, void *args, int wide){
+  enum { MAX=2048 }; u16 *in=heap_alloc(4*MAX), *o=in+MAX; if(!in){ last_error=8; return 0; } int l=-1; char t[300];
+  if(fl&0x400){ l=0; if(src) for(;l<MAX-1;l++){ u32 c= wide? ((const u16*)src)[l] : ((const u8*)src)[l]; if(!c) break; in[l]=(u16)c; } in[l]=0; }      /* FROM_STRING */
+  else {
+    if(fl&0x800) l=table_message(src,id,in,MAX);                                                                                  /* FROM_HMODULE */
+    if(l<0 && (fl&0x1000)){ const char *m=sys_message(id); if(m) ksnprintf(t,sizeof t,"%s\r\n",m); else { int k=kvsnprintf_s(t,sizeof t-3,id); strcpy_(t+k,"\r\n"); } l=a2w(t,in,MAX); }     /* FROM_SYSTEM (one that is not in the list: at least its number) */
+    if(l<0){ heap_free(in); last_error=317; return 0; } }                                                                         /* ERROR_MR_MID_NOT_FOUND */
+  const u64 *av= args? (fl&0x2000? (const u64*)args : *(const u64**)args) : 0; int k=0, cr=(fl&0xFF)!=0;
+  #define OUT(c) do{ if(k<MAX-1) o[k++]=(u16)(c); }while(0)
+  for(int i=0;i<l;i++){ u32 c=in[i];
+    if(cr && (c=='\r' || c=='\n')){ if(c=='\r' && in[i+1]=='\n') i++; OUT(' '); continue; }                                     /* a width was given: the text's own line ends do not count */
+    if(c!='%'){ OUT(c); continue; } c=in[++i]; if(!c) break;
+    if(c=='0') break; if(fl&0x200 && c>='1' && c<='9'){ OUT('%'); OUT(c); continue; }                                            /* IGNORE_INSERTS */
+    if(c>='1' && c<='9'){
+      u32 a=c-'0'; if(in[i+1]>='0' && in[i+1]<='9') a=10*a+in[++i]-'0'; char f[24]="%"; int fn=1, narrow=!wide;
+      if(in[i+1]=='!'){ i+=2; for(;i<l && in[i]!='!';i++){ u32 q=in[i]; if(q=='w') narrow=0; else if(q=='h') narrow=1; else if(q!='l' && fn<20 && q<0x80) f[fn++]=(char)q; } } if(fn==1) f[fn++]='s';
+      if(!av){ OUT('%'); OUT('0'+a%10); continue; } u64 v=av[a-1]; if(f[fn-1]=='S'){ f[fn-1]='s'; narrow=!narrow; } f[fn]=0;
+      if(f[fn-1]=='s' && fn==2){ if(!v) v= narrow? (u64)"(null)" : (u64)u"(null)"; if(narrow) for(const u8 *s=(const u8*)v;*s;s++) OUT(*s); else for(const u16 *s=(const u16*)v;*s;s++) OUT(*s); continue; }
+      char s[200]; if(f[fn-1]=='s'){ if(!narrow && v) w2a((const u16*)v,s,200); else ksnprintf(s,sizeof s,"%s",v? (const char*)v : "(null)"); ksnprintf(t,sizeof t,f,s); } else ksnprintf(t,sizeof t,f,(DWORD)v);
+      for(const char *q=t;*q;q++) OUT((u8)*q); continue; }
+    if(c=='n'){ OUT('\r'); OUT('\n'); } else if(c=='r') OUT('\r'); else if(c=='t') OUT('\t'); else if(c=='b') OUT(' '); else OUT(c);
+  }
+  #undef OUT
+  o[k]=0; void *d=b; DWORD r=(DWORD)k; u64 w= wide? 2 : 1;
+  if(fl&0x100){ u64 z= (DWORD)k+1>n? (u64)k+1 : n; d=heap_alloc_prog(z*w); if(!d){ heap_free(in); last_error=8; return 0; } *(void**)b=d; }   /* ALLOCATE_BUFFER: the program LocalFree()s it */
+  else if((DWORD)k+1>n){ heap_free(in); last_error=122; return 0; }
+  if(wide) memcpy(d,o,2*(u64)k+2); else for(int i=0;i<=k;i++) ((char*)d)[i]= o[i]<0x100? (char)o[i] : '?';
+  heap_free(in); if(!r) last_error=317; return r;
+}
+static DWORD WINAPI x_FormatMessageA(DWORD fl, const void *src, DWORD id, DWORD lang, char *b, DWORD n, void *args){ (void)lang; return format_message(fl,src,id,b,n,args,0); }
+static DWORD WINAPI x_FormatMessageW(DWORD fl, const void *src, DWORD id, DWORD lang, u16 *b, DWORD n, void *args){ (void)lang; return format_message(fl,src,id,b,n,args,1); }
 
 /* ---- time ---- */
 struct systime { u16 y,mo,dow,d,h,mi,s,ms; };
@@ -366,7 +421,32 @@ static u32 WINAPI x_GetPrivateProfileIntA(const char *s, const char *k, i32 d, c
   const char *p=t; int neg= *p=='-'; if(neg) p++; u32 v=0; if(*p<'0'||*p>'9') return (u32)d;
   for(;*p>='0'&&*p<='9';p++) v=v*10+(u32)(*p-'0'); return neg? (u32)-(i32)v : v;
 }
-static BOOL WINAPI x_WritePrivateProfileStringA(const char *s, const char *k, const char *v, const char *f){ (void)s;(void)k;(void)v;(void)f; return 1; }
+/* key=v in section s of an .ini file; v NULL: the key goes, k NULL: the whole section. The other lines stay as they are. */
+static BOOL WINAPI x_WritePrivateProfileStringA(const char *s, const char *k, const char *v, const char *f){
+  if(!s) return 1;                                                            /* (flushing a cache that is not there) */
+  char path[260]; const char *fp=f? f : "win.ini"; int abs= fp[0]=='\\' || fp[0]=='/' || (fp[0] && fp[1]==':'); ksnprintf(path,sizeof path, abs? "%s" : "/Windows/%s", fp);
+  struct ramfile *r=fs_find(path); if(r && (r->isdir || !fs_load(r))){ last_error=5; return 0; }
+  u64 osz= r? r->size : 0, cap=osz+strlen(s)+(k? strlen(k) : 0)+(v? strlen(v) : 0)+16, n=0; char *b=heap_alloc(cap); if(!b){ last_error=8; return 0; }
+  int in=0, done= !k || !v; u64 tail=0;                                         /* tail: behind the section's last line with something in it, where a new key goes */
+  #define PUT(p,l) do{ memcpy(b+n,p,l); n+=(l); }while(0)
+  #define KEY() do{ PUT(k,strlen(k)); b[n++]='='; PUT(v,strlen(v)); b[n++]='\r'; b[n++]='\n'; }while(0)
+  if(r) for(const char *p=(const char*)r->data, *e=p+osz; p<e; ){
+    const char *q=p; while(q<e && *q!='\n') q++; if(q<e) q++; const char *a=p, *z=q; while(a<z && (*a==' '||*a=='\t')) a++; while(z>a && (z[-1]=='\n'||z[-1]=='\r'||z[-1]==' '||z[-1]=='\t')) z--;
+    int keep=1;
+    if(a<z && *a=='['){ const char *c=a+1; while(c<z && *c!=']') c++;
+      if(in && !done){ u64 rest=n-tail; char *m=heap_alloc(rest+1); if(m){ memcpy(m,b+tail,rest); n=tail; KEY(); PUT(m,rest); heap_free(m); } done=1; }        /* the next section begins: the new key goes before the blank lines */
+      in=ini_eq(a+1,(int)(c-a-1),s); if(in && !k) keep=0; }
+    else if(in && !k) keep=0;
+    else if(in && a<z && *a!=';'){ const char *q2=a; while(q2<z && *q2!='=') q2++; const char *ke=q2; while(ke>a && (ke[-1]==' '||ke[-1]=='\t')) ke--;
+      if(k && ini_eq(a,(int)(ke-a),k)){ keep=0; if(v && !done){ KEY(); done=1; } tail=n; } }
+    if(keep){ PUT(p,(u64)(q-p)); if(a<z) tail=n; if(q==e && q>p && q[-1]!='\n'){ b[n++]='\r'; b[n++]='\n'; tail=n; } }
+    p=q; }
+  if(!done){ if(!in){ b[n++]='['; PUT(s,strlen(s)); b[n++]=']'; b[n++]='\r'; b[n++]='\n'; } else if(tail<n) n=tail; KEY(); }
+  #undef PUT
+  #undef KEY
+  if(!r && !k){ heap_free(b); return 1; }
+  if(!abs) fs_mkdir("/Windows"); r=fs_create(path); BOOL ok= r && fs_append(r,b,n); if(r) fs_commit(r); heap_free(b); if(!ok) last_error=5; return ok;
+}
 static BOOL WINAPI x_GetUserNameW(u16 *b, DWORD *n){ if(*n<5){ *n=5; return 0; } a2w("user",b,(int)*n); *n=5; return 1; }
 /* LsaGetUserName(&user, &domain): two LSA_UNICODE_STRINGs ({u16 len, u16 max, pad, wchar *buf}) the caller releases with LsaFreeMemory */
 static i32 WINAPI x_LsaGetUserName(u8 **user, u8 **domain){

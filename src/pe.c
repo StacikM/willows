@@ -43,7 +43,8 @@ static u64 WINAPI soft_unimpl(const char *what){
      ||has_prefix(what,"CreateNamedPipe")||has_prefix(what,"CreateMailslot")||has_prefix(what,"CreateToolhelp32Snapshot")||has_prefix(what,"CreateConsoleScreenBuffer")) return (u64)-1;
   return 0;
 }
-void *pe_make_soft_stub(const char *name){                 /* one stub per name, kept for good (GetProcAddress may ask again and again) */
+u64 pe_soft_unimpl(const char *what){ return soft_unimpl(what); }
+void *pe_make_soft_stub(const char *name){               /* one stub per name, kept for good (GetProcAddress may ask again and again) */
   static struct { const char *name; void *stub; } made[2048]; static int nmade;
   for(int i = 0; i < nmade; i++) if(!strcmp(made[i].name, name)) return made[i].stub;
   u32 n = strlen(name) + 1; u8 *p = kmalloc(32, 16); char *s = kmalloc(n, 1); if(!p || !s) return NULL; memcpy(s, name, n);
@@ -212,7 +213,9 @@ int pe_load_ex(const void *file, u64 size, struct pe_image *out, int isdll){
   if(dh->lfanew+4+sizeof(struct coff)+sizeof(struct opt64)>size || *(u32*)(f+dh->lfanew)!=0x4550){ kputs("pe: bad PE signature\n"); return -1; }
   const struct coff *c=(void*)(f+dh->lfanew+4);
   const struct opt64 *o=(void*)(c+1);
-  if(c->machine==0x14C){ if(isdll){ kputs("pe: 32-bit DLLs are not supported\n"); return -1; } return pe32_load(file,size,out); }      /* a 32-bit program: wow.c / boot.S run it in compatibility mode */
+  if(isdll && (c->machine==0x14C)!=pe_bits32){ kdbg("  [pe] a %s-bit DLL in a %s-bit program: not loaded\n",pe_bits32? "64" : "32",pe_bits32? "32" : "64"); return -1; }
+  if(!isdll) pe_bits32=c->machine==0x14C;
+  if(c->machine==0x14C) return pe32_load(file,size,out,isdll);            /* a 32-bit program: wow.c / boot.S run it in compatibility mode */
   if(c->machine!=0x8664 || o->magic!=0x20B){ kputs("pe: not an x64 PE32+ executable\n"); return -1; }
   const struct section *sec=(void*)((u8*)o+c->optsz);
 
@@ -306,14 +309,18 @@ int pe_load_ex(const void *file, u64 size, struct pe_image *out, int isdll){
 }
 
 /* ---- 32-bit (PE32) programs: mapped below 4 GB, imports bound to stubs that switch to 64-bit mode (wow.c, boot.S) ---- */
-u32 wow_import(const char *dll, const char *name);
-int pe32_load(const void *file, u64 size, struct pe_image *out){
+static u32 bind32(const char *dll, const u8 *img, u32 thunk, int rva){              /* one import: by ordinal or by name (rva: names are offsets in the image, otherwise addresses) */
+  char ord[12]; const char *fn; if(thunk>>31){ ksnprintf(ord,sizeof ord,"#%u",thunk&0xFFFF); fn=ord; } else fn=(const char*)(rva? img+thunk : (const u8*)(u64)thunk)+2;
+  void *a=dll_import(dll,fn,pe_owner); return a? (u32)(u64)a : wow_import(dll,fn,pe_owner);                 /* (a real file only for DLLs that are not built in) */
+}
+int pe_bits32;
+int pe32_load(const void *file, u64 size, struct pe_image *out, int isdll){
   const u8 *f=file; const struct dos_hdr *dh=file; const struct coff *c=(void*)(f+dh->lfanew+4); const struct opt32 *o=(void*)(c+1);
   if(c->optsz<sizeof(struct opt32)-16*8 || o->magic!=0x10B){ kputs("pe: not a valid 32-bit PE file\n"); return -1; }
   const struct section *sec=(void*)((u8*)o+c->optsz);
   u64 want=o->imagebase, vbase; u8 *img; u64 span=((u64)o->imagesz+4095)&~4095ull; int can_reloc=o->dir[5].rva!=0;
   if((u64)((const u8*)(sec+c->nsec)-f)>size || o->hdrsz>size || o->hdrsz>span){ kputs("pe: bad headers\n"); return -1; }
-  if(want>=WIN_LO && want+span<=WIN_HI && !(want&4095)){                  /* its own address: this process gets page tables of its own (mm.c), already in use here: pe_load's caller goes back */
+  if(!isdll && want>=WIN_LO && want+span<=WIN_HI && !(want&4095)){                /* its own address: this process gets page tables of its own (mm.c), already in use here: pe_load's caller goes back */
     u64 cr3=mm_space_new(pe_owner); if(!cr3 || mm_space_map(pe_owner,want,span)){ mm_space_free(pe_owner); kputs("pe: out of memory\n"); return -1; }
     mm_space_use(cr3); img=(u8*)want; vbase=want;
   } else {
@@ -336,16 +343,20 @@ int pe32_load(const void *file, u64 size, struct pe_image *out){
   if(o->dir[1].rva){
     for(const struct import_desc *d=(void*)(img+o->dir[1].rva); d->name; d++){
       const char *dll=(char*)img+d->name; u32 *lk=(u32*)(img+(d->oft?d->oft:d->ft)), *iat=(u32*)(img+d->ft);
-      for(;*lk;lk++,iat++){
-        char ord[12]; const char *fn;
-        if(*lk>>31){ u32 v=*lk&0xFFFF; int n=0; ord[n++]='#'; char t[6]; int k=0; do{t[k++]='0'+v%10;v/=10;}while(v); while(k) ord[n++]=t[--k]; ord[n]=0; fn=ord; }
-        else fn=(char*)img+(*lk&0x7FFFFFFF)+2;
-        *iat=wow_import(dll,fn);
-      }
+      for(;*lk;lk++,iat++) *iat=bind32(dll,img,*lk,1);
     }
   }
+  if(o->dir[13].rva){                                                    /* delay-load imports: bound now. Old linkers (attrs 0) wrote addresses instead of offsets */
+    struct delay_desc { u32 attrs, name, hmod, iat, int_, bound, unload, ts; };
+    for(const struct delay_desc *d=(void*)(img+o->dir[13].rva); d->name; d++){
+      int rva=d->attrs&1; const u8 *b= rva? img : 0; const char *dll=(const char*)b+d->name; u32 *lk=(u32*)(b+d->int_), *iat=(u32*)(b+d->iat);
+      for(;*lk;lk++,iat++) *iat=bind32(dll,img,*lk,rva);
+    }
+  }
+  memset(out,0,sizeof *out); out->is32=1; out->gui=o->subsys==2; out->size=o->imagesz; out->base=vbase; out->entry= o->entry? vbase+o->entry : 0; out->exp_rva=o->dir[0].rva; out->exp_size=o->dir[0].size;
+  if(o->dir[9].rva){ const u32 *t=(u32*)(img+o->dir[9].rva); out->tls_start=t[0]; out->tls_end=t[1]; out->tls_index=t[2]; out->tls_callbacks=t[3]; out->tls_zero=t[4]; }
+  if(isdll) return 0;
   u64 stk=o->stkres; if(stk<0x100000) stk=0x100000; if(stk>0x1000000) stk=0x1000000; stk=(stk+0xFFFF)&~0xFFFFull;
   u8 *stack=vmem_alloc_stack32(stk); if(!stack){ kputs("pe: no stack memory\n"); return -1; }
-  memset(out,0,sizeof *out); out->is32=1; out->gui=o->subsys==2; out->size=o->imagesz; out->base=vbase; out->entry=vbase+o->entry; out->stack_top=(u64)stack+stk-64; out->stack_lo=(u64)stack;
-  return 0;
+  out->stack_top=(u64)stack+stk-64; out->stack_lo=(u64)stack; return 0;
 }

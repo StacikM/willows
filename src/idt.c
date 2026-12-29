@@ -140,10 +140,38 @@ __attribute__((ms_abi, noreturn)) static void veh_dispatch(u64 *ptrs){
   if(!seh_dispatch_fault(ptrs)) veh_skip_set();                          /* vectored handlers, then the frames' handlers (seh.c); unhandled: fault again, this time for the crash report */
   ctx_restore((void *)ptrs[1]);
 }
+/* what Windows calls a CPU exception; returns the number of parameters in info */
+static u32 fault_code(const struct regs *r, u64 cr2, u32 *code, u64 *info){
+  u32 n=0;
+  switch(r->vec){
+    case 0: *code=0xC0000094; break;                                      /* integer divide by zero */
+    case 3: *code=0x80000003; n=1; break;                                 /* breakpoint */
+    case 4: *code=0xC0000095; break; case 5: *code=0xC000008C; break;
+    case 6: *code=0xC000001D; break;                                      /* illegal instruction */
+    case 14: *code=0xC0000005; n=2; info[0]= (r->err&16)? 8 : (r->err&2)? 1 : 0; info[1]=cr2; break;   /* access violation: read/write/execute + address */
+    case 13: *code=0xC0000005; n=2; info[1]=~0ull; break;
+    case 17: *code=0x80000002; break;                                     /* datatype misalignment */
+    default: *code=0xC00002B4; break;                                     /* multiple floating point faults */
+  }
+  return n;
+}
+/* A fault in 32-bit code: the 32-bit EXCEPTION_RECORD and CONTEXT go on its stack, and it resumes in w32_dispatch(record, context) (wow32.c). */
+static int veh_redirect32(struct regs *r, u64 cr2){
+  extern char w32_dispatch[]; if(r->cs!=0x18 || IN_KERNEL(r->rip)) return 0;
+  u64 top=(u32)r->rsp, here; __asm__ volatile("mov %%rsp,%0":"=r"(here)); if(here<top && top-here<8192) top=here-1024;       /* (as below) */
+  u64 c=(top-64-716)&~15ull, rec=c-96, sp=rec-12; for(u64 p=sp&~0xFFFull; p<r->rsp; p+=4096){ vmem_grow_stack(p); if(!readable(p)) return 0; }
+  memset((void*)rec,0,96+716); u32 *x=(u32*)c, *e=(u32*)rec; u64 info[2]={0,0}; u32 rip=(u32)(r->vec==3? r->rip-1 : r->rip);
+  x[0]=0x1003F; __asm__ volatile("fnsave %0; fwait; frstor %0":"+m"(*(u8 (*)[108])(x+7)));       /* everything */
+  { static u8 fx[512] __attribute__((aligned(16))); __asm__ volatile("fxsave %0":"=m"(fx)); memcpy(x+51,fx,512); }                              /* (fxsave wants an aligned address, which this place in the CONTEXT is not) */
+  x[37]=x[38]=x[50]=0x10; x[36]=0x20; x[39]=(u32)r->rdi; x[40]=(u32)r->rsi; x[41]=(u32)r->rbx; x[42]=(u32)r->rdx; x[43]=(u32)r->rcx; x[44]=(u32)r->rax; x[45]=(u32)r->rbp; x[46]=rip; x[47]=0x18; x[48]=(u32)r->rflags; x[49]=(u32)r->rsp;
+  e[4]=fault_code(r,cr2,&e[0],info); e[3]=rip; e[5]=(u32)info[0]; e[6]=(u32)info[1];
+  u32 *s=(u32*)sp; s[0]=0; s[1]=(u32)rec; s[2]=(u32)c; r->rsp=sp; r->rip=(u64)w32_dispatch; r->rflags&=~0x500ull; return 1;
+}
 static int veh_redirect(struct regs *r, u64 cr2){
   static const u8 ok[32]={[0]=1,[3]=1,[4]=1,[5]=1,[6]=1,[13]=1,[14]=1,[16]=1,[17]=1,[19]=1};
-  if(r->vec>=32 || !ok[r->vec] || cur==&procs[0] || cur->img.is32 || !cur_teb) return 0;
-  if(r->rip<(u64)kernel_text_end) return 0;                               /* inside the kernel (a Windows API): not the program's fault to handle */
+  if(r->vec>=32 || !ok[r->vec] || cur==&procs[0] || !cur_teb) return 0;
+  if(cur->img.is32) return veh_redirect32(r,cr2);
+  if(IN_KERNEL(r->rip) || r->rip<0x10000) return 0;                            /* inside the kernel (a Windows API): not the program's fault to handle */
   if(veh_skip_take()) return 0;                                           /* (every program fault goes to dispatch: its frames may handle it) */
   /* Only page faults run on a stack of their own: for the others, this very function is running just below r->rsp, and has to write below
      itself (1 KB: what it calls). Its frames are gone when the thread resumes. */
@@ -159,17 +187,7 @@ static int veh_redirect(struct regs *r, u64 cr2){
   *(u16 *)(ctx+0x38)=(u16)r->cs; *(u16 *)(ctx+0x42)=(u16)r->ss; *(u32 *)(ctx+0x44)=(u32)r->rflags;
   u64 gp[16]={r->rax,r->rcx,r->rdx,r->rbx,r->rsp,r->rbp,r->rsi,r->rdi,r->r8,r->r9,r->r10,r->r11,r->r12,r->r13,r->r14,r->r15};
   memcpy(ctx+0x78,gp,sizeof gp); *(u64 *)(ctx+0xf8)=rip;
-  u32 code; u32 n=0; u64 info[2]={0,0};
-  switch(r->vec){
-    case 0: code=0xC0000094; break;                                       /* integer divide by zero */
-    case 3: code=0x80000003; n=1; break;                                  /* breakpoint */
-    case 4: code=0xC0000095; break; case 5: code=0xC000008C; break;
-    case 6: code=0xC000001D; break;                                       /* illegal instruction */
-    case 14: code=0xC0000005; n=2; info[0]= (r->err&16)? 8 : (r->err&2)? 1 : 0; info[1]=cr2; break;   /* access violation: read/write/execute + address */
-    case 13: code=0xC0000005; n=2; info[1]=~0ull; break;
-    case 17: code=0x80000002; break;                                      /* datatype misalignment */
-    default: code=0xC00002B4; break;                                      /* multiple floating point faults */
-  }
+  u32 code; u64 info[2]={0,0}; u32 n=fault_code(r,cr2,&code,info);
   *(u32 *)rec=code; *(u64 *)(rec+0x10)=rip; *(u32 *)(rec+0x18)=n; memcpy(rec+0x20,info,sizeof info);
   *(u64 *)sp=0;
   r->rsp=sp; r->rip=(u64)veh_dispatch; r->rcx=(u64)ptrs; r->rflags&=~0x500ull;   /* (DF and TF off, as for any call) */

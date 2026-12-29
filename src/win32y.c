@@ -223,7 +223,7 @@ static DWORD WINAPI y_SearchPathW(const u16 *path, const u16 *file, const u16 *e
     if(r && !r->isdir){ char full[300]; int l=fs_winpath(r->name,full,sizeof full);
       if((DWORD)l+1>n) return (DWORD)l+1;
       a2w(full,buf,(int)n);
-      if(part){ int k=l; while(k>0 && full[k-1]!='\\') k--; if(cur->img.is32) *(u32 *)part=(u32)(u64)(buf+k); else *part=buf+k; }   /* (a 32-bit program's pointer is 4 bytes) */
+      if(part){ int k=l; while(k>0 && full[k-1]!='\\') k--; *part=buf+k; }
       return (DWORD)l; }
     if(abs) break; i=j+1;
   }
@@ -242,6 +242,26 @@ static DWORD WINAPI y_GetPrivateProfileStringW(const u16 *s, const u16 *k, const
   DWORD r=f(s? as : 0, k? ak : 0, def? ad : "", out, n<sizeof out? n : sizeof out, af);
   for(DWORD i=0;i<=r && i<n;i++) buf[i]=(u8)out[i]; return r;
 }
+static u32 WINAPI y_GetPrivateProfileIntW(const u16 *s, const u16 *k, i32 d, const u16 *file){
+  char as[128], ak[128], af[260]; w2a(s,as,128); w2a(k,ak,128); w2a(file,af,260); u32 (WINAPI *f)(const char*,const char*,i32,const char*)=K32("GetPrivateProfileIntA"); return f(s? as : 0,k? ak : 0,d,file? af : 0);
+}
+static BOOL WINAPI y_WritePrivateProfileStringW(const u16 *s, const u16 *k, const u16 *v, const u16 *file){
+  char as[128], ak[128], af[260], av[1024]; w2a(s,as,128); w2a(k,ak,128); w2a(v,av,1024); w2a(file,af,260);
+  BOOL (WINAPI *f)(const char*,const char*,const char*,const char*)=K32("WritePrivateProfileStringA"); return f(s? as : 0,k? ak : 0,v? av : 0,file? af : 0);
+}
+static DWORD WINAPI y_GetProfileStringA(const char *s, const char *k, const char *d, char *b, DWORD n){ DWORD (WINAPI *f)(const char*,const char*,const char*,char*,DWORD,const char*)=K32("GetPrivateProfileStringA"); return f(s,k,d,b,n,0); }
+static u32 WINAPI y_GetProfileIntA(const char *s, const char *k, i32 d){ u32 (WINAPI *f)(const char*,const char*,i32,const char*)=K32("GetPrivateProfileIntA"); return f(s,k,d,0); }
+/* the older form of GetDiskFreeSpaceEx: in clusters of 4 KB (a program that multiplies in 32 bits must not overflow: at most 2 GB, as Windows says to old programs) */
+static BOOL WINAPI y_GetDiskFreeSpaceA(const char *p, DWORD *spc, DWORD *bps, DWORD *fr, DWORD *tot){
+  u64 a=0, t=0; BOOL (WINAPI *f)(const char*,u64*,u64*,u64*)=K32("GetDiskFreeSpaceExA"); if(!f || !f(p,&a,&t,0)) return 0;
+  if(spc) *spc=8; if(bps) *bps=512; a>>=12; t>>=12; if(fr) *fr= a>0xFFFFFFFFull? 0xFFFFFFFFu : (DWORD)a; if(tot) *tot= t>0xFFFFFFFFull? 0xFFFFFFFFu : (DWORD)t; return 1;
+}
+static BOOL WINAPI y_GetDiskFreeSpaceW(const u16 *p, DWORD *a, DWORD *b, DWORD *c, DWORD *d){ char t[260]; w2a(p,t,260); return y_GetDiskFreeSpaceA(p? t : 0,a,b,c,d); }
+static BOOL WINAPI y_GetHandleInformation(HANDLE h, DWORD *fl){ (void)h; if(fl) *fl=0; return 1; }
+static char *WINAPI y_CharPrevA(const char *start, const char *p){ return (char*)(p>start? p-1 : start); }
+static u16 *WINAPI y_CharPrevW(const u16 *start, const u16 *p){ return (u16*)(p>start? p-1 : start); }
+static int WINAPI y_GetLocaleInfoEx(const u16 *name, u32 t, u16 *b, int n){ (void)name; int (WINAPI *f)(u32,u32,u16*,int)=K32("GetLocaleInfoW"); return f(0x409,t,b,n); }
+static void WINAPI y_FreeLibraryAndExitThread(HANDLE h, DWORD code){ extern int dll_freelib(u64 h); dll_freelib(h); ((void (WINAPI*)(DWORD))K32("ExitThread"))(code); }
 static char *WINAPI y_PathCombineA(char *out, const char *a, const char *b){ int n=0; if(a && (!b || y_PathIsRelativeA(b))){ for(;a[n]&&n<259;n++) out[n]=a[n]; } out[n]=0; if(b) y_PathAppendA(out,b); return out; }
 static void WINAPI y_PathStripPathW(u16 *p){ const u16 *f=y_PathFindFileNameW(p); if(f!=p){ int i=0; while((p[i]=f[i])) i++; } }
 static void WINAPI y_PathStripPathA(char *p){ const char *f=y_PathFindFileNameA(p); if(f!=p){ int i=0; while((p[i]=f[i])) i++; } }
@@ -538,6 +558,7 @@ static long WINAPI y_CoCreateInstanceEx(const u8 *c, void *o, DWORD ctx, void *s
 }
 const struct export y_exports[] = {
   YD("kernelbase",PathCchCombineEx), YD("kernelbase",PathCchCombine), YD("kernelbase",PathCchRemoveFileSpec), YD("kernelbase",PathCchAppend), YD("kernelbase",PathCchSkipRoot), YD("kernel32",GetPhysicallyInstalledSystemMemory), YD("kernel32",GetFileInformationByName),
+  Y(GetPrivateProfileIntW), Y(WritePrivateProfileStringW), Y(GetProfileStringA), Y(GetProfileIntA), Y(GetDiskFreeSpaceA), Y(GetDiskFreeSpaceW), Y(GetHandleInformation), YD("user32",CharPrevA), YD("user32",CharPrevW), Y(GetLocaleInfoEx), Y(FreeLibraryAndExitThread),
   YD("kernel32",SearchPathW), YD("kernel32",GetBinaryTypeW), YD("kernel32",GetPrivateProfileStringW),
   YD("combase",WindowsCreateString), YD("combase",WindowsCreateStringReference), YD("combase",WindowsDeleteString), YD("combase",WindowsGetStringRawBuffer),
   YD("combase",WindowsGetStringLen), YD("combase",WindowsIsStringEmpty), YD("combase",WindowsDuplicateString), YD("combase",RoInitialize), YD("combase",RoUninitialize),

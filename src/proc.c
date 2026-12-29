@@ -60,7 +60,7 @@ void kernel_alive(void){ alive_t=ticks; }
 void freeze_watch(int on){ alive_t=ticks; watching=on; }                /* on once the desktop runs, off while turning off */
 static void freeze_check(const u64 *fr){                                 /* fr: irq0_stub's saved registers: rbp r11 r10 r9 r8 rdi rsi rdx rcx rax, rip cs rflags rsp */
   static u32 said; u32 stuck=ticks-alive_t; if(!watching || !cur || stuck<5000) return;
-  int prog= cur!=&procs[0], user= fr[11]!=0x08;                          /* (user: 32-bit code, which is not preempted either) */
+  int prog= cur!=&procs[0], user= fr[11]!=0x08;                          /* (user: 32-bit code) */
   if(said!=alive_t){ said=alive_t; kdbg("  [freeze] nothing else has run for 5 s: %s is at %s%p%s%s\n",prog? cur->name : "the kernel itself",user? "" : "k",(void*)fr[10],disk_doing? ", waiting for the disk: " : "",disk_doing? disk_doing : ""); }
   if(user || stuck<FREEZE_MS) return;
   static struct panic_regs r; r.rip=fr[10]; r.rsp=fr[13]; r.rbp=fr[0];
@@ -83,7 +83,7 @@ void stall_check(void){
   static u32 seen, said, min_t, min_n, min_ms; u32 gap=ticks-seen;
   if(seen && gap>1000){ min_n++; min_ms+=gap;
     if(said<60){ said++; kdbg("  [stall] the desktop stood still for %u ms, until %u s after boot: waiting for the disk %u ms; longest without a switch %u ms (%s at %s%p); CPU:",
-        gap,ticks/1000,st.disk,st.hold,st.who? procs[st.who].name : "the desktop",st.rip<(u64)kernel_text_end? "k" : "",(void*)st.rip);
+        gap,ticks/1000,st.disk,st.hold,st.who? procs[st.who].name : "the desktop",IN_KERNEL(st.rip)? "k" : "",(void*)st.rip);
       for(int k=0;k<3;k++){ int b=0; for(int i=1;i<MAXPROC;i++) if(st.ms[i]>st.ms[b]) b=i; if(!st.ms[b]) break; kdbg(" %s (%d) %u ms",b? procs[b].name : "desktop",b,st.ms[b]); st.ms[b]=0; }
       kdbg("\n"); } }
   if((u32)(ticks-min_t)>=60000){ if(min_n) kdbg("  [stall] in the last minute: %u times, %u ms in all (%u s after boot)\n",min_n,min_ms,ticks/1000); min_t=ticks; min_n=min_ms=0; }
@@ -96,8 +96,8 @@ static int slot_runnable(int q){
 }
 int preempts(u64 rip, u64 cs){                                       /* (without the lock: only looks) */
   struct sched *s=mine();
-  if(cs!=0x08 || s->slot<=0) return 0;                              /* 64-bit code of a program (not WOW's 32-bit mode, not the kernel's own loop) */
-  if(rip<(u64)kernel_text_end){ if(smp_on && preempts(~0ull,cs)){ s->late=1; bkl_work=1; } return 0; }      /* inside the kernel: when its call ends (gate_work) */
+  if((cs!=0x08 && cs!=0x18) || s->slot<=0) return 0;               /* a program's code, 64-bit or 32-bit (not the kernel's own loop) */
+  if(IN_KERNEL(rip)){ if(smp_on && preempts(~0ull,cs)){ s->late=1; bkl_work=1; } return 0; }      /* inside the kernel: when its call ends (gate_work) */
   return (u32)(ticks-s->slice_t0)>=SLICE_MS || (wake_pending && s==&scs[ticks%(u32)ncpu]) || !slot_runnable(s->slot);      /* (woken threads: the cores take turns in looking for them, so that nobody's slices are always cut short) */
 }
 /* Every tick, still on the interrupt stack: is there something for timer_preempt to do? It runs on the thread's own stack, as it may
@@ -116,7 +116,7 @@ void timer_preempt(u64 rip, u64 cs, const u64 *frame){
 /* A program's call into the kernel ends, and bkl_work is set (gate_leave in boot.S). A thread that makes one call after the other, or waits for the lock
    most of the time, is hardly ever met in its own code by the timer: it would keep its core forever. */
 void gate_work(void){
-  struct sched *s=mine(); if(s->late && s->slot>0 && !procs[slot_pid(s->slot)].img.is32) schedule();
+  struct sched *s=mine(); if(s->late && s->slot>0) schedule();
   bkl_unlock();
 }
 int sched_late(void){ for(int i=0;i<ncpu;i++) if(scs[i].late) return 1; return 0; }
@@ -208,7 +208,7 @@ void idle_wait(void){
 void proc_main(void){
   struct proc *p=cur;
   dll_init_owner(p->pid);
-  if(p->img.is32){ u32 code=(u32)PROG(~0ull,wow_enter(p->img.entry,p->img.stack_top&~15ull,&p->wow_rsp)); proc_exit((int)code); }      /* a 32-bit program: run in compatibility mode */
+  if(p->img.is32) wow_main(p);                                             /* a 32-bit program: run in compatibility mode (wow.c) */
   win32_run_tls_callbacks(p);
   int code=PROG(p->img.entry,((int (WINAPI*)(void))p->img.entry)());
   proc_exit(code);

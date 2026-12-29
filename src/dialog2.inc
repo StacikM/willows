@@ -19,7 +19,7 @@ struct rsrc_ent { u32 name, off; };
 static const u8 *res_base(u64 hmod, u32 *rva, u32 *size){
   u64 base = hmod && hmod < 0x7FF000000000ull ? hmod : cur->imagebase; const u8 *img = (const u8 *)base;
   if(img[0] != 'M' || img[1] != 'Z') return 0; u32 nt = *(const u32 *)(img + 0x3C); const u8 *opt = img + nt + 24;
-  const u32 *dd = (const u32 *)(opt + 112); *rva = dd[4]; *size = dd[5]; return *rva ? img : 0;
+  const u32 *dd = (const u32 *)(opt + (*(const u16 *)opt == 0x20B ? 112 : 96)); *rva = dd[4]; *size = dd[5]; return *rva ? img : 0;
 }
 static int res_name_eq(const u8 *rs, u32 rlen, u32 nameoff, const u16 *wname){
   u32 o = nameoff & 0x7FFFFFFF; if(o + 2 > rlen) return 0; const u16 *p = (const u16 *)(rs + o); u32 n = p[0]; if(o + 2 + 2 * n > rlen) return 0; p++;
@@ -143,7 +143,6 @@ static const u8 *read_szord(const u8 *p, char *out, int max, u32 *ord){        /
 }
 static void dialog_children_layout(u64 dlg){ (void)dlg; }
 static u64 build_dialog(const u8 *t, u64 owner_hwnd, u64 dlgproc, i64 lparam, int modal){
-  (void)owner_hwnd;
   const u8 *base = t; const u8 *p = t; u32 style, ex; int cdit, dx, dy, dcx, dcy; int ext = 0;
   if(*(const u16 *)(p + 2) == 0xFFFF && *(const u16 *)p == 1){ ext = 1; style = *(const u32 *)(p + 12); ex = *(const u32 *)(p + 8); cdit = *(const u16 *)(p + 16); p += 18; }
   else { style = *(const u32 *)p; ex = *(const u32 *)(p + 4); cdit = *(const u16 *)(p + 8); p += 10; }
@@ -156,7 +155,7 @@ static u64 build_dialog(const u8 *t, u64 owner_hwnd, u64 dlgproc, i64 lparam, in
   int idx = -1; for(int i = 0; i < MAXW; i++) if(!W[i].used){ idx = i; break; } if(idx < 0) return 0;
   struct wnd *w = &W[idx]; memset(w, 0, sizeof *w); w->used = 1; w->owner = cur->pid; w->tid = thread_cur_tid(); w->kind = K_DIALOG; w->proc = B_DIALOG; w->style = WS_CAPTION | WS_VISIBLE; w->seq = ++g_seq;
   w->w = cw + 2 * FRAME; w->h = ch + FRAME + TITLE_H + FRAME; w->x = ((int)gfx_w - w->w) / 2 + 12 * nz; w->y = ((int)gfx_h - TB_H - w->h) / 2 - 10 + 12 * nz; if(w->x < 0) w->x = 0; if(w->y < 0) w->y = 0;
-  settext(w, title); w->userdata = dlgproc;
+  settext(w, title); w->userdata = dlgproc; { u64 o = owner_hwnd; while(get(o) && (get(o)->style & WS_CHILD)) o = get(o)->parent; if(get(o) && get(o) != w) w->ownerw = o; }   /* stays above its owner and gets no icon of its own in the dock */
   struct dlgst *d = kmalloc(sizeof *d, 16); d->modal = modal; d->defid = 1; w->ext = d; u64 h = hof(w);
   u64 firstfocus = 0;
   for(int i = 0; i < cdit; i++){
@@ -294,6 +293,7 @@ static i32 WINAPI w_MessageBeep(u32 t){ (void)t; return 1; }
 /* ---- wide-string window functions (strings are narrowed; windows are ASCII internally) ---- */
 static u64 WINAPI w_RegisterClassW(const u8 *wcw){
   u8 wc[80]; memcpy(wc, wcw, 80); const u16 *nm = *(const u16 **)(wc + 64); char a[64];
+  char mn[32]; const u16 *m = *(const u16 **)(wc + 56); if((u64)m >= 0x10000){ wd_to_a(m, mn, sizeof mn); *(const char **)(wc + 56) = mn; }
   if((u64)nm < 0x10000) return 0; wd_to_a(nm, a, sizeof a); *(const char **)(wc + 64) = a; return w_RegisterClassA(wc);   /* the name is copied into the class */
 }
 static const char *class_arg(const u16 *n, char *buf, int max){ if((u64)n < 0x10000) return (const char *)n; wd_to_a(n, buf, max); return buf; }   /* atoms pass through */

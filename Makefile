@@ -43,6 +43,10 @@ APPS    = apps/hello32.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe 
 ifneq ($(shell command -v x86_64-w64-mingw32-g++ 2>/dev/null),)
 APPS   += apps/cxxtest.exe apps/shelltest.exe
 endif
+# wowtest: a 32-bit program (and wowdll, a 32-bit DLL) that checks src/wow.c, with the i686 MinGW-w64
+ifneq ($(shell command -v i686-w64-mingw32-g++ 2>/dev/null),)
+APPS   += apps/wowtest.exe apps/wowdll.dll
+endif
 
 all: kernel.elf files/System/kernel.sym $(APPS)
 kernel.elf: $(OBJ) linker.ld
@@ -70,6 +74,11 @@ src/usb.o src/hid.o: src/hid.h
 # the TLS/HTTP glue and the Wi-Fi password code talk to BearSSL, so they need its headers
 src/tls.o src/inet.o src/wpa.o: src/%.o: src/%.c src/kernel.h
 	$(CC) $(CFLAGS) -isystem $(shell gcc -print-file-name=include) -Ithird_party/shim -Ithird_party/bearssl/inc -c $< -o $@
+src/wow.o: src/wowsig.h
+src/wow.o: CFLAGS += -fno-strict-aliasing
+# 32-bit code inside the 64-bit kernel: compiled for i386, then assembled into a 64-bit object file
+src/wow32.o: src/wow32.c
+	(echo .code32; $(CC) -m32 -march=i686 -ffreestanding -fno-pie -fno-pic -fno-stack-protector -fcf-protection=none -fno-asynchronous-unwind-tables -mno-sse -mno-mmx -fno-strict-aliasing -O2 -Wall -Wextra -nostdinc -fno-builtin -S $< -o -) | $(CC) -m64 -x assembler -c - -o $@
 src/boot.o: src/boot.S
 	$(CC) -m64 -c $< -o $@
 apps/%.o: apps/%.c apps/win.h
@@ -95,6 +104,10 @@ apps/shelltest.exe: apps/shelltest.cpp apps/shelltest.rc apps/shelltest.ico
 	x86_64-w64-mingw32-g++ -O2 -static -s -o $@ $< build/shelltest-res.o -lole32 -lshell32 -luuid -lgdi32 -lpropsys
 
 # 32-bit (PE32) programs, run by Willows in compatibility mode
+apps/wowtest.exe: apps/wowtest.cpp
+	i686-w64-mingw32-g++ -O2 -static -s -o $@ $< -lws2_32 -lgdi32
+apps/wowdll.dll: apps/wowdll.c
+	i686-w64-mingw32-gcc -O2 -static -shared -s -Wl,--kill-at -o $@ $<
 apps/hello32.exe: apps/hello32.c tools/build32.sh tools/mkpe32.py
 	./tools/build32.sh $< $@
 

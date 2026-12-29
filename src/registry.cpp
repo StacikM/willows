@@ -49,6 +49,7 @@ public:
 
   /* ---- handles and paths ---- */
   int key_of(HANDLE h){
+    if((h >> 31) == 0x1FFFFFFFFull) h &= 0xFFFFFFFFull;                   /* the headers define HKEY_CURRENT_USER and the others as (LONG)0x80000001, sign-extended to 64 bits */
     if(h >= 0x80000000ull && h <= 0x80000005ull){ int i = (int)(h & 7); return i == 4 ? -1 : i; }
     if(h >= HK_BASE && h < HK_BASE + MAXK){ int i = (int)(h - HK_BASE); return K[i].used ? i : -1; }
     return -1;

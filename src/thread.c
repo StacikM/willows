@@ -158,16 +158,18 @@ static int sig(HANDLE h, int consume){
 int kobj_signaled(u64 h){ return sig(h,1)==1; }
 
 /* ================= APCs ================= */
+static struct apcq main_apc[MAXPROC];                                     /* those of each process's main thread, which has no struct thread */
 static int run_apcs(void){
-  struct thread *t=cur_thr; if(!t || !t->napc) return 0;
-  while(t->napc){ u64 f=t->apc_fn[0], a=t->apc_arg[0]; t->napc--; for(int i=0;i<t->napc;i++){ t->apc_fn[i]=t->apc_fn[i+1]; t->apc_arg[i]=t->apc_arg[i+1]; } PROGV(f,((void (WINAPI_*)(u64))f)(a)); }
+  struct apcq *q= cur_thr? &cur_thr->apc : &main_apc[cur->pid]; if(!q->n) return 0;
+  while(q->n){ u64 f=q->fn[0], a=q->arg[0]; q->n--; for(int i=0;i<q->n;i++){ q->fn[i]=q->fn[i+1]; q->arg[i]=q->arg[i+1]; } PROGV(f,((void (WINAPI_*)(u64))f)(a)); }
   return 1;
 }
 static DWORD WINAPI_ t_QueueUserAPC(u64 fn, HANDLE h, u64 arg){
-  struct kobj *o=ko_get(h); struct thread *t=0;
-  if(h==(HANDLE)-2) t=cur_thr; else if(o && o->kind==KO_THREAD && o->thr>=0 && o->thr<MAXTHR) t=&threads[o->thr];
-  if(!t || t->napc>=8){ set_err(6); return 0; }
-  t->apc_fn[t->napc]=fn; t->apc_arg[t->napc]=arg; t->napc++; return 1;
+  struct kobj *o= h==(HANDLE)-2? 0 : ko_get(h); struct apcq *q=0;
+  if(h==(HANDLE)-2) q= cur_thr? &cur_thr->apc : &main_apc[cur->pid];
+  else if(o && o->kind==KO_THREAD && o->thr>=0) q= o->thr<MAXTHR? &threads[o->thr].apc : &main_apc[o->thr-MAXTHR];
+  if(!q){ set_err(6); return 0; } if(q->n>=8){ set_err(8); return 0; }
+  q->fn[q->n]=fn; q->arg[q->n]=arg; q->n++; return 1;
 }
 
 /* ================= waiting ================= */
@@ -419,7 +421,7 @@ static u64 *tls_slot(u64 *teb, DWORD i){                         /* 64 slots in 
 }
 static u8 tls_ex_used[MAXPROC][128];                              /* bitmap of the expansion slots per process */
 static char main_name[MAXPROC][32];
-void thread_proc_reset(int pid){ memset(tls_ex_used[pid],0,sizeof tls_ex_used[pid]); main_name[pid][0]=0; }   /* a new process in this slot */
+void thread_proc_reset(int pid){ main_apc[pid].n=0;memset(tls_ex_used[pid],0,sizeof tls_ex_used[pid]); main_name[pid][0]=0; }   /* a new process in this slot */
 static void each_teb(int pid, void (*f)(u64 *teb, u64 a, u64 b), u64 a, u64 b){
   if(procs[pid].teb) f(procs[pid].teb,a,b);
   for(int i=0;i<MAXTHR;i++) if(threads[i].used && !threads[i].zombie && threads[i].pid==pid) f(threads[i].teb,a,b);
@@ -498,16 +500,17 @@ static HANDLE create_thread(u64 stk, u64 fn, u64 arg, DWORD fl, DWORD *tid){
   thread_free_zombies();
   int idx=-1; for(int i=0;i<MAXTHR;i++) if(!threads[i].used){ idx=i; break; }
   if(idx<0 || !cur || cur==&procs[0]){ kdbg("  [thread] cannot create a thread (table full)\n"); set_err(8); return 0; }
-  if(cur->img.is32){ kdbg("  [thread] threads in 32-bit programs are not supported yet\n"); set_err(50); return 0; }
+  int w32=cur->img.is32;                                           /* (a 32-bit program's thread: its stack and both TEBs where it can reach them) */
   u64 sz= stk? stk : 0x100000; if(sz<0x40000) sz=0x40000; if(sz>0x800000) sz=0x800000; sz=(sz+0xFFFF)&~0xFFFFull;
-  u8 *stack=vmem_alloc_stack(sz); u64 *teb=vmem_alloc(0x2000);       /* the stack grows on demand */
+  u8 *stack= w32? vmem_alloc_stack32(sz) : vmem_alloc_stack(sz); u64 *teb= w32? vmem_alloc32(0x3000) : vmem_alloc(0x2000);      /* the stack grows on demand */
   if(!stack || !teb){ extern int vmem_nregions(void); int live=0; for(int i=0;i<MAXTHR;i++) if(threads[i].used) live++;
     kdbg("  [thread] cannot create a thread: out of memory (%s failed, stack %u KB; %d regions, %u MB reserved, %u MB committed; %d threads in use)\n",
       !stack? "stack" : "TEB",(u32)(sz>>10),vmem_nregions(),(u32)(vmem_reserved()>>20),(u32)(vmem_committed()>>20),live); if(stack) vmem_release(stack); if(teb) vmem_release(teb); set_err(8); return 0; }
   struct thread *t=&threads[idx]; memset(t,0,sizeof *t); if(idx>=thr_top) thr_top=idx+1;
   t->used=1; t->pid=cur->pid; t->stack=stack; t->teb=teb; t->tid=next_tid; next_tid+=4; t->fn=fn; t->arg=arg; t->suspended=(fl&4)!=0;
   teb[0]=~0ull; teb[1]=(u64)stack+sz; teb[2]=(u64)stack; teb[0x30/8]=(u64)teb; teb[0x40/8]=cur->pid; teb[0x48/8]=t->tid; teb[0x60/8]=(u64)cur->peb;
-  tls_init_thread(teb,cur->pid);
+  if(w32) teb[0]=(u64)wow_teb(cur,(u8*)teb+0x2000,t->tid,(u64)stack+sz,(u64)stack);
+  tls_init_thread(teb,cur->pid); if(w32) wow_tls_sync(teb);
   u64 *sp=(u64*)(((u64)stack+sz-64)&~15ull); sp-=8;               /* the same initial frame as a new process (see spawn_core) */
   for(int k=0;k<6;k++) sp[k]=0; sp[6]=(u64)thread_start;
   sp-=20; for(int k=0;k<20;k++) sp[k]=0;

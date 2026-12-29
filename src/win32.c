@@ -55,9 +55,10 @@ void win32_init_proc(struct proc *p, const struct pe_image *img, const char *nam
     *(u64*)(pp+0x80)=(u64)env;                                                                         /* Environment */
     peb[0x20/8]=(u64)pp;
   }
+  heap_low=img->is32;
   {                                                                          /* implicit TLS (__declspec(thread)): the program's block is index 0, DLLs follow */
     u64 *arr=heap_alloc_for(p->pid,64*8); teb[0x58/8]=(u64)arr;          /* freed with the process */
-    if(img->tls_end>img->tls_start || img->tls_index){
+    if(!img->is32 && (img->tls_end>img->tls_start || img->tls_index)){        /* (a 32-bit program's image may be in page tables of its own: wow_init_proc) */
       u64 raw=img->tls_end-img->tls_start, total=raw+img->tls_zero;
       u8 *blk=heap_alloc_for64(p->pid,total+16); if(blk && raw) memcpy(blk,(void*)img->tls_start,raw);
       arr[0]=(u64)blk; if(img->tls_index) *(u32*)img->tls_index=0;
@@ -65,6 +66,7 @@ void win32_init_proc(struct proc *p, const struct pe_image *img, const char *nam
     dll_tls_fill(p->pid,arr);
   }
   if(img->is32) wow_init_proc(p,img);                                          /* a 32-bit program also needs its 32-bit TEB/PEB (FS) */
+  heap_low=0;
 }
 void win32_set_context(struct proc *p){            /* GS base = the running thread's TEB (FS = the 32-bit TEB of a 32-bit program) */
   u64 b=cur_teb? (u64)cur_teb : 0;
@@ -599,12 +601,13 @@ static const char *ordinal_name(const char *dll, int ord){
   if(!strcmp(k,"oleaut32")){ for(unsigned j=0;j<sizeof ole/sizeof *ole;j++) if(ole[j].o==ord) return ole[j].n; }
   return 0;
 }
+const char *win32_ordinal(const char *dll, const char *name){ int o=0; for(const char *p=name+1;*p>='0'&&*p<='9';p++) o=o*10+(*p-'0'); return ordinal_name(dll,o); }      /* "#17" -> its name, 0: unknown */
 void *win32_resolve(const char *dll, const char *name){
   if(cur && cur->pid>=0 && cur->pid<MAXPROC && (!strcmp(name,"_acmdln") || !strcmp(name,"_wcmdln"))){   /* msvcrt data: char *_acmdln, the command line (regedit) */
     static char *acmdln_[MAXPROC]; static u16 *wcmdln_[MAXPROC]; int p=cur->pid;           /* per process: imports are bound while the program loads */
     acmdln_[p]=g_cmdline; wcmdln_[p]=g_cmdline_w; return name[1]=='a'? (void *)&acmdln_[p] : (void *)&wcmdln_[p];
   }
-  if(name[0]=='#'){ int o=0; for(const char *p=name+1;*p>='0'&&*p<='9';p++) o=o*10+(*p-'0'); const char *n=ordinal_name(dll,o); if(n) name=n; }
+  if(name[0]=='#'){ const char *n=win32_ordinal(dll,name); if(n) name=n; }
   void *f=resolve_exact(dll,name); if(f) return f;
   if((dll[0]|32)=='w' && (dll[1]|32)=='s' && (dll[2]|32)=='o'){ f=resolve_exact("ws2_32",name); if(f) return f; }   /* wsock32 = the old ws2_32 */
   static const char *const alias[]={"api-ms-win-","ucrtbase","vcruntime","msvcp","kernelbase","ntdll","msvcr","wsock32","combase"};   /* combase: ole32's COM functions */

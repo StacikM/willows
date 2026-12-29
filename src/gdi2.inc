@@ -205,7 +205,7 @@ static i32 WINAPI w_SetTextCharacterExtra(u64 dc, i32 e){ (void)dc; (void)e; ret
 static u64 WINAPI w_CreateFontIndirectW(const u8 *lf){ char face[40]; for(int i = 0; i < 32; i++){ u16 c = *(const u16 *)(lf + 28 + i * 2); face[i] = c < 0x80 ? (char)c : '?'; if(!c) break; } face[32] = 0; return mk_font(*(const i32 *)lf, *(const i32 *)(lf + 16), lf[20], face); }
 static u64 WINAPI w_CreateFontW(i32 h, i32 w, i32 e, i32 o, i32 weight, u32 italic, u32 u, u32 s, u32 cs, u32 op, u32 cp, u32 q, u32 pitch, const u16 *face){ (void)w; (void)e; (void)o; (void)u; (void)s; (void)cs; (void)op; (void)cp; (void)q; (void)pitch; char f[40]; int i = 0; for(; face && face[i] && i < 39; i++) f[i] = face[i] < 0x80 ? (char)face[i] : '?'; f[i] = 0; return mk_font(h, weight, italic != 0, f); }
 static i32 WINAPI w_GetObjectW(u64 h, i32 n, void *buf){
-  struct gobj *o = go_get(h); if(o && o->type == GT_FONT && buf && n >= 92){ memset(buf, 0, 92); i32 *b = buf; b[0] = -o->px; b[4] = o->penw ? o->penw : 400; const char *face = o->mono ? "Courier New" : "Open Sans"; for(int i = 0; face[i]; i++) ((u16 *)((u8 *)buf + 28))[i] = (u8)face[i]; return 92; }
+  struct gobj *o = go_get(h); if(o && o->type == GT_FONT && !buf) return 92; if(o && o->type == GT_FONT && buf && n >= 92){ memset(buf, 0, 92); i32 *b = buf; b[0] = -o->px; b[4] = o->penw ? o->penw : 400; const char *face = o->mono ? "Courier New" : "Open Sans"; for(int i = 0; face[i]; i++) ((u16 *)((u8 *)buf + 28))[i] = (u8)face[i]; return 92; }
   return w_GetObjectA(h, n, buf);
 }
 /* EnumFontFamilies(Ex): report the few faces Willows has. The callback takes (LOGFONT*, TEXTMETRIC*, fontType, lParam). */
@@ -249,13 +249,25 @@ static i32 WINAPI w_GetDIBits(u64 dc, u64 bmp, u32 start, u32 lines, void *bits,
   return done;
 }
 static void dib_row(const u8 *bits, const u8 *bmi, int row, int w, u32 *out){                                    /* one source row (bottom-up unless the height is negative) -> 0x00RRGGBB */
-  int bpp = *(const u16 *)(bmi + 14); int bh = *(const i32 *)(bmi + 8); int td = bh < 0; if(td) bh = -bh; int stride = ((w * bpp + 31) / 32) * 4; const u8 *r = bits + (u64)(td ? row : bh - 1 - row) * stride;
-  for(int x = 0; x < w; x++){ if(bpp == 32) out[x] = ((const u32 *)r)[x] & 0xFFFFFF; else if(bpp == 24) out[x] = ((u32)r[x * 3 + 2] << 16) | ((u32)r[x * 3 + 1] << 8) | r[x * 3]; else if(bpp == 8) out[x] = (u32)r[x] * 0x010101; else out[x] = 0; }
+  int bpp = *(const u16 *)(bmi + 14); int bh = *(const i32 *)(bmi + 8); int td = bh < 0; if(td) bh = -bh; i64 stride = ((*(const i32 *)(bmi + 4) * (i64)bpp + 31) / 32) * 4; const u8 *r = bits + (td ? row : bh - 1 - row) * stride;
+  if(bpp <= 8){                                                              /* a colour table follows the header; without one: shades of gray */
+    const u32 *pal = (const u32 *)(bmi + *(const u32 *)bmi); u32 used = *(const u32 *)(bmi + 32), max = 1u << bpp; if(!used || used > max) used = max;
+    for(int x = 0; x < w; x++){ u32 v = bpp == 8 ? r[x] : bpp == 4 ? (r[x >> 1] >> (x & 1 ? 0 : 4)) & 15 : bpp == 1 ? (r[x >> 3] >> (7 - (x & 7))) & 1 : 0; out[x] = v < used ? pal[v] & 0xFFFFFF : 0; }
+    return; }
+  if(bpp == 16){ int g6 = *(const u32 *)(bmi + 16) == 3 && *(const u32 *)(bmi + 44) == 0x7E0;                                       /* 5-5-5, or 5-6-5 when the masks say so */
+    for(int x = 0; x < w; x++){ u32 v = ((const u16 *)r)[x], b = v & 31, g = g6 ? (v >> 5 & 63) * 255 / 63 : (v >> 5 & 31) * 255 / 31, rd = (g6 ? v >> 11 : v >> 10) & 31; out[x] = (rd * 255 / 31) << 16 | g << 8 | b * 255 / 31; } return; }
+  for(int x = 0; x < w; x++){ if(bpp == 32) out[x] = ((const u32 *)r)[x] & 0xFFFFFF; else if(bpp == 24) out[x] = ((u32)r[x * 3 + 2] << 16) | ((u32)r[x * 3 + 1] << 8) | r[x * 3]; else out[x] = 0; }
+}
+/* a whole DIB as 32-bit pixels, top row first (StretchDIBits: the other formats) */
+static u32 *dib_unpack(const u8 *bits, const u8 *bmi){
+  int bw = *(const i32 *)(bmi + 4), bh = *(const i32 *)(bmi + 8), bpp = *(const u16 *)(bmi + 14); if(bh < 0) bh = -bh; if(*(const u32 *)bmi < 40 || bw < 1 || bh < 1 || bw > 16384 || bh > 16384 || (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24)) return 0;
+  u32 *p = heap_alloc((u64)bw * bh * 4); if(p) for(int y = 0; y < bh; y++) dib_row(bits, bmi, y, bw, p + (u64)y * bw); return p;
 }
 static i32 WINAPI w_SetDIBitsToDevice(u64 dc, i32 x, i32 y, u32 w, u32 h, i32 xs, i32 ys, u32 start, u32 lines, const void *bits, const u8 *bmi, u32 usage){
-  (void)usage; (void)start; (void)lines; struct wnd *t = dc_target(dc);  if(!t || !bits || !bmi) return 0; int bw = *(const i32 *)(bmi + 4); int bpp = *(const u16 *)(bmi + 14); if(bpp != 32 && bpp != 24 && bpp != 8) return 0;
-  int bh = *(const i32 *)(bmi + 8); int td = bh < 0; if(td) bh = -bh; int cl[4]; int hc = dc_clip(dc, cl); static u32 row[4096]; if(bw > 4096) bw = 4096;
-  for(u32 j = 0; j < h; j++){ int srow = ys + (int)j; if(srow < 0 || srow >= bh) continue; int py = y + (int)j; if(py < 0 || py >= t->ph || (hc && (py < cl[1] || py >= cl[3]))) continue; dib_row(bits, bmi, srow, bw, row);
+  (void)usage; struct wnd *t = dc_target(dc);  if(!t || !bits || !bmi || *(const u32 *)bmi < 40) return 0; int bw = *(const i32 *)(bmi + 4), bpp = *(const u16 *)(bmi + 14);
+  int bh = *(const i32 *)(bmi + 8); int td = bh < 0; if(td) bh = -bh; int cl[4]; int hc = dc_clip(dc, cl); static u32 row[4096]; i64 st = ((bw * (i64)bpp + 31) / 32) * 4; if(bw > 4096) bw = 4096;
+  bits = (const u8 *)bits - start * st;                                     /* bits holds the rows start ... start+lines-1 only (counted from the bottom, in a bottom-up DIB) */
+  for(u32 j = 0; j < h; j++){ int srow = bh - ys - (int)h + (int)j, scan = td ? srow : bh - 1 - srow; if(srow < 0 || srow >= bh || scan < (int)start || scan >= (int)(start + lines)) continue; int py = y + (int)j; if(py < 0 || py >= t->ph || (hc && (py < cl[1] || py >= cl[3]))) continue; dib_row(bits, bmi, srow, bw, row);
     for(u32 i = 0; i < w; i++){ int sx = xs + (int)i; if(sx < 0 || sx >= bw) continue; int px = x + (int)i; if(px < 0 || px >= t->pw || (hc && (px < cl[0] || px >= cl[2]))) continue; t->pix[(u64)py * t->stride + px] = row[sx]; } }
   dirty = 1; return (i32)h;
 }

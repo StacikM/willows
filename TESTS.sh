@@ -133,6 +133,7 @@ else INSTALL=""; fi
 echo "API suites and network"
 set -- "sleep 8" "apitest > /Documents/t1.txt" "apitest2 > /Documents/t2.txt" "apitest3 > /Documents/t3.txt" "nettest > /Documents/t4.txt" "wifi > /Documents/wifi.txt" "ls /System/firmware/qca9377 >> /Documents/wifi.txt"
 end=nettest; [ -f apps/cxxtest.exe ] && { set -- "$@" "cxxtest > /Documents/t5.txt" "shelltest > /Documents/t6.txt"; end=shelltest; }
+wow=0; [ -f apps/wowtest.exe ] && { wow=1; set -- "$@" "wowtest > /Documents/t7.txt"; end=wowtest; }
 TESTDATA=$EMPTY tools/dev/mktest.sh "$@" >"$OUT/mktest.log" 2>&1 || { fail "making the test disk" "see $OUT/mktest.log"; exit 1; }
 boot "until:< $end.exe exited:120" wait4 shot1                          # (wait4: changes are saved within 2 s)
 cp build/dev/serial.txt "$OUT/serial-suites.txt" 2>/dev/null; cp build/dev/1.png "$OUT/suites.png" 2>/dev/null
@@ -148,6 +149,7 @@ suite(){                                                               # suite F
 }
 suite t1 apitest; suite t2 apitest2; suite t3 apitest3
 if [ -f apps/cxxtest.exe ]; then suite t5 "cxxtest (C++ exceptions)"; suite t6 "shelltest (shortcuts, icons, the tray and the taskbar)"; else skip "cxxtest, shelltest (MinGW-w64 is not installed)"; fi
+if [ $wow = 1 ]; then suite t7 "wowtest (a 32-bit program)"; else skip "wowtest (MinGW-w64 for i686 is not installed)"; fi
 n=$(sed -n 's/.*-- \([0-9]*\) bytes received --.*/\1/p' "$OUT/disk/Documents/t4.txt" 2>/dev/null | tail -n 1)
 if [ -n "$n" ] && [ "$n" -gt 0 ]; then pass "nettest: $n bytes over HTTP"; else fail "nettest" "$(tail -n 1 "$OUT/disk/Documents/t4.txt" 2>/dev/null) (no network from the VM?)"; fi
 w="$OUT/disk/Documents/wifi.txt"; if grep -q 'no supported Wi-Fi card' "$w" 2>/dev/null; then pass "wifi says there is no card"; else fail "wifi without a card" "see $w"; fi
@@ -320,13 +322,13 @@ shellvm=; if [ -f apps/shelltest.exe ] && mk "shelltest gui"; then shellvm=shell
     at720,684 mb2 wait0.3 mb0 wait1 shot2 at760,585 mb1 wait0.3 mb0 wait1 shot1 ctrl-shift-t wait2 typeshutdown ret off:30; fi
 # more CPU cores (smp.c): all of them start and run programs, on a BIOS PC and on a UEFI one, and everything else works as before
 CORES=build/dev/testdata-cores; rm -rf "$CORES"; mkdir -p "$CORES/System"; echo all >"$CORES/System/cores.cfg"
-cores(){ rm -f build/dev/test.img; TESTDATA=$CORES tools/dev/mktest.sh "sleep 2" "smptest > /Documents/c0.txt" "apitest > /Documents/c1.txt" "apitest2 > /Documents/c2.txt" "apitest3 > /Documents/c3.txt" "cxxtest > /Documents/c4.txt" "shelltest > /Documents/c5.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1; }
+cores(){ rm -f build/dev/test.img; TESTDATA=$CORES tools/dev/mktest.sh "sleep 2" "smptest > /Documents/c0.txt" "apitest > /Documents/c1.txt" "apitest2 > /Documents/c2.txt" "apitest3 > /Documents/c3.txt" "cxxtest > /Documents/c4.txt" "shelltest > /Documents/c5.txt" "wowtest > /Documents/c6.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1; }
 corevms="cores4"; [ -n "$ovmf" ] && corevms="cores4 cores8"
 for v in $corevms; do case $v in cores4) pc= ;; *) pc=modern ;; esac
   if cores; then export CPUS=${v#cores}; loadvm $v "$pc" off:150; unset CPUS; else fail "making the disk for $v" "see $OUT/mktest.log"; fi; done
 # the kernel's lock and the gates in front of its functions, on one core: every API suite
 GATES=build/dev/testdata-gates; rm -rf "$GATES"; mkdir -p "$GATES/System"; echo gates >"$GATES/System/cores.cfg"; rm -f build/dev/test.img
-if TESTDATA=$GATES tools/dev/mktest.sh "sleep 2" "apitest > /Documents/g1.txt" "apitest2 > /Documents/g2.txt" "apitest3 > /Documents/g3.txt" "cxxtest > /Documents/g4.txt" "shelltest > /Documents/g5.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1
+if TESTDATA=$GATES tools/dev/mktest.sh "sleep 2" "apitest > /Documents/g1.txt" "apitest2 > /Documents/g2.txt" "apitest3 > /Documents/g3.txt" "cxxtest > /Documents/g4.txt" "shelltest > /Documents/g5.txt" "wowtest > /Documents/g6.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1
 then loadvm gates "" off:120; else fail "making the disk for the gates" "see $OUT/mktest.log"; fi
 for v in load save msgbox look gates $shellvm $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
 l=$(grep '^load:' "$OUT/disk-load/Documents/load.txt" 2>/dev/null); w=$(echo "$l" | sed -n 's/.*Sleep(10) \([0-9]*\) ms.*/\1/p'); share=$(echo "$l" | sed -n 's/.*between \([0-9]*\) and.*/\1/p')
@@ -337,10 +339,10 @@ if grep -q '^programs: ok' "$OUT/disk-load/Documents/programs.txt" 2>/dev/null; 
 for v in $corevms; do n=${v#cores} s="$OUT/serial-$v.txt" c="$OUT/disk-$v/Documents"
   if ! grep -q "CPU cores: $n found, $n started" "$s"; then fail "$n CPU cores do not start" "see $s"
   elif stood $v; then fail "$n CPU cores: the desktop stood still" "see $s"
-  elif [ "$(cat "$c"/c[0-5].txt 2>/dev/null | grep -c 'ALL TESTS PASSED')" = 6 ] && grep -q '^load:' "$c/load.txt" && [ "$(cat "$OUT/off-$v")" = 0 ] && ! grep -q '\*\*\* PANIC\|\[smp!\]' "$s"
+  elif [ "$(cat "$c"/c[0-6].txt 2>/dev/null | grep -c 'ALL TESTS PASSED')" = $((6+wow)) ] && grep -q '^load:' "$c/load.txt" && [ "$(cat "$OUT/off-$v")" = 0 ] && ! grep -q '\*\*\* PANIC\|\[smp!\]' "$s"
   then pass "$n CPU cores run programs ($(sed -n 's/.*: \([0-9.]* times as fast\)/\1/p' "$c/c0.txt")), all API suites"; else fail "$n CPU cores" "see $s and $c/c*.txt"; fi; done
 s="$OUT/serial-gates.txt" c="$OUT/disk-gates/Documents"
-if grep -q 'gates on' "$s" && [ "$(cat "$c"/g[1-5].txt 2>/dev/null | grep -c 'ALL TESTS PASSED')" = 5 ] && grep -q '^load:' "$c/load.txt" && [ "$(cat "$OUT/off-gates")" = 0 ] && ! grep -q '\*\*\* PANIC\|\[smp!\]' "$s"
+if grep -q 'gates on' "$s" && [ "$(cat "$c"/g[1-6].txt 2>/dev/null | grep -c 'ALL TESTS PASSED')" = $((5+wow)) ] && grep -q '^load:' "$c/load.txt" && [ "$(cat "$OUT/off-gates")" = 0 ] && ! grep -q '\*\*\* PANIC\|\[smp!\]' "$s"
 then pass "the kernel's lock and gates: all API suites"; else fail "the kernel's lock and gates" "see $s and $c/g*.txt"; fi
 if [ -n "$shellvm" ]; then cp build/dev/vm-shell/1.png "$OUT/shell.png" 2>/dev/null; c="$OUT/disk-shell"; pins="$c/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar"
   if [ "$(tr -d '\r' <"$c/Documents/shelltest.txt" 2>/dev/null | tr '\n' ,)" = "tray: added,message: clicked,tray: clicked,menu: 11," ] && [ "$(cat "$OUT/off-shell")" = 0 ] && [ -s "$pins/Notes.lnk" ] && [ "$(ls "$pins" | wc -l)" = 2 ] && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-shell.txt"

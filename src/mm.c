@@ -161,7 +161,7 @@ static void kbig_note(u8 *k, void *who, i64 d){
 }
 static int hclass(u64 n){ int c=5; while(((u64)1<<c)<n) c++; return c; }
 /* While a 32-bit program runs, everything comes from A32: it may be for the program, whose pointers have 32 bits. Same blocks, lists of their own. */
-static void *hfree32[HCLASSES]; static u8 *a32_at; static u64 a32_left;
+int heap_low; static void *hfree32[HCLASSES]; static u8 *a32_at; static u64 a32_left;
 static void *heap32(u64 n, u64 cap, int cl){
   if(cl<0){ u64 *h=vmem_alloc32(cap+4096); if(!h) return 0; h+=510; h[0]=cap; h[1]=n; return h+2; }      /* (header at the end of the first page) */
   void *b=hfree32[cl]; if(b) hfree32[cl]=*(void**)b;
@@ -176,7 +176,7 @@ void *heap_alloc(u64 n){
   u64 cap; int cl=-1;
   if(n<=(256u<<10)){ cl=hclass(n); cap=(u64)1<<cl; }
   else cap=(n+4095)&~4095ull;
-  { extern struct proc *cur; if(cur && cur->teb32) return heap32(n,cap,cl); }
+  { extern struct proc *cur; if((cur && cur->teb32) || heap_low) return heap32(n,cap,cl); }
   void *blk=NULL;
   if(cl>=0){ if(hfree_[cl]){ blk=hfree_[cl]; hfree_[cl]=*(void**)blk; heap_free_bytes-=cap; } }
   else { u8 *k=vmem_kbig_alloc(cap+4096);                            /* pool pages (vmem.c): header in the first page, zeroed already */

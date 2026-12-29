@@ -107,7 +107,13 @@ static u64 WINAPI w_SelectObject(u64 dc, u64 o){
 }
 static u64 WINAPI w_GetCurrentObject(u64 dc, u32 type){ struct dcst *d = dc_state(dc); if(!d) return 0; return type == 1 ? (d->pen ? d->pen : stock(7)) : type == 2 ? (d->brush ? d->brush : stock(0)) : type == 6 ? (d->font ? d->font : stock(13)) : type == 7 ? d->bmp : 0; }
 static i32 WINAPI w_GetObjectA(u64 h, i32 n, void *buf){
-  struct gobj *o = go_get(h); if(!o || !buf) return 0;
+  struct gobj *o = go_get(h); if(!o) return 0;
+  if(!buf) return o->type == GT_BITMAP ? 32 : o->type == GT_FONT ? 60 : o->type == GT_PEN || o->type == GT_BRUSH ? 16 : o->type == GT_PALETTE ? 2 : 0;      /* how much there would be */
+  if(o->type == GT_BITMAP && o->dib && n >= 104){                             /* DIBSECTION: a BITMAP, a BITMAPINFOHEADER, the masks, the file mapping */
+    int bpp = o->raw ? o->bpp : 32, st = o->raw ? o->rstride : o->w * 4; memset(buf, 0, 104); i32 *b = buf; b[1] = o->w; b[2] = o->h; b[3] = st; ((u16 *)buf)[8] = 1; ((u16 *)buf)[9] = (u16)bpp; *(void **)((u8 *)buf + 24) = o->raw ? (void *)o->raw : (void *)o->pix;
+    b[8] = 40; b[9] = o->w; b[10] = o->topdown ? -o->h : o->h; ((u16 *)buf)[22] = 1; ((u16 *)buf)[23] = (u16)bpp; b[13] = st * o->h; return 104; }
+  if(o->type == GT_PEN && n >= 16){ u32 *p = buf; p[0] = o->style; p[1] = (u32)o->penw; p[2] = 0; p[3] = cref(o->color); return 16; }                              /* LOGPEN */
+  if(o->type == GT_BRUSH && n >= 16){ u32 *p = buf; p[0] = o->hollow; p[1] = cref(o->color); p[2] = p[3] = 0; return 16; }                                          /* LOGBRUSH */
   if(o->type == GT_BITMAP && n >= 32){ memset(buf, 0, 32); i32 *b = buf; b[1] = o->w; b[2] = o->h; b[3] = o->w * 4; ((u16 *)buf)[8] = 1; ((u16 *)buf)[9] = 32; *(void **)((u8 *)buf + 24) = o->pix; return 32; }
   if(o->type == GT_FONT && n >= 60){ memset(buf, 0, 60); i32 *b = buf; b[0] = -o->px; b[4] = o->penw ? o->penw : 400; strcpy_k((char *)buf + 28, o->mono ? "Courier New" : "Open Sans"); return 60; }
   return 0;
@@ -483,9 +489,12 @@ static i32 WINAPI w_MessageBoxIndirectW(const u8 *mb){ return w_MessageBoxW(*(co
 /* ---- menus ---- */
 static u64 sysmenu_of[MAXW];
 static u64 mh(int i){ return 0x8100 + (u64)i * 4; }
-static struct menu *menu_get(u64 h){ if(h < 0x8100 || ((h - 0x8100) & 3)) return 0; u64 i = (h - 0x8100) >> 2; return (i < 32 && menus[i].used) ? &menus[i] : 0; }
-static u64 WINAPI w_CreateMenu(void){ for(int i = 0; i < 32; i++) if(!menus[i].used){ memset(&menus[i], 0, sizeof menus[i]); menus[i].used = 1; return mh(i); } return 0; }
-static i32 WINAPI w_DestroyMenu(u64 h){ struct menu *m = menu_get(h); if(m) m->used = 0; return 1; }
+static struct menu *menu_get(u64 h){ if(h < 0x8100 || ((h - 0x8100) & 3)) return 0; u64 i = (h - 0x8100) >> 2; return (i < MAXMENU && menus[i].used) ? &menus[i] : 0; }
+static u64 WINAPI w_CreateMenu(void){ for(int i = 0; i < MAXMENU; i++) if(!menus[i].used){ memset(&menus[i], 0, sizeof menus[i]); menus[i].used = 1; menus[i].owner = (u8)cur->pid; return mh(i); } win32_set_last_error(8); return 0; }
+static i32 WINAPI w_DestroyMenu(u64 h){                                       /* its submenus go with it */
+  struct menu *m = menu_get(h); if(!m) return 0; m->used = 0; for(int i = 0; i < m->n; i++) if(m->it[i].flags & MF_POPUP) w_DestroyMenu(m->it[i].id); return 1;
+}
+static void menus_cleanup(int pid){ for(int i = 0; i < MAXMENU; i++) if(menus[i].used && menus[i].owner == pid) menus[i].used = 0; }
 static i32 menu_insert(u64 h, int pos, u32 flags, u64 id, const char *text){
   struct menu *m = menu_get(h); if(!m || m->n >= 40) return 0; if(pos < 0 || pos > m->n) pos = m->n;
   for(int i = m->n; i > pos; i--) m->it[i] = m->it[i - 1];
@@ -495,13 +504,20 @@ static i32 menu_insert(u64 h, int pos, u32 flags, u64 id, const char *text){
 }
 static i32 WINAPI w_AppendMenuA(u64 h, u32 fl, u64 id, const char *text){ return menu_insert(h, -1, fl, id, text); }
 static i32 WINAPI w_AppendMenuW(u64 h, u32 fl, u64 id, const u16 *text){ char a[64]; if((fl & MF_SEPARATOR) || (u64)text < 0x10000) a[0] = 0; else wd_to_a(text, a, sizeof a); return menu_insert(h, -1, fl, id, a); }
-static i32 menu_find(struct menu *m, u64 key, u32 flags){ if(flags & MF_BYPOSITION) return key < (u64)m->n ? (int)key : -1; for(int i = 0; i < m->n; i++) if(m->it[i].id == key && !(m->it[i].flags & MF_SEPARATOR)) return i; return -1; }
-static i32 WINAPI w_InsertMenuA(u64 h, u32 pos, u32 fl, u64 id, const char *text){ struct menu *m = menu_get(h); if(!m) return 0; int p = (fl & MF_BYPOSITION) ? (int)pos : menu_find(m, pos, fl); return menu_insert(h, p, fl, id, text); }
-static i32 WINAPI w_DeleteMenu(u64 h, u32 key, u32 fl){ struct menu *m = menu_get(h); if(!m) return 0; int i = menu_find(m, key, fl); if(i < 0) return 0; for(; i < m->n - 1; i++) m->it[i] = m->it[i + 1]; m->n--; return 1; }
+/* an item by position or by its number; the number is looked for in the submenus too, and *pm becomes the menu it is in */
+static i32 menu_find(struct menu **pm, u64 key, u32 flags){
+  struct menu *m = *pm; if(flags & MF_BYPOSITION) return key < (u64)m->n ? (int)key : -1;
+  for(int i = 0; i < m->n; i++) if(!(m->it[i].flags & (MF_SEPARATOR | MF_POPUP)) && (u32)m->it[i].id == (u32)key) return i;
+  for(int i = 0; i < m->n; i++) if(m->it[i].flags & MF_POPUP){ struct menu *s = menu_get(m->it[i].id); int k = s ? menu_find(&s, key, flags) : -1; if(k >= 0){ *pm = s; return k; } }
+  return -1;
+}
+static i32 WINAPI w_InsertMenuA(u64 h, u32 pos, u32 fl, u64 id, const char *text){ struct menu *m = menu_get(h); if(!m) return 0; int p = menu_find(&m, pos, fl); return menu_insert(mh((int)(m - menus)), p, fl, id, text); }
+static i32 WINAPI w_RemoveMenu(u64 h, u32 key, u32 fl){ struct menu *m = menu_get(h); if(!m) return 0; int i = menu_find(&m, key, fl);if(i < 0) return 0; for(; i < m->n - 1; i++) m->it[i] = m->it[i + 1]; m->n--; return 1; }
 static i32 WINAPI w_GetMenuItemCount(u64 h){ struct menu *m = menu_get(h); return m ? m->n : -1; }
 static u32 WINAPI w_GetMenuItemID(u64 h, i32 pos){ struct menu *m = menu_get(h); if(!m || pos < 0 || pos >= m->n) return (u32)-1; return (u32)m->it[pos].id; }
-static i32 WINAPI w_CheckMenuItem(u64 h, u32 key, u32 fl){ struct menu *m = menu_get(h); if(!m) return -1; int i = menu_find(m, key, fl); if(i < 0) return -1; int was = (m->it[i].flags & MF_CHECKED) != 0; if(fl & MF_CHECKED) m->it[i].flags |= MF_CHECKED; else m->it[i].flags &= ~(u32)MF_CHECKED; return was; }
-static i32 WINAPI w_EnableMenuItem(u64 h, u32 key, u32 fl){ struct menu *m = menu_get(h); if(!m) return -1; int i = menu_find(m, key, fl); if(i < 0) return -1; m->it[i].flags = (m->it[i].flags & ~3u) | (fl & 3u); return 0; }
+static i32 WINAPI w_DeleteMenu(u64 h, u32 key, u32 fl){ struct menu *m = menu_get(h); int i = m ? menu_find(&m, key, fl) : -1; if(i >= 0 && (m->it[i].flags & MF_POPUP)) w_DestroyMenu(m->it[i].id); return w_RemoveMenu(h, key, fl); }
+static i32 WINAPI w_CheckMenuItem(u64 h, u32 key, u32 fl){ struct menu *m = menu_get(h); if(!m) return -1; int i = menu_find(&m, key, fl); if(i < 0) return -1; int was = (m->it[i].flags & MF_CHECKED) != 0; if(fl & MF_CHECKED) m->it[i].flags |= MF_CHECKED; else m->it[i].flags &= ~(u32)MF_CHECKED; return was; }
+static i32 WINAPI w_EnableMenuItem(u64 h, u32 key, u32 fl){ struct menu *m = menu_get(h); if(!m) return -1; int i = menu_find(&m, key, fl); dirty = 1; if(i < 0) return -1; m->it[i].flags = (m->it[i].flags & ~3u) | (fl & 3u); return 0; }
 static u64 WINAPI w_GetSubMenu(u64 h, i32 pos){ struct menu *m = menu_get(h); if(!m || pos < 0 || pos >= m->n || !(m->it[pos].flags & MF_POPUP)) return 0; return m->it[pos].id; }
 static u64 WINAPI w_GetSystemMenu(u64 h, i32 revert){
   struct wnd *w = get(h); if(!w) return 0; int wi = (int)(w - W);
@@ -613,5 +629,5 @@ static i32 WINAPI w_GetUserObjectInformationW(u64 h, i32 idx, u32 *info, u32 len
   {"user32","SetWindowPlacement",w_SetWindowPlacement}, {"user32","SystemParametersInfoA",w_SystemParametersInfoA}, {"user32","SystemParametersInfoW",w_SystemParametersInfoW}, {"user32","SystemParametersInfoForDpi",w_SystemParametersInfoForDpi},{"user32","SetScrollInfo",w_SetScrollInfo}, {"user32","GetScrollInfo",w_GetScrollInfo}, \
   {"user32","MsgWaitForMultipleObjects",w_MsgWaitForMultipleObjects}, {"user32","MsgWaitForMultipleObjectsEx",w_MsgWaitForMultipleObjectsEx}, {"user32","GetQueueStatus",w_GetQueueStatus}, {"comctl32","InitCommonControls",w_InitCommonControls}, {"comctl32","InitCommonControlsEx",w_InitCommonControls}, \
   {"user32","MessageBoxIndirectW",w_MessageBoxIndirectW}, {"user32","CreateMenu",w_CreateMenu}, {"user32","CreatePopupMenu",w_CreateMenu}, {"user32","DestroyMenu",w_DestroyMenu}, {"user32","AppendMenuA",w_AppendMenuA}, {"user32","AppendMenuW",w_AppendMenuW}, {"user32","InsertMenuA",w_InsertMenuA}, \
-  {"user32","DeleteMenu",w_DeleteMenu}, {"user32","RemoveMenu",w_DeleteMenu}, {"user32","GetMenuItemCount",w_GetMenuItemCount}, {"user32","GetMenuItemID",w_GetMenuItemID}, {"user32","CheckMenuItem",w_CheckMenuItem}, \
+  {"user32","DeleteMenu",w_DeleteMenu}, {"user32","RemoveMenu",w_RemoveMenu}, {"user32","GetMenuItemCount",w_GetMenuItemCount}, {"user32","GetMenuItemID",w_GetMenuItemID}, {"user32","CheckMenuItem",w_CheckMenuItem}, \
   {"user32","EnableMenuItem",w_EnableMenuItem}, {"user32","GetSubMenu",w_GetSubMenu}, {"user32","SetMenuDefaultItem",w_SetMenuDefaultItem}, {"user32","GetSystemMenu",w_GetSystemMenu}, {"user32","TrackPopupMenu",w_TrackPopupMenu}, {"user32","TrackPopupMenuEx",w_TrackPopupMenuEx},

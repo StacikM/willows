@@ -39,12 +39,14 @@ static void tls_block(struct mod *m, u64 *arr){
   if(raw) memcpy(b,(void*)m->tls_start,raw); arr[m->tls_idx]=(u64)b;
 }
 void dll_tls_fill(int owner, u64 *arr){ for(int i=0;i<MAXMOD;i++) if(mods[i].used && mods[i].owner==owner && mods[i].tls_idx) tls_block(&mods[i],arr); }
-static void tls_callbacks(u64 list, u64 base, u32 reason){ if(list) for(u64 *cb=(u64*)list; *cb; cb++) PROGV(*cb,((void (WINAPI*)(u64,u32,void*))*cb)(base,reason,0)); }
+static int is32(int owner){ return owner>0 && owner<MAXPROC && procs[owner].used && procs[owner].img.is32; }
+static int dll_main(struct mod *m, u32 reason, u64 reserved){ return is32(m->owner)? wow_dll_main(m->entry,m->base,reason,(u32)reserved) : PROG(m->entry,((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,reason,(void*)reserved)); }
+static void tls_callbacks(u64 list, u64 base, u32 reason){ if(cur && cur->img.is32) wow_tls_callbacks(list,base,reason); else if(list) for(u64 *cb=(u64*)list; *cb; cb++) PROGV(*cb,((void (WINAPI*)(u64,u32,void*))*cb)(base,reason,0)); }
 void dll_thread_notify(int owner, u32 reason){                                       /* DLL_THREAD_ATTACH (2) / DETACH (3): TLS callbacks, then DllMain */
   if(owner>0 && owner<MAXPROC) tls_callbacks(procs[owner].img.tls_callbacks,procs[owner].img.base,reason);
   for(int i=0;i<MAXMOD;i++){ struct mod *m=&mods[i]; if(!m->used || m->owner!=owner || !m->inited) continue;
     tls_callbacks(m->tls_cb,m->base,reason);
-    if(m->entry) PROGV(m->entry,((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,reason,0)); }
+    if(m->entry) dll_main(m,reason,0); }
 }
 static void *export_of(struct mod *m, const char *name, int owner, int hops);
 void *dll_find_export(int owner, const char *name){                                   /* look a name up in every DLL of a process */
@@ -86,8 +88,8 @@ static struct mod *dll_load(const char *name, int owner){
     if(idx<64){ m->tls_idx=idx; m->tls_start=img.tls_start; m->tls_end=img.tls_end; m->tls_zero=img.tls_zero; m->tls_cb=img.tls_callbacks;
       if(img.tls_index) *(u32*)img.tls_index=(u32)idx;
       if(owner>0 && owner<MAXPROC && procs[owner].used){                          /* loaded at run time: every running thread needs its block */
-        if(procs[owner].teb) tls_block(m,(u64*)procs[owner].teb[0x58/8]);
-        for(int t=0;t<MAXTHR;t++) if(threads[t].used && !threads[t].done && threads[t].pid==owner) tls_block(m,(u64*)threads[t].teb[0x58/8]);
+        if(procs[owner].teb){ tls_block(m,(u64*)procs[owner].teb[0x58/8]); wow_tls_sync(procs[owner].teb); }
+        for(int t=0;t<MAXTHR;t++) if(threads[t].used && !threads[t].done && threads[t].pid==owner){ tls_block(m,(u64*)threads[t].teb[0x58/8]); wow_tls_sync(threads[t].teb); }
       } }
   }
   kdbg("  [dll] loaded %s at %p (pid %d)\n",f->name,(void*)m->base,owner);
@@ -100,7 +102,8 @@ static void *export_of(struct mod *m, const char *name, int owner, int hops);
 static void *forward(const char *fwd, int owner, int hops){                            /* "OTHER.Func" or "OTHER.#12" */
   char d[40], fn[80]; int i=0; while(fwd[i] && fwd[i]!='.' && i<39){ d[i]=fwd[i]; i++; } d[i]=0; if(fwd[i]=='.') i++;
   int j=0; while(fwd[i] && j<79) fn[j++]=fwd[i++]; fn[j]=0;
-  void *a=win32_resolve(d,fn); if(a) return a;
+  if(pe_bits32 && win32_dll_is_builtin(d)) return (void*)(u64)wow_import(d,fn,owner);
+  void *a= pe_bits32? 0 : win32_resolve(d,fn); if(a) return a;
   if(hops>6 || win32_dll_is_builtin(d)) return 0;
   struct mod *o=dll_load(d,owner); return o? export_of(o,fn,owner,hops+1) : 0;
 }
@@ -126,10 +129,10 @@ void *dll_import(const char *dll, const char *fn, int owner){
 void dll_init_owner(int owner){                                                       /* DllMain(DLL_PROCESS_ATTACH) in load order */
   for(int i=0;i<MAXMOD;i++){ struct mod *m=&mods[i]; if(!m->used||m->owner!=owner||m->inited) continue; m->inited=1;
     tls_callbacks(m->tls_cb,m->base,1);
-    if(m->entry){ int ok=PROG(m->entry,((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,1,0)); if(!ok) kdbg("  [dll] %s: DllMain returned FALSE\n",m->path); } }
+    if(m->entry){ int ok=dll_main(m,1,0); if(!ok) kdbg("  [dll] %s: DllMain returned FALSE\n",m->path); } }
 }
 void dll_exit(int owner){                                                              /* DLL_PROCESS_DETACH in reverse order, then free */
-  for(int i=MAXMOD-1;i>=0;i--){ struct mod *m=&mods[i]; if(m->used&&m->owner==owner&&m->inited&&m->entry) PROGV(m->entry,((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,0,(void*)1)); }
+  for(int i=MAXMOD-1;i>=0;i--){ struct mod *m=&mods[i]; if(m->used&&m->owner==owner&&m->inited&&m->entry) dll_main(m,0,1); }
   dll_cleanup(owner);
 }
 void dll_cleanup(int owner){ for(int i=0;i<MAXMOD;i++) if(mods[i].used&&mods[i].owner==owner){ pe_unload(mods[i].base); mods[i].used=0; } }
@@ -146,13 +149,13 @@ static int unsupported_dll(const char *name){
 u64 dll_loadlib(const char *name){
   if(!cur||!name) return 0; if(win32_dll_is_builtin(name)) return 0;
   if(unsupported_dll(name)){ kdbg("  [dll] %s: Windows App SDK (WinUI 3) is not supported, not loading it\n",name); return 0; }
-  struct mod *m=dll_load(name,cur->pid); if(!m) return 0;
+  int was=pe_bits32; pe_bits32=cur->img.is32; struct mod *m=dll_load(name,cur->pid); pe_bits32=was; if(!m) return 0;
   dll_init_owner(cur->pid); return m->base;
 }
 u64 dll_modhandle(const char *name){ if(!cur||!name) return 0; char key[40]; normalize(name,key,sizeof key); struct mod *m=find_mod(cur->pid,key); return m? m->base : 0; }
 void *dll_getproc(u64 h, const char *name, int *real){
-  struct mod *m=mod_of(h);
-  if(!m && cur && h && h==cur->img.base && !cur->img.is32){                    /* the program's own exports (GetModuleHandle(NULL)) */
+  struct mod *m=mod_of(h); if(cur) pe_bits32=cur->img.is32;                       /* (for exports that are forwarded to another DLL) */
+  if(!m && cur && h && h==cur->img.base){                    /* the program's own exports (GetModuleHandle(NULL)) */
     static struct mod self; memset(&self,0,sizeof self); self.used=1; self.owner=cur->pid; self.base=h; self.exp_rva=cur->img.exp_rva; self.exp_size=cur->img.exp_size;
     *real=1; return export_of(&self,name,cur->pid,0);
   }
@@ -160,5 +163,5 @@ void *dll_getproc(u64 h, const char *name, int *real){
 }
 const char *dll_modpath(u64 h){ struct mod *m=mod_of(h); return m? m->path : 0; }
 int dll_freelib(u64 h){ struct mod *m=mod_of(h); if(!m) return 1; if(--m->refs>0) return 1;
-  if(m->inited&&m->entry) PROGV(m->entry,((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,0,0));
+  if(m->inited&&m->entry) dll_main(m,0,0);
   pe_unload(m->base); m->used=0; return 1; }
