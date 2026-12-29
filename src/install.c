@@ -91,6 +91,8 @@ static const char *stamp(void){                                            /* th
   while(!id) random_bytes(&id,4);
   static const char line[]="set wdisk=00000000 # Willows disk number\n"; int n=0;
   for(u32 l=2048;l<104448;l++){ u8 *q=s+(u64)l*512; if(memcmp(q,line,10) || memcmp(q+18,line+18,sizeof line-19)) continue;
+    int k=sizeof line-1; while(k<512 && !q[k]) k++;
+    if(k<512) continue;                                                  /* the file is this line and nothing else. The kernel on the disk contains the same text (above), and it can start a sector too */
     for(int i=0;i<8;i++) q[10+i]=(u8)"0123456789ABCDEF"[id>>(28-4*i)&15];
     n++; }
   if(n!=1) return "The Willows on that disk is damaged. Make the stick again.";

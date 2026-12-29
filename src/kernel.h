@@ -113,6 +113,14 @@ extern struct cpu cpus[MAXCPU]; extern int ncpu, ncpu_found; void smp_init(const
    call without a result). What `call` needs from the kernel's data must be in local variables. */
 extern int smp_on; int cpu_no(void); int bkl_mine(void); void bkl_lock(void); void bkl_unlock(void); int bkl_enter(void); void bkl_leave(int was);
 int prog_out(u64 fn); void prog_in(int was); void *gate_for(void *fn, const char *name); void gate_table(void **t, u64 n); void bkl_sync_cur(void); void smp_check(void);
+/* several cores (smp.c, proc.c). bkl_work: whoever gives the lock back looks first whether a sleeping core has something to do now, or whether page
+   tables changed (tlb_dirty: a mapping was removed or replaced, and the other cores may still remember it). */
+extern volatile int bkl_work, tlb_dirty, tick_sweep; void smp_kick(int cpu); void smp_poll(void); void smp_quiet(void);
+#define TLB_CHANGED() do{ if(ncpu>1){ tlb_dirty=1; bkl_work=1; } }while(0)
+struct sched { int slot;                                                    /* the thread on this core: a slot of schedule(), or -1: none, the core sleeps */
+  volatile int idle, late; int in_ring;                                    /* late: its thread should have been switched, but was in the kernel */ volatile u32 slice_t0; u32 ring_t; u64 idle_rsp; };
+extern struct sched scs[MAXCPU]; int sched_work(void); void sched_new(int slot); int sched_idle_cpu(void); void sched_stop(int pid, int slot); int sched_running(int slot); void sched_idle_loop(void) __attribute__((noreturn));
+void dev_tick(void); int preempts(u64 rip, u64 cs); void smp_tick(void);
 void *caller_of(void *ret, u64 cfa);
 #define CALLER() caller_of(__builtin_return_address(0),(u64)__builtin_dwarf_cfa())     /* where the program called this function from, looking through a gate */
 #define PROG(fn,call)({ int out_=prog_out((u64)(fn)); __auto_type res_=(call); prog_in(out_); res_; })
@@ -148,6 +156,7 @@ struct proc {
   u64 wow_rsp; u8 *teb32;                                       /* 32-bit programs: saved 64-bit stack while the program runs, and its 32-bit TEB (FS base) */
   u8 main_done;                                                 /* the main thread called ExitThread while other threads run on */
   u8 exiting, crashed;                                          /* proc_exit has started; the program crashed (no DllMain detach) */
+  int killer;                                                   /* it is ending: only this slot (+1) of its threads may still run; -1: none */
   u64 fls_cb[128];                                              /* FlsAlloc callbacks */
 };
 /* thread.c: extra threads of a process (the main thread is the proc itself). Same cooperative scheduling as processes. */
@@ -159,7 +168,7 @@ void thread_kill_all(int pid); int kobj_close(u64 h); int kobj_addref(u64 h); in
 int thread_runnable(int i); void thread_free_zombies(void); u64 thread_main_handle(int pid);/* proc.c: something that can end another thread's wait happened (an event set, WakeByAddress, a message posted...): that thread gets
    the CPU soon instead of after the running thread's time slice */
 extern volatile int wake_pending;
-#define SCHED_WAKE() (wake_pending=1)
+#define SCHED_WAKE() (wake_pending=1, bkl_work=1)
 extern volatile int debug_dump_request; void debug_dump(void); void thread_note_wait(const char *what, u64 arg, u64 ra); void thread_end_wait(void);   /* Ctrl+F12: every process and thread, what it waits for, and its stack, to the serial log */
 /* vmem.c: VirtualAlloc & co. */
 void vmem_cleanup(int pid); int vmem_owns(u64 a); void *vmem_alloc(u64 n); void *vmem_alloc_stack(u64 n); int vmem_grow_stack(u64 addr); void vmem_release(void *p); void *vmem_kbig_alloc(u64 n); void vmem_kbig_free(void *p, u64 n); int vmem_is_kbig(const void *p); u64 vmem_kbig_bytes(void);u64 vmem_committed(void); u64 vmem_reserved(void); u64 vmem_free_pages(void);

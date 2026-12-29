@@ -39,6 +39,7 @@ void win32_init_proc(struct proc *p, const struct pe_image *img, const char *nam
   ((u8*)peb)[0x02]=0;                  /* BeingDebugged */
   peb[0x10/8]=img->base;               /* ImageBaseAddress */
   peb[0x30/8]=PROCESS_HEAP;            /* ProcessHeap */
+  *(u32*)((u8*)peb+0xB8)=(u32)ncpu;    /* NumberOfProcessors */
   *(u32*)((u8*)peb+0x118)=10; *(u32*)((u8*)peb+0x11C)=0;                     /* Windows 10.0 */
   *(u16*)((u8*)peb+0x120)=19045; *(u32*)((u8*)peb+0x124)=2;
   {                                    /* RTL_USER_PROCESS_PARAMETERS: image path, command line, current directory, environment */
@@ -275,7 +276,7 @@ static DWORD WINAPI k_GetFileType(HANDLE h){                              /* FIL
   if(fs_is_handle(h)) return 1; if(pipe_is_handle(h)) return 3;
   last_error=6; return 0; }
 static void WINAPI k_GetSystemInfo(u32 *si){
-  memset(si,0,48); si[0]=9; si[1]=4096; *(u64*)(si+2)=0x10000; *(u64*)(si+4)=0x7FFFFFFEFFFFull; *(u64*)(si+6)=1; si[8]=1; si[9]=8664; si[10]=65536; si[11]=6;
+  memset(si,0,48); si[0]=9; si[1]=4096; *(u64*)(si+2)=0x10000; *(u64*)(si+4)=0x7FFFFFFEFFFFull; *(u64*)(si+6)=(1ull<<ncpu)-1; si[8]=(u32)ncpu; si[9]=8664; si[10]=65536; si[11]=6;
 }
 static LPVOID WINAPI k_EncodePointer(LPVOID p){ return p; }
 static int WINAPI k_MultiByteToWideChar(u32 cp, DWORD fl, const char *s, int n, u16 *w, int wn){

@@ -446,15 +446,16 @@ seh_RtlUnwind:
     push %rbp
     mov %rsp, %rbp
     mov %eax, %r10d
-1:  mov $-1, %eax
-    lock cmpxchg %r10d, bkl_owner(%rip)
+    mov $1, %eax
+    lock xadd %eax, bkl_next(%rip)      /* a number, as at the baker's: the cores get the lock in the order they came */
+    cmp %eax, bkl_serving(%rip)
     je  3f
-    incq bkl_waits(%rip)
+    lock incq bkl_waits(%rip)
 2:  pause
-    cmpl $-1, bkl_owner(%rip)
+    cmp %eax, bkl_serving(%rip)
     jne 2b
-    jmp 1b
-3:  shl $8, %r10d                       /* struct cpu: 256 bytes, aligned; cur, thr, teb come first */
+3:  mov %r10d, bkl_owner(%rip)
+    shl $8, %r10d                      /* struct cpu: 256 bytes, aligned; cur, thr, teb come first */
     lea cpus(%r10), %r10
     mov (%r10), %rax
     mov %rax, cur(%rip)
@@ -482,7 +483,21 @@ gate_enter:
     movups %xmm5, 112(%rsp)
     call *%r11
 gate_leave:                             /* the results (rax, xmm0) stay */
+    cmpl $0, bkl_work(%rip)
+    jne 1f
     movl $-1, bkl_owner(%rip)
+    incl bkl_serving(%rip)              /* (only the core that has the lock writes this) */
+    leave
+    ret
+1:  mov %rax, (%rsp)                    /* the room for arguments is free now; rsi and rdi are the caller's */
+    mov %rsi, 8(%rsp)
+    mov %rdi, 16(%rsp)
+    movups %xmm0, 32(%rsp)
+    call gate_work                      /* gives the lock back, perhaps after letting other threads run */
+    movups 32(%rsp), %xmm0
+    mov (%rsp), %rax
+    mov 8(%rsp), %rsi
+    mov 16(%rsp), %rdi
     leave
     ret
 .align 16
@@ -551,6 +566,25 @@ gate_inside:
    code may have anything live, so the whole FPU/SSE state is kept too (fxsave), on this thread's own stack.
    The switch cannot happen on the interrupt stack (the next tick starts at its top again), so the saved registers move to the
    thread's stack first. If a page of that is not there yet, an ordinary page fault brings it, after the end-of-interrupt. */
+.global ipi_stub
+ipi_stub:                               /* another core wants something (smp.c): the same without the timer's work */
+    push %rax
+    push %rcx
+    push %rdx
+    push %rsi
+    push %rdi
+    push %r8
+    push %r9
+    push %r10
+    push %r11
+    push %rbp
+    mov %rsp, %rbp
+    and $-16, %rsp
+    cld
+    mov 80(%rbp), %rdi
+    mov 88(%rbp), %rsi
+    call ipi_irq
+    jmp 3f
 .global irq0_stub
 irq0_stub:
     push %rax
@@ -572,7 +606,7 @@ irq0_stub:
     mov 80(%rbp), %rdi
     mov 88(%rbp), %rsi
     call timer_wants                    /* (kernel code uses no SSE: nothing to save for these two) */
-    test %eax, %eax
+3:  test %eax, %eax
     jz 1f
     mov 104(%rbp), %rdi                 /* interrupted rsp: the ten registers and the CPU's five words go below it */
     and $-16, %rdi
@@ -603,8 +637,8 @@ irq0_stub:
     pop %rcx
     pop %rax
     iretq
-IRQ irq1_stub, ps2_irq, 0
-IRQ irq12_stub, ps2_irq, 1
+IRQ irq1_stub, ps2_irq_any, 0
+IRQ irq12_stub, ps2_irq_any, 1
 /* spurious IRQ 7 and the local APIC's spurious vector: no end-of-interrupt; spurious IRQ 15: only the first 8259 saw a request */
 .global irq_spurious_stub, irq_spurious15_stub
 irq_spurious_stub:

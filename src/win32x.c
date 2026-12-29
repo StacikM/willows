@@ -491,8 +491,8 @@ static BOOL WINAPI x_RemoveDirectoryW(const u16 *p){ char t[520]; w2a(p,t,520); 
 static DWORD WINAPI x_GetTempFileNameW(const u16 *dir, const u16 *pre, u32 u, u16 *out){ static u32 seq=1; char d[260],p[4],t[300]; w2a(dir,d,260); w2a(pre,p,4); int l=(int)strlen(d); if(l>246){ last_error=111; return 0; } if(l&&d[l-1]=='\\') d[--l]=0; char *q=t; for(const char *z=d;*z;) *q++=*z++; *q++='\\'; for(const char *z=p;*z;) *q++=*z++; DWORD v=u? u : seq++; const char *hx="0123456789ABCDEF"; for(int i=12;i>=0;i-=4) *q++=hx[(v>>i)&15]; *q++='.'; *q++='t'; *q++='m'; *q++='p'; *q=0; a2w(t,out,260); return v; }
 /* condition variables: cooperative scheduling, so a sleep is a yield */
 static BOOL WINAPI x_SetDefaultDllDirectories(DWORD f){ (void)f; return 1; }
-static u64 WINAPI x_SetThreadAffinityMask(HANDLE h, u64 m){ (void)h; return m; }
-static BOOL WINAPI x_GetProcessAffinityMask(HANDLE h, u64 *p, u64 *s){ (void)h; if(p) *p=1; if(s) *s=1; return 1; }
+static u64 WINAPI x_SetThreadAffinityMask(HANDLE h, u64 m){ (void)h;(void)m; return (1ull<<ncpu)-1; }      /* the mask before: every core (threads are not tied to cores) */
+static BOOL WINAPI x_GetProcessAffinityMask(HANDLE h, u64 *p, u64 *s){ (void)h; u64 m=(1ull<<ncpu)-1; if(p) *p=m; if(s) *s=m; return 1; }
 static BOOL WINAPI x_VerifyVersionInfoA(void *v, DWORD m, u64 c){ (void)v;(void)m;(void)c; return 1; }
 static BOOL WINAPI x_GetProductInfo(DWORD a, DWORD b, DWORD c, DWORD d, DWORD *o){ (void)a;(void)b;(void)c;(void)d; if(o) *o=0x30; return 1; }
 static BOOL WINAPI x_AttachConsole(DWORD p){ (void)p; return 0; }

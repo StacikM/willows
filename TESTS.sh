@@ -296,12 +296,12 @@ for d in $slow; do case $d in usb) dev=stick pc=modern ;; *) dev=sata0 pc=sata ;
 mk "notes" && loadvm save "" 'until:Starting notes:60' wait3 typehallo wait1 ctrl-s wait1 typebox.txt ctrl-shift-t wait2 'typeecho meanwhile > /Documents/while.txt' ret wait42 shot1 \
   typeexit ret wait1 ret wait1 typex wait1 at831,87 mb1 wait0.3 mb0 wait1 shot2 y wait2 ctrl-shift-t wait2 typeshutdown ret off:30
 mk "hello > /Documents/hello.txt" "shutdown" && loadvm msgbox "" 'until:Starting hello:60' wait3 ctrl-shift-t wait2 'typeecho meanwhile > /Documents/while.txt' ret wait42 shot1 typeexit ret wait1 ret off:30
-# more CPU cores (smp.c): all of them start, on a BIOS PC and on a UEFI one, and everything else works as before
+# more CPU cores (smp.c): all of them start and run programs, on a BIOS PC and on a UEFI one, and everything else works as before
 CORES=build/dev/testdata-cores; rm -rf "$CORES"; mkdir -p "$CORES/System"; echo all >"$CORES/System/cores.cfg"
-cores(){ rm -f build/dev/test.img; TESTDATA=$CORES tools/dev/mktest.sh "sleep 2" "apitest3 > /Documents/cores.txt" "shutdown" >>"$OUT/mktest.log" 2>&1; }
+cores(){ rm -f build/dev/test.img; TESTDATA=$CORES tools/dev/mktest.sh "sleep 2" "smptest > /Documents/c0.txt" "apitest > /Documents/c1.txt" "apitest2 > /Documents/c2.txt" "apitest3 > /Documents/c3.txt" "cxxtest > /Documents/c4.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1; }
 corevms="cores4"; [ -n "$ovmf" ] && corevms="cores4 cores8"
 for v in $corevms; do case $v in cores4) pc= ;; *) pc=modern ;; esac
-  if cores; then export CPUS=${v#cores}; loadvm $v "$pc" off:90; unset CPUS; else fail "making the disk for $v" "see $OUT/mktest.log"; fi; done
+  if cores; then export CPUS=${v#cores}; loadvm $v "$pc" off:150; unset CPUS; else fail "making the disk for $v" "see $OUT/mktest.log"; fi; done
 # the kernel's lock and the gates in front of its functions, on one core: every API suite
 GATES=build/dev/testdata-gates; rm -rf "$GATES"; mkdir -p "$GATES/System"; echo gates >"$GATES/System/cores.cfg"; rm -f build/dev/test.img
 if TESTDATA=$GATES tools/dev/mktest.sh "sleep 2" "apitest > /Documents/g1.txt" "apitest2 > /Documents/g2.txt" "apitest3 > /Documents/g3.txt" "cxxtest > /Documents/g4.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1
@@ -312,9 +312,11 @@ if [ -z "$l" ]; then fail "busy threads" "no report: see $OUT/serial-load.txt"
 elif stood load; then fail "busy threads: the desktop stood still" "see $OUT/serial-load.txt"
 elif [ "$w" -le 200 ] && [ "$share" -ge 25 ]; then pass "60 busy threads: the desktop goes on, everybody gets a turn (worst Sleep(10) $w ms)"; else fail "busy threads" "$l"; fi
 if grep -q '^programs: ok' "$OUT/disk-load/Documents/programs.txt" 2>/dev/null; then pass "40 programs at the same time"; else fail "40 programs at the same time" "see $OUT/disk-load/Documents/programs.txt and $OUT/serial-load.txt"; fi
-for v in $corevms; do n=${v#cores} s="$OUT/serial-$v.txt"
-  if grep -q "CPU cores: $n found, $n started" "$s" && grep -q 'ALL TESTS PASSED' "$OUT/disk-$v/Documents/cores.txt" 2>/dev/null && [ "$(cat "$OUT/off-$v")" = 0 ] && ! grep -q 'CPU exception\|\*\*\* PANIC\|\[smp!\]' "$s"
-  then pass "$n CPU cores start"; else fail "$n CPU cores" "see $s and $OUT/disk-$v/Documents/cores.txt"; fi; done
+for v in $corevms; do n=${v#cores} s="$OUT/serial-$v.txt" c="$OUT/disk-$v/Documents"
+  if ! grep -q "CPU cores: $n found, $n started" "$s"; then fail "$n CPU cores do not start" "see $s"
+  elif stood $v; then fail "$n CPU cores: the desktop stood still" "see $s"
+  elif [ "$(cat "$c"/c[0-4].txt 2>/dev/null | grep -c 'ALL TESTS PASSED')" = 5 ] && grep -q '^load:' "$c/load.txt" && [ "$(cat "$OUT/off-$v")" = 0 ] && ! grep -q '\*\*\* PANIC\|\[smp!\]' "$s"
+  then pass "$n CPU cores run programs ($(sed -n 's/.*: \([0-9.]* times as fast\)/\1/p' "$c/c0.txt")), all API suites"; else fail "$n CPU cores" "see $s and $c/c*.txt"; fi; done
 s="$OUT/serial-gates.txt" c="$OUT/disk-gates/Documents"
 if grep -q 'gates on' "$s" && [ "$(cat "$c"/g[1-4].txt 2>/dev/null | grep -c 'ALL TESTS PASSED')" = 4 ] && grep -q '^load:' "$c/load.txt" && [ "$(cat "$OUT/off-gates")" = 0 ] && ! grep -q '\*\*\* PANIC\|\[smp!\]' "$s"
 then pass "the kernel's lock and gates: all API suites"; else fail "the kernel's lock and gates" "see $s and $c/g*.txt"; fi

@@ -43,6 +43,7 @@ void idt_init(void){
      acknowledged, which happens on real hardware even with the line masked; the local APIC has its own spurious vector. Without
      a gate they would be an empty IDT entry: a crash. */
   extern void irq_spurious_stub(void), irq_spurious15_stub(void);
+  extern void ipi_stub(void); set_gate(0xF0,(u64)ipi_stub); idt[0xF0].ist=2;      /* from another core (IPI_VECTOR in smp.c) */
   set_gate(0x27,(u64)irq_spurious_stub); set_gate(0x2F,(u64)irq_spurious15_stub); set_gate(0xFF,(u64)irq_spurious_stub);
   idt[0x20].ist=idt[0x21].ist=idt[0x2C].ist=idt[0x27].ist=idt[0x2F].ist=idt[0xFF].ist=2;
   struct { u16 lim; u64 base; } __attribute__((packed)) d={sizeof idt-1,(u64)idt};
@@ -69,8 +70,9 @@ void timer_init(void){
   __asm__ volatile("sti");
 }
 static void sput(const char *s){ for(;*s;s++){ while(!(inb(0x3FD)&0x20)); outb(0x3F8,*s); } }
-void timer_tick(void){
-  ticks++; ps2_tick(); tp_tick();
+void timer_tick(void){ ticks++; smp_tick(); }
+void dev_tick(void){                                                    /* (on the core that has the kernel's lock) */
+  ps2_tick(); tp_tick();
   usb_poll();                                                           /* USB keyboards and mice: their reports, key repeat */
   audio_tick();                                                         /* keep the sound card's ring filled */
   if(ticks%3000==0 && cur && cur!=&procs[0] && cur->img.is32){                  /* debugging aid: a 32-bit program that is still running -> its latest Windows calls go to the serial log */
@@ -175,12 +177,16 @@ static int veh_redirect(struct regs *r, u64 cr2){
 static void exception(struct regs *r, u64 cr2);
 void exception_handler(struct regs *r){
   u64 cr2; __asm__ volatile("mov %%cr2,%0":"=r"(cr2));
-  int had=bkl_enter(); exception(r,cr2);
+  extern volatile int smp_stopped; if(smp_stopped && r->vec==2) for(;;) __asm__ volatile("cli; hlt");      /* smp_quiet() */
+  int had=bkl_mine();
+  if(!had){ if(r->rflags&0x200) __asm__ volatile("sti"); bkl_lock(); __asm__ volatile("cli"); }     /* (the clock must not stand still while this core waits) */
+  exception(r,cr2);
   if(r->rip!=(u64)veh_dispatch) bkl_leave(had);                          /* (veh_dispatch is where the thread goes on, and it is kernel code) */
 }
 static void exception(struct regs *r, u64 cr2){
   if(r->vec==14 && vmem_grow_stack(cr2)) return;                         /* a stack growing into its reservation: the page is there now, retry */
   if(r->vec==14 && (r->err&3)==3 && pe_cow_fault(cr2)) return;           /* a write to a shared image page: now a private copy, retry */
+  if(r->vec==14 && (r->err&3)==3 && ncpu>1 && (vm_page_entry(cr2)&3)==3){ __asm__ volatile("invlpg (%0)"::"r"(cr2):"memory"); return; }     /* another core was faster */
   if(veh_redirect(r,cr2)) return;                                         /* the program's own exception handlers get a look first */
   xprintf("\n*** CPU exception %d (%s) err=%x rip=%p", (int)r->vec, r->vec<15?names[r->vec]:"?", (u32)r->err, r->rip);
   if(r->vec==14) xprintf(" cr2=%p", cr2);

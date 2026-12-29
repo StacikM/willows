@@ -36,7 +36,7 @@ static u16 WINAPI y_QueryDepthSList(u64 *h){ return (u16)h[1]; }
 static u64 *WINAPI y_InterlockedPushListSListEx(u64 *h, u64 *first, u64 *last, DWORD n){ u64 *old=(u64*)h[0]; last[0]=h[0]; h[0]=(u64)first; h[1]+=n; return old; }
 static long WINAPI y_SetThreadDescription(HANDLE t, const u16 *d){ (void)t;(void)d; return 0; }
 static BOOL WINAPI y_SetThreadStackGuarantee(DWORD *s){ (void)s; return 1; }
-static DWORD WINAPI y_GetCurrentProcessorNumber(void){ return 0; }
+static DWORD WINAPI y_GetCurrentProcessorNumber(void){ return smp_on? (DWORD)cpu_no() : 0; }
 
 /* ================= COM / OLE basics ================= */
 /* COM apartments, per thread (TEB+0x1B10: type 1 = STA, 2 = MTA; TEB+0x1B14: CoInitialize count). mta_users counts the threads of a

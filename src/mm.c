@@ -19,7 +19,7 @@ int vm_map(u64 virt, u64 phys, u64 len){
     if(!(pdpt[i3]&1)){ u64 *pd=kmalloc(4096,4096); if(!pd) return -1; pdpt[i3]=(u64)pd|3; }
     ((u64*)(pdpt[i3]&~0xFFFull))[i2]=(phys+off)|0x83;
   }
-  u64 cr3; __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3":"=r"(cr3)::"memory");   /* flush TLB */
+  u64 cr3; __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3":"=r"(cr3)::"memory"); TLB_CHANGED();   /* flush TLB */
   return 0;
 }
 /* RAM above 4 GB (multiboot memory map): mapped at a kernel window [HWIN, HWIN+len) with 2 MB pages. Programs' VirtualAlloc pages
@@ -61,11 +61,13 @@ static u64 *pt_for(u64 virt, int create){
 int vm_map_page(u64 virt, u64 phys){
   if(virt<0x100000000ull || (virt>>39)) return -1;
   u64 *pt=pt_for(virt,1); if(!pt) return -1;
+  if(pt[(virt>>12)&511]&1) TLB_CHANGED();                            /* (another page was there, e.g. the shared one) */
   pt[(virt>>12)&511]=phys|3; __asm__ volatile("invlpg (%0)"::"r"(virt):"memory"); return 0;
 }
 int vm_map_page_ro(u64 virt, u64 phys){                             /* read-only (shared image pages: a write faults and gets its own copy) */
   if(virt<0x100000000ull || (virt>>39)) return -1;
   u64 *pt=pt_for(virt,1); if(!pt) return -1;
+  if(pt[(virt>>12)&511]&1) TLB_CHANGED();
   pt[(virt>>12)&511]=phys|1; __asm__ volatile("invlpg (%0)"::"r"(virt):"memory"); return 0;
 }
 u64 vm_page_entry(u64 virt){                                        /* the page-table entry for virt in the image area (0 if none) */
@@ -75,13 +77,13 @@ u64 vm_page_entry(u64 virt){                                        /* the page-
 u64 vm_unmap_page(u64 virt){                                        /* the physical page that was there (0 if none) */
   if(virt<0x100000000ull || (virt>>39)) return 0;
   u64 *pt=pt_for(virt,0); if(!pt) return 0; u64 e=pt[(virt>>12)&511]; if(!(e&1)) return 0;
-  pt[(virt>>12)&511]=0; __asm__ volatile("invlpg (%0)"::"r"(virt):"memory"); return e&0x000FFFFFFFFFF000ull;
+  pt[(virt>>12)&511]=0; __asm__ volatile("invlpg (%0)"::"r"(virt):"memory"); TLB_CHANGED(); return e&0x000FFFFFFFFFF000ull;
 }
 /* the physical 2 MB page behind a vm_map'ed virtual address (0 if none), and removing it */
 u64 vm_unmap2m(u64 virt){
   unsigned i3=(virt>>30)&511, i2=(virt>>21)&511; if(virt<0x100000000ull || (virt>>39) || !(pdpt[i3]&1)) return 0;
   u64 *pd=(u64*)(pdpt[i3]&~0xFFFull); u64 e=pd[i2]; if(!(e&1) || !(e&0x80)) return 0;
-  pd[i2]=0; __asm__ volatile("invlpg (%0)"::"r"(virt):"memory"); return e&0x000FFFFFFFE00000ull;
+  pd[i2]=0; __asm__ volatile("invlpg (%0)"::"r"(virt):"memory"); TLB_CHANGED(); return e&0x000FFFFFFFE00000ull;
 }
 static u64 heap_free_bytes;                                         /* capacity sitting in the heap's free lists (kept by heap_alloc/heap_free) */
 u64 mm_free(void){                                                  /* what can still be handed out: untouched RAM plus freed memory waiting for reuse */
@@ -188,7 +190,7 @@ void *mm_map_dev(u64 phys, u64 len, int wc){
     for(u64 a=b, o=dev_next; a<e; a+=0x200000, o+=0x200000) devpd[o>>30][(o>>21)&511]=a|0x83|fl;
     r=(void*)(DEVWIN+dev_next+(phys-b)); dev_next+=e-b;
   }
-  u64 cr3; __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3":"=r"(cr3)::"memory");
+  u64 cr3; __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3":"=r"(cr3)::"memory"); TLB_CHANGED();
   return r;
 }
 

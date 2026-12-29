@@ -27,6 +27,8 @@ extern "C" {
     pub fn ui_width(f: *const Font, s: *const u8, n: i32) -> i32;
     pub fn ui_lineh(f: *const Font) -> i32;
 
+    /// stop the other CPU cores (src/smp.c)
+    pub fn smp_quiet();
     /// the running program's name, or NULL in the kernel's own context (src/panic.c)
     pub fn panic_proc_name() -> *const u8;
     /// "xul.dll+1234" for an address inside a program or DLL; 0 if it is not in one

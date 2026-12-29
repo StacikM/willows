@@ -71,7 +71,7 @@ static void decommit(u64 a, u64 e){
     u64 *pdp=pdpt_of(v,0); if(!pdp){ v=(v|0x7FFFFFFFFFull)+1; continue; }   /* skip unmapped 512 GB / 1 GB / 2 MB areas quickly */
     if(!(pdp[i3]&1)){ v=(v|0x3FFFFFFFull)+1; continue; }
     u64 *pd=(u64*)(pdp[i3]&~0xFFFull); if(!(pd[i2]&1)){ v=(v|0x1FFFFFull)+1; continue; }
-    u64 *p=pte(v,0); if(p && (*p&1)){ pg_free(mm_p2v(*p&0x000FFFFFFFFFF000ull)); *p=0; invlpg(v); committed_pages--; }
+    u64 *p=pte(v,0); if(p && (*p&1)){ pg_free(mm_p2v(*p&0x000FFFFFFFFFF000ull)); *p=0; invlpg(v); TLB_CHANGED(); committed_pages--; }
     v+=4096;
   }
 }

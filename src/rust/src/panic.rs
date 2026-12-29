@@ -120,6 +120,7 @@ pub fn panic_with(reason: &str, r: &PanicRegs) -> ! {
         unsafe { kernel::kputs(b"\n*** kernel panic while reporting a panic; halted\n\0".as_ptr()) }
         halt();
     }
+    unsafe { kernel::smp_quiet() }
     let mut rep = Report { screen: Screen::start() };
     rep.heading("Willows stopped");
     rep.gap(10);

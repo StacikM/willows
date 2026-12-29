@@ -450,7 +450,7 @@ static void thread_done(struct thread *t, u32 code){             /* thread objec
   t->done=1; t->code=code; t->zombie=1;
 }
 void thread_free_zombies(void){                                   /* stacks and TEBs of finished threads (never the running one) */
-  for(int i=0;i<MAXTHR;i++){ struct thread *t=&threads[i]; if(!t->used || !t->zombie || t==cur_thr) continue;
+  for(int i=0;i<MAXTHR;i++){ struct thread *t=&threads[i]; if(!t->used || !t->zombie || t==cur_thr || sched_running(MAXPROC+i)) continue;
     u64 *arr=(u64*)t->teb[0x58/8]; (void)arr;
     if(t->teb[0x1780/8]) heap_free((void*)t->teb[0x1780/8]);
     vmem_release(t->stack); vmem_release(t->teb); t->used=0; }
@@ -514,6 +514,7 @@ static HANDLE create_thread(u64 stk, u64 fn, u64 arg, DWORD fl, DWORD *tid){
   t->rsp=(u64)sp;
   if(tid) *tid=t->tid;
   HANDLE h=thread_handle(idx,t->tid); if(!h){ t->used=0; vmem_release(stack); vmem_release(teb); return 0; }
+  sched_new(MAXPROC+idx);
   kdbg("  [thread] %s: new thread %x (start %p)\n",cur->name,t->tid,(void*)fn);
   return h;
 }
@@ -529,11 +530,11 @@ static struct thread *thr_of(HANDLE h){
 }
 static DWORD WINAPI_ t_ResumeThread(HANDLE h){
   struct kobj *o=ko_get(h);
-  if(o && o->kind==KO_THREAD && o->thr>=MAXTHR){ struct proc *p=&procs[o->thr-MAXTHR]; DWORD was=p->main_suspended; p->main_suspended=0; return was; }   /* a process started suspended */
-  struct thread *t=thr_of(h); if(!t) return 0; DWORD was=t->suspended; t->suspended=0; return was;
+  if(o && o->kind==KO_THREAD && o->thr>=MAXTHR){ struct proc *p=&procs[o->thr-MAXTHR]; DWORD was=p->main_suspended; p->main_suspended=0; bkl_work=1; return was; }   /* a process started suspended */
+  struct thread *t=thr_of(h); if(!t) return 0; DWORD was=t->suspended; t->suspended=0; bkl_work=1; return was;
 }
 u64 thread_main_handle(int pid){ return thread_handle(MAXTHR+pid,8+pid*4); }   /* a handle to a process's main thread (PROCESS_INFORMATION.hThread) */
-static DWORD WINAPI_ t_SuspendThread(HANDLE h){ struct thread *t=thr_of(h); if(!t || t==cur_thr) return 0; DWORD was=t->suspended; t->suspended=1; return was; }
+static DWORD WINAPI_ t_SuspendThread(HANDLE h){ struct thread *t=thr_of(h); if(!t || t==cur_thr) return 0; DWORD was=t->suspended; t->suspended=1; sched_stop(t->pid,MAXPROC+(int)(t-threads)); return was; }
 static BOOL WINAPI_ t_GetExitCodeThread(HANDLE h, DWORD *c){
   if(h==(HANDLE)-2){ if(c) *c=259; return 1; }
   struct kobj *o=ko_get(h); if(!o || o->kind!=KO_THREAD){ set_err(6); return 0; }
@@ -543,7 +544,9 @@ static BOOL WINAPI_ t_TerminateThread(HANDLE h, DWORD code){
   struct thread *t=thr_of(h);
   if(!t){ struct kobj *o=ko_get(h); if(o && o->kind==KO_THREAD && o->thr==MAXTHR+cur->pid) proc_exit((int)code); set_err(6); return 0; }
   if(t==cur_thr) t_ExitThread(code);
-  thread_done(t,code); return 1;
+  u32 tid=t->tid; t->suspended=1; sched_stop(t->pid,MAXPROC+(int)(t-threads));      /* (off the other cores first; it may have ended by itself meanwhile) */
+  if(t->used && t->tid==tid && !t->done) thread_done(t,code);
+  return 1;
 }
 static DWORD WINAPI_ t_GetCurrentThreadId(void){ return thread_cur_tid(); }
 static DWORD WINAPI_ t_GetCurrentProcessId(void){ return cur? (DWORD)cur->pid : 0; }

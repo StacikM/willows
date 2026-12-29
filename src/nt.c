@@ -18,13 +18,14 @@ static long WINAPI nt_NtQuerySystemInformation(u32 cls, u8 *buf, u32 len, u32 *r
     case 0: {                                                             /* SystemBasicInformation */
       if(ret) *ret=64; if(len<64) return (long)ST_INFO_LENGTH_MISMATCH; memset(buf,0,64);
       *(u32*)(buf+4)=156250; *(u32*)(buf+8)=4096; u32 pages=(u32)(mm_total()/4096); *(u32*)(buf+12)=pages; *(u32*)(buf+16)=1; *(u32*)(buf+20)=pages; *(u32*)(buf+24)=65536;
-      *(u64*)(buf+32)=0x10000; *(u64*)(buf+40)=0x7FFFFFFEFFFFull; *(u64*)(buf+48)=1; buf[56]=1; return 0; }
+      *(u64*)(buf+32)=0x10000; *(u64*)(buf+40)=0x7FFFFFFEFFFFull; *(u64*)(buf+48)=(1ull<<ncpu)-1; buf[56]=(u8)ncpu; return 0; }
     case 1: {                                                             /* SystemProcessorInformation: architecture 9 = AMD64 */
       if(ret) *ret=12; if(len<12) return (long)ST_INFO_LENGTH_MISMATCH; memset(buf,0,12); *(u16*)buf=9; *(u16*)(buf+2)=6; *(u16*)(buf+4)=0x9E0A; *(u16*)(buf+6)=1; *(u32*)(buf+8)=0; return 0; }
     case 3: {                                                             /* SystemTimeOfDayInformation: boot time, current time (100 ns since 1601) */
       if(ret) *ret=48; if(len<48) return (long)ST_INFO_LENGTH_MISMATCH; memset(buf,0,48); u64 now=filetime_now(); *(u64*)buf=now-up_ms*10000ull; *(u64*)(buf+8)=now; return 0; }
     case 8: {                                                             /* SystemProcessorPerformanceInformation: one entry per CPU */
-      if(ret) *ret=48; if(len<48) return (long)ST_INFO_LENGTH_MISMATCH; memset(buf,0,48); u64 t=up_ms*10000ull; *(u64*)buf=t*9/10; *(u64*)(buf+8)=t/10; *(u64*)(buf+16)=t/20; return 0; }
+      u32 n=len/48; if(n>(u32)ncpu) n=(u32)ncpu; if(ret) *ret=48*(n? n : (u32)ncpu); if(!n) return (long)ST_INFO_LENGTH_MISMATCH; memset(buf,0,48*n); u64 t=up_ms*10000ull;
+      for(;n--;buf+=48){ *(u64*)buf=t*9/10; *(u64*)(buf+8)=t/10; *(u64*)(buf+16)=t/20; } return 0; }
     case 0x4B: {                                                          /* SystemProcessorBrandString-like requests are not provided */
       return (long)ST_NOT_IMPLEMENTED; }
     default: return (long)ST_INVALID_INFO_CLASS;

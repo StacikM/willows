@@ -21,8 +21,14 @@ int procs_alive(void){ int n=0; for(int i=1;i<MAXPROC;i++) if(procs[i].used) n++
 /* Preemption (timer interrupt, boot.S irq0_stub): a thread that keeps running its own code for a whole time slice gives the CPU
    to the others, as on Windows - programs spin-wait for other threads (Firefox at shutdown) and would otherwise freeze the system.
    Only program code is interrupted this way: the kernel is not written to be re-entered halfway through one of its functions. */
-static u32 slice_t0;
 #define SLICE_MS 10
+/* Several CPU cores (smp.c): each picks its next thread here by itself, with the kernel's lock. The first core runs everything the others
+   cannot: the desktop, which is also the first core's idle loop, and 32-bit programs. The others take the threads that have something to
+   compute, look after the waiting ones when they are woken up for it (smp_kick), and sleep in sched_idle_loop when there is nothing. */
+struct sched scs[MAXCPU]={ [1 ... MAXCPU-1]={.slot=-1} };
+static u8 on[MAXPROC+MAXTHR];                                        /* the core that runs this slot, +1 */
+static struct sched *mine(void){ return &scs[smp_on? cpu_no() : 0]; }
+static int slot_pid(int q){ return q<MAXPROC? q : threads[q-MAXPROC].pid; }
 /* Waking threads quickly. Waits here are loops that recheck their condition whenever the thread gets the CPU, and the CPU goes round
    all threads in turn; a thread that computes keeps it for a whole slice. So a hand-off between two threads (an event, a condition
    variable, WakeByAddress) used to take until the next timer tick when idle, and 10 ms per busy thread otherwise - far too slow for
@@ -35,8 +41,9 @@ static u32 slice_t0;
    at least every DESK_MS (less often if it needs long itself), and the round goes on when a sweep has taken SLICE_MS. After every
    turn in the round there is a sweep, for the waits that end by themselves (Sleep, timeouts). */
 volatile int wake_pending;
-static int sweep, sweep_left, ring, in_ring;                         /* a sweep: the slot looked at last, and how many are left; the slot whose turn it was last in the round, and whether it is its turn now */
-static u32 ring_t, desk_t, desk_in, desk_ms;                         /* when the last turn in the round ended; when the desktop last had the CPU, got it, and how long it kept it */
+volatile int tick_sweep;                                             /* the timer wants a sweep (for Sleep and timeouts), but may not touch the rest */
+static int sweep, sweep_left, ring;                                  /* a sweep: the slot looked at last, and how many are left; the slot whose turn it was last in the round. For each core, in struct sched: in_ring: its thread's turn is one in the round; ring_t: when its last such turn ended */
+static u32 desk_t, desk_in, desk_ms;                                 /* when the desktop last had the CPU, got it, and how long it kept it */
 #define DESK_MS 20
 static u8 waits[MAXPROC+MAXTHR]; static int from_wait;               /* the thread in this slot last gave the CPU away in idle_wait(), so it only wants to look whether its wait is over
                                                                         (not thread.c's notes of what a thread waits for: a thread that is ended in a wait leaves one behind for the next in its slot) */
@@ -66,8 +73,8 @@ static void freeze_check(const u64 *fr){                                 /* fr: 
    thread switch, with the place in the code: long means one call held everything up, short that too many threads wanted the CPU. */
 const char *volatile disk_doing;                                         /* disk.c: "reading" or "writing" while the kernel waits for a disk and nothing else can run */
 static struct { u32 ms[MAXPROC], disk, hold; u64 rip; int who; } st;
-static void stall_count(u64 rip){
-  int i=cur? (int)(cur-procs) : 0; u32 hold=ticks-slice_t0; st.ms[i]++; if(disk_doing) st.disk++;
+static void stall_count(u64 rip){                                        /* (of the first core, where the desktop runs) */
+  int i=slot_pid(scs[0].slot); u32 hold=ticks-scs[0].slice_t0; st.ms[i]++; if(disk_doing) st.disk++;
   if(hold>st.hold){ st.hold=hold; st.rip=rip; st.who=i; }
 }
 void stall_check(void){
@@ -80,59 +87,119 @@ void stall_check(void){
   if((u32)(ticks-min_t)>=60000){ if(min_n) kdbg("  [stall] in the last minute: %u times, %u ms in all (%u s after boot)\n",min_n,min_ms,ticks/1000); min_t=ticks; min_n=min_ms=0; }
   memset(&st,0,sizeof st); seen=ticks;
 }
-static int preempts(u64 rip, u64 cs){
-  if(cs!=0x08 || !cur || cur==&procs[0]) return 0;                  /* 64-bit code of a program (not WOW's 32-bit mode, not the kernel's own loop) */
-  if(rip<(u64)kernel_text_end) return 0;                             /* inside the kernel */
-  return (u32)(ticks-slice_t0)>=SLICE_MS || wake_pending;
+static int slot_runnable(int q){
+  int k=procs[slot_pid(q)].killer; if(k && k!=q+1) return 0;           /* (its process is ending) */
+  if(q<MAXPROC) return procs[q].used && !procs[q].main_done && !procs[q].main_suspended;
+  return thread_runnable(q-MAXPROC);
+}
+int preempts(u64 rip, u64 cs){                                       /* (without the lock: only looks) */
+  struct sched *s=mine();
+  if(cs!=0x08 || s->slot<=0) return 0;                              /* 64-bit code of a program (not WOW's 32-bit mode, not the kernel's own loop) */
+  if(rip<(u64)kernel_text_end){ if(smp_on && preempts(~0ull,cs)){ s->late=1; bkl_work=1; } return 0; }      /* inside the kernel: when its call ends (gate_work) */
+  return (u32)(ticks-s->slice_t0)>=SLICE_MS || (wake_pending && s==&scs[ticks%(u32)ncpu]) || !slot_runnable(s->slot);      /* (woken threads: the cores take turns in looking for them, so that nobody's slices are always cut short) */
 }
 /* Every tick, still on the interrupt stack: is there something for timer_preempt to do? It runs on the thread's own stack, as it may
    switch threads or end the program. */
 int timer_wants(u64 rip, u64 cs){
-  stall_count(rip); return preempts(rip,cs) || (watching && ticks-alive_t>=5000);
+  stall_count(rip); return preempts(rip,cs) || (watching && ticks-alive_t>=5000 && (bkl_mine() || cs!=0x08));      /* (when another core has the lock for so long, that core looks: smp.c) */
 }
+int freeze_wants(void){ return watching && ticks-alive_t>=5000 && bkl_mine(); }
 void timer_preempt(u64 rip, u64 cs, const u64 *frame){
-  int had=bkl_enter(); freeze_check(frame); if(preempts(rip,cs)) schedule(); bkl_leave(had);
+  int had=bkl_mine();
+  if(!had){ __asm__ volatile("sti"); bkl_lock(); }                     /* (on the thread's own stack: waiting for the lock need not hold up the clock) */
+  if(had || cs!=0x08) freeze_check(frame);
+  if(preempts(rip,cs)) schedule();
+  bkl_leave(had);
 }
-static int slot_runnable(int q){
-  if(q<MAXPROC) return procs[q].used && !procs[q].main_done && !procs[q].main_suspended;
-  return thread_runnable(q-MAXPROC);
+/* A program's call into the kernel ends, and bkl_work is set (gate_leave in boot.S). A thread that makes one call after the other, or waits for the lock
+   most of the time, is hardly ever met in its own code by the timer: it would keep its core forever. */
+void gate_work(void){
+  struct sched *s=mine(); if(s->late && s->slot>0 && !procs[slot_pid(s->slot)].img.is32) schedule();
+  bkl_unlock();
+}
+int sched_late(void){ for(int i=0;i<ncpu;i++) if(scs[i].late) return 1; return 0; }
+static int can(int q, int me){                                         /* may core `me` run this slot now? */
+  if(!slot_runnable(q) || (on[q] && on[q]!=me+1)) return 0;
+  return !me || (q && !procs[slot_pid(q)].img.is32);
+}
+int sched_running(int slot){ return on[slot]; }
+void sched_new(int slot){ waits[slot]=0; bkl_work=1; }                    /* a new thread: not waiting (as the last one in this slot may have been) */
+int sched_idle_cpu(void){ for(int i=1;i<ncpu;i++) if(scs[i].idle) return i; return 0; }
+/* bkl_work: is there something for a sleeping core? */
+int sched_work(void){
+  if(wake_pending || sweep_left) return 1;
+  for(int q=1, N=MAXPROC+thr_top;q<N;q++) if(!waits[q] && !on[q] && can(q,1)) return 1;
+  return 0;
+}
+/* Take a process's threads off the other cores (one slot, or all but the caller's), before something they use goes away or because they are
+   suspended. The caller has made sure that slot_runnable() refuses them. A thread inside the kernel first finishes its call: the lock is given back
+   for that, so what the caller knew may have changed afterwards. */
+void sched_stop(int pid, int slot){
+  if(!smp_on) return;
+  for(;;){
+    int me=cpu_no(), busy=0;
+    for(int i=0;i<ncpu;i++){ int q=scs[i].slot; if(i!=me && q>0 && (slot>=0? q==slot : slot_pid(q)==pid)){ busy=1; smp_kick(i); } }
+    if(!busy) return;
+    bkl_unlock(); for(int i=0;i<200;i++) __asm__ volatile("pause"); bkl_lock();
+    if(scs[me].slot>0 && !slot_runnable(scs[me].slot)) schedule();         /* (somebody stops this thread meanwhile) */
+  }
 }
 /* Run the next runnable thread: slots 0..MAXPROC-1 are the processes' main threads, MAXPROC.. the extra threads (thread.c). */
 void schedule(void){
-  slice_t0=alive_t=ticks;
-  const int N=MAXPROC+thr_top; int pos= cur_thr? MAXPROC+(int)(cur_thr-threads) : (int)(cur-procs);
-  waits[pos]= pos && from_wait; from_wait=0;
+  struct sched *s=mine(); const int me=(int)(s-scs);
+  s->slice_t0=alive_t=ticks; s->late=0;
+  const int N=MAXPROC+thr_top; int pos=s->slot;
+  if(pos>=0) waits[pos]= pos && from_wait;
+  from_wait=0;
+  if(tick_sweep){ tick_sweep=0; wake_pending=1; }
   if(!pos){ desk_t=ticks; desk_ms=ticks-desk_in; if(desk_ms>50) desk_ms=50; }
-  if(in_ring || wake_pending){ if(!sweep_left) sweep=pos; sweep_left=N; wake_pending=0; if(in_ring) ring_t=ticks; in_ring=0; }               /* (woken again during a sweep: it goes on from where it is, so that everybody gets a turn) */
+  if(s->in_ring || wake_pending){ if(!sweep_left && pos>=0) sweep=pos; sweep_left=N; wake_pending=0; if(s->in_ring) s->ring_t=ticks; s->in_ring=0; }               /* (woken again during a sweep: it goes on from where it is, so that everybody gets a turn) */
   int pick=-1;
-  if(pos && (u32)(ticks-desk_t)>=(desk_ms*2>DESK_MS? desk_ms*2 : DESK_MS) && slot_runnable(0)) pick=0;
-  while(pick<0 && sweep_left && (u32)(ticks-ring_t)<SLICE_MS){       /* the next waiting thread */
-    sweep=(sweep+1)%N; sweep_left--;
-    if(sweep!=pos && slot_runnable(sweep) && waits[sweep]) pick=sweep; }
-  for(int any=0;any<2 && pick<0;any++) for(int k=1;k<=N && pick<0;k++){                    /* the round: the threads that are not waiting */
-    int q=(ring+k)%N;
-    if(!slot_runnable(q) || (!any && waits[q])) continue;
-    pick=ring=q; in_ring=1;
+  if(!me && pos && (u32)(ticks-desk_t)>=(desk_ms*2>DESK_MS? desk_ms*2 : DESK_MS) && slot_runnable(0)) pick=0;
+  const int help= !me && sched_idle_cpu();                                /* threads that compute are better off on a core that sleeps: the desktop keeps this one */
+  for(int late=0;late<2 && pick<0;late++){
+    while(pick<0 && sweep_left && (late || (u32)(ticks-s->ring_t)<SLICE_MS)){       /* the next waiting thread */
+      sweep=(sweep+1)%N; sweep_left--;
+      if(sweep!=pos && waits[sweep] && can(sweep,me)) pick=sweep; }
+    for(int k=1;k<=N && pick<0 && !late;k++){                              /* the round: the threads that are not waiting */
+      int q=(ring+k)%N;
+      if(waits[q] || !can(q,me)) continue;
+      if(help && q && can(q,1)){ bkl_work=1; continue; }
+      pick=ring=q; s->in_ring=1;
+    }
   }
+  if(pick<0 && !me) pick=0;                                               /* (never: the desktop does not wait) */
   if(!pick) desk_in=ticks;
+  if(sweep_left && ncpu>1) bkl_work=1;                                    /* this one may go on for long: another core does the rest */
   {
-    int q=pick; if(q<0) return;
+    int q=pick;                                                           /* -1: nothing to do for this core, it goes to sleep */
     if(q==pos) return;
-    u64 *save= cur_thr? &cur_thr->rsp : &cur->rsp, next;
+    u64 *save= pos<0? &s->idle_rsp : cur_thr? &cur_thr->rsp : &cur->rsp, next;
     __asm__ volatile("cli");
-    if(q<MAXPROC){ cur=&procs[q]; cur_thr=0; cur_teb=cur->teb; next=cur->rsp; }
+    if(pos>=0) on[pos]=0;
+    if(q<0){ cur=&procs[0]; cur_thr=0; cur_teb=0; next=s->idle_rsp; }
+    else if(q<MAXPROC){ cur=&procs[q]; cur_thr=0; cur_teb=cur->teb; next=cur->rsp; }
     else { struct thread *t=&threads[q-MAXPROC]; cur=&procs[t->pid]; cur_thr=t; cur_teb=t->teb; next=t->rsp; }
+    s->slot=q; if(q>=0) on[q]=(u8)(me+1);
     win32_set_context(cur); bkl_sync_cur();
     ctx_switch(save,next);
     __asm__ volatile("sti");                       /* resumed: back in the previous thread's context */
     return;
   }
 }
+/* Sleep until an interrupt. `idle` is only set while the core has the lock, and interrupts stay off until it sleeps: a kick cannot get lost. */
+static void sleep_core(struct sched *s){
+  __asm__ volatile("cli"); s->idle=1; bkl_unlock(); __asm__ volatile("sti; hlt"); bkl_lock(); s->idle=0;
+}
+void sched_idle_loop(void){                                               /* the other cores (smp.c) start and rest here */
+  struct sched *s=mine(); bkl_lock();
+  for(;;){ schedule(); sleep_core(s); }
+}
 /* Wait for something to happen: let other processes run; sleep the CPU if nobody else wants it. */
 void idle_wait(void){
   static u32 last;
   net_poll(); disk_pump();
-  if(procs_alive()==0 || cur==&procs[0]){ if(last==ticks && !wake_pending && !sweep_left){ bkl_unlock(); __asm__ volatile("hlt"); bkl_lock(); } last=ticks; }   /* (not while a woken thread waits for its turn) */
+  if(procs_alive()==0 || cur==&procs[0]){ if(last==ticks && !wake_pending && !sweep_left) sleep_core(scs); last=ticks; }   /* (not while a woken thread waits for its turn) */
   from_wait=1; schedule();
 }
 
@@ -153,7 +220,10 @@ static void release_pipes(struct proc *p){                 /* the child's copies
   p->ninh=0;
 }
 void proc_exit(int code){
-  struct proc *p=cur; proc_last_exit[p->pid]=code;
+  struct proc *p=cur; int slot=mine()->slot;
+  if(p->killer && p->killer!=slot+1) for(;;) schedule();                 /* another of its threads is ending it already, or somebody else is */
+  p->killer=slot+1; sched_stop(p->pid,-1);
+  proc_last_exit[p->pid]=code;
   release_pipes(p);
   p->cap_on=0;                                        /* the exit note belongs on the Console, not in the terminal output */
   con_quiet++; kprintf("\n< %s exited with code %u (0x%x)\n",p->name,(u32)code,(u32)code); con_quiet--;
@@ -176,6 +246,8 @@ void proc_kill(int pid){                             /* close button on a window
   if(pid<=0||pid>=MAXPROC||!procs[pid].used) return;
   struct proc *p=&procs[pid];
   if(p==cur) proc_exit(0xC000013A);
+  p->killer=-1; sched_stop(pid,-1);
+  if(!p->used || p->killer!=-1) return;                                   /* (it ended by itself meanwhile) */
   release_pipes(p);
   con_quiet++; kprintf("\n< %s closed\n",p->name); con_quiet--;
   wm_cleanup(pid); p->used=0; thread_kill_all(pid); dll_cleanup(pid); vmem_cleanup(pid); heap_free_process(pid); kobj_proc_exit(pid); { extern void veh_proc_exit(int); veh_proc_exit(pid); seh_proc_exit(pid); } pe_unload(p->img.base);
@@ -208,7 +280,7 @@ static int spawn_core(const char *display, const void *data, u64 size, const cha
   for(int k=0;k<6;k++) sp[k]=0;
   sp[6]=(u64)proc_start;
   sp-=20; for(int k=0;k<20;k++) sp[k]=0;              /* the saved xmm6-xmm15 area that ctx_switch restores first */
-  p->rsp=(u64)sp;
+  p->rsp=(u64)sp; sched_new(slot);
   return slot;
 }
 int proc_spawn_cwd(const char *name, const char *cmdline, const char *cwd){

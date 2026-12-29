@@ -80,7 +80,7 @@ void power_off(void){
   fs_hold(0); klog_write(); reg_flush(); fs_flush(); disk_drain();               /* changes not saved yet (saving is deferred up to 2 s), and what is still on its way to the disk */
   shutdown_screen("Shutting down","Turning off...");
   ahci_off();                                                                    /* (hard disks park; needs the clock, so before cli) */
-  __asm__ volatile("cli"); wifi_off();
+  smp_quiet(); __asm__ volatile("cli"); wifi_off();
   acpi_off();
   outw(0x604,0x2000); outw(0xB004,0x2000); outw(0x4004,0x3400);     /* QEMU / Bochs / VirtualBox */
   if(gfx_ok) shutdown_screen("Goodbye","It is now safe to turn off your computer.");   /* still running: no ACPI power-off here */
@@ -91,7 +91,7 @@ void power_restart(void){
   freeze_watch(0); shutdown_screen("Restarting","Saving your files and settings...");
   fs_hold(0); klog_write(); reg_flush(); fs_flush(); disk_drain();
   shutdown_screen("Restarting","See you in a moment...");
-  __asm__ volatile("cli"); wifi_off();                               /* (its chip must not write into the next system's memory) */
+  smp_quiet(); __asm__ volatile("cli"); wifi_off();                               /* (its chip must not write into the next system's memory) */
   const u8 *t=find_fadt();                                           /* the ACPI reset register (what Windows uses) */
   if(t && *(const u32*)(t+4)>=129 && (*(const u32*)(t+112)&(1u<<10))){
     u8 space=t[116], val=t[128]; u64 a=*(const u64*)(t+120);

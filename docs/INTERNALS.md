@@ -24,13 +24,13 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
   are owned by their process and released when it exits.
 
 ## CPU cores
-Everything above runs on one core. More of them are being added in steps, behind `C:\System\cores.cfg` (`all` or a number; without the
-file Willows uses one core and leaves the others asleep).
-- Done (`src/smp.c`): the cores listed in the ACPI MADT are woken with INIT and start-up messages, go from real mode to 64-bit mode in
+Willows can run programs on up to 16 cores. This is new and off by default: `C:\System\cores.cfg` says how many to use (`all` or a number);
+without the file it uses one core and leaves the others asleep.
+- Starting them (`src/smp.c`): the cores listed in the ACPI MADT are woken with INIT and start-up messages, go from real mode to 64-bit mode in
   `ap_boot` (`src/boot.S`, copied to a free page below 640 KB), get their own GDT, TSS and interrupt stacks, and sleep.
-- Done: one lock around the whole kernel (`bkl_lock`). Only one core at a time runs kernel code, so "kernel code is never preempted" stays
-  true for all the code that relies on it; programs' own code will run on all cores at once. The lock belongs to a core and stays taken
-  across a thread switch. `cur`, `cur_thr` and `cur_teb` stay ordinary variables: the core that takes the lock sets them.
+- One lock around the whole kernel (`bkl_lock`). Only one core at a time runs kernel code, so "kernel code is never preempted" stays
+  true for all the code that relies on it; programs' own code runs on all cores at once. The lock belongs to a core and stays taken
+  across a thread switch; cores get it in the order they asked (an unfair lock starved the desktop for seconds). `cur`, `cur_thr` and `cur_teb` stay ordinary variables: the core that takes the lock sets them.
 - Programs call the kernel's functions directly (there is no system call instruction), so a *gate* in front of each function takes the lock
   (`gate_for`, `gate_enter` in `src/boot.S`), put there when an import is resolved, by `GetProcAddress`, and in the tables of COM objects.
   The gate copies the stack arguments (16 arguments in all; more for `printf` and `scanf`). A new way to hand a kernel function to a
@@ -40,8 +40,15 @@ file Willows uses one core and leaves the others asleep).
   lock meanwhile. A forgotten one is logged as `[smp!]`. `CALLER()` is the program's return address, looking through the gate.
 - `cores.cfg` with the word `gates` uses one core with the lock and the gates, to test them alone. Without the file there are none, and
   the calls are as direct as before.
-- Next: programs on the other cores. Interrupt handlers of the drivers may touch what kernel code uses, so they run on the core that holds the lock.
-- Changes to page tables must reach every core (`invlpg` only works on one), and a program that ends must first leave the other cores.
+- Scheduling (`schedule` in `src/proc.c`): every core picks its next thread itself. The first core runs the desktop and all 32-bit programs;
+  the others take the rest and sleep when there is nothing (`sched_idle_loop`). A core that gives the lock back and leaves something to do
+  (`bkl_work`) wakes a sleeping one with an interrupt (`smp_kick`). Only the first core has a timer interrupt; it interrupts the others when a
+  time slice is over. A thread that was in the kernel at that moment is switched when its call returns (`gate_work`).
+- Interrupt handlers of the drivers may touch what kernel code uses, so their work runs on the core that holds the lock (`dev_irq`).
+- When a mapping is removed or replaced, every core must forget it (`TLB_CHANGED`): that happens before the lock is given back.
+- A thread must leave the other cores before it is suspended or ended, and all of a program's threads before the program is cleaned up:
+  `sched_stop`, which gives the lock back meanwhile, so look again at what you knew before.
+- Known limits: programs that call the kernel all the time gain little, as they wait for the one lock. 32-bit programs share one core.
 
 ## Booting and hardware
 - The disk image (`tools/mkdisk.sh`) boots BIOS and UEFI PCs: GRUB's BIOS boot code in the MBR, and GRUB for UEFI in a small
