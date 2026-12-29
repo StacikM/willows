@@ -43,13 +43,14 @@ static void put_char(unsigned char c){
   else if(c >= 32 || c >= 128){ if(ocol >= cols || ocol >= MAXC) new_line(); LINE(curl())[ocol].ch = c; LINE(curl())[ocol].col = ocolor; LINE(curl())[ocol].bg = obg; ocol++; }
 }
 static void csi(char f, int *p, int np){               /* cursor movement and erase, as sent by SetConsoleCursorPosition, system("cls") etc. */
-  int a = np > 0 && p[0] ? p[0] : 1;
+  int a = np > 0 && p[0] ? p[0] : 1; if(ocol >= cols && f >= 'A' && f <= 'D') ocol = cols - 1;      /* after a full row the cursor is still on its last character */
   switch(f){
     case 'H': case 'f': { if(ztop < 0){ if(ocol){ new_line(); } ztop = nl - 1; } int c = np > 1 && p[1] ? p[1] : 1; goto_line(ztop + a - 1); ocol = c - 1; if(ocol >= MAXC) ocol = MAXC - 1; break; }
     case 'A': goto_line((ztop >= 0 && curl() - a < ztop) ? ztop : curl() - a); break;
     case 'B': goto_line(curl() + a); break;
     case 'C': ocol += a; if(ocol >= MAXC) ocol = MAXC - 1; break;
     case 'D': ocol -= a; if(ocol < 0) ocol = 0; break;
+    case 'S': { int c = curl(), x = ocol; ovr = -1; for(int i = 0; i < a && i < MAXL / 2; i++){ new_line(); if(nl == MAXL) c--; } goto_line(c + a); ocol = x; break; }      /* scroll up: the text moves, the cursor stays where it is in the window */
     case 'K': { int m = np > 0 ? p[0] : 0; struct cell *l = LINE(curl()); if(m == 0) memset(l + ocol, 0, (MAXC - ocol) * sizeof *l); else if(m == 1) memset(l, 0, (ocol + 1) * sizeof *l); else memset(l, 0, sizeof LINE(0)); break; }
     case 'J': { int m = np > 0 ? p[0] : 0;
       if(m == 2 || m == 3){ if(ztop < 0){ if(ocol) new_line(); ztop = nl - 1; } for(int i = ztop; i < nl; i++) memset(LINE(i), 0, sizeof LINE(0)); ovr = -1; goto_line(ztop); }
@@ -69,6 +70,8 @@ static void apply_sgr(int code){
 /* terminal --stdio: no window; command lines come from stdin and everything goes to stdout as it is (escape sequences included).
    The SSH server (sshd) runs it as the remote shell; programs started from it inherit the same stdin/stdout. */
 static int stdio_mode;
+static int curvis = 1, job_reads, blink = 1;                  /* job_reads: the running program reads the keyboard, so it gets a cursor */
+static unsigned job_pid;
 IMP(kernel32, HANDLE, GetStdHandle, (DWORD))
 static void std_write(const char *s, int n){ DWORD w; API(kernel32, WriteFile)(API(kernel32, GetStdHandle)((DWORD)-11), s, (DWORD)n, &w, 0); }
 static void term_write(const char *s){                /* interprets ESC[..m colour codes; other escape sequences are skipped whole */
@@ -80,7 +83,8 @@ static void term_write(const char *s){                /* interprets ESC[..m colo
       if(!*s) break;
       if(np < 16) params[np++] = any ? code : 0;
       if(*s == 'm'){ for(int i = 0; i < np; i++) apply_sgr(params[i]); }
-      else if(*s != 'h' && *s != 'l') csi(*s, params, np);          /* ESC[?25l (hide cursor) and friends are ignored */
+      else if(*s != 'h' && *s != 'l') csi(*s, params, np);
+      else if(params[0] == 25) curvis = *s == 'h';                     /* ESC[?25l hides the cursor; the other modes are ignored */
       continue;
     }
     if(*s == 27) continue;
@@ -655,7 +659,10 @@ static int tokenize(char *s, char **argv, int max){
    a moment (a GUI program, a server) the terminal gives you the prompt back and further output goes to the Console window. */
 static void repaint(void);
 /* job_capture: the running line is redirected or piped: program output stays in cap */
-static void watch_job(unsigned pid){
+static void watch_output(unsigned pid);
+static void watch_job(unsigned pid){ job_pid = pid; curvis = 1; watch_output(pid); job_pid = 0; job_reads = 0; }
+static void watch_output(unsigned pid){
+  unsigned long long blinked = API(kernel32, GetTickCount64)();
   unsigned long long last = API(kernel32, GetTickCount64)(); char tmp[640]; int held = 0;     /* held: bytes of an escape sequence cut off at the end of the last chunk */
   for(;;){
     int n = API(kernel32, WillowsReadOutput)(pid, tmp + held, 512);
@@ -669,6 +676,8 @@ static void watch_job(unsigned pid){
     else {
       int st = API(kernel32, WillowsProcessRunning)(pid);
       if(!(st & 1)) break;
+      job_reads = (st & 2) && !job_capture;
+      if(job_reads && API(kernel32, GetTickCount64)() - blinked >= 530){ blinked = API(kernel32, GetTickCount64)(); blink = !blink; repaint(); }
       if(!(st & 2) && !job_capture && API(kernel32, GetTickCount64)() - last > 1500){ API(kernel32, WillowsReadOutput)(pid, 0, 0); break; }   /* a program that reads the keyboard keeps the terminal;
                                                                                     redirected or piped output is waited for to the end (it used to be cut off after 1.5 s of quiet) */
     }
@@ -678,6 +687,7 @@ static void watch_job(unsigned pid){
       if(msg.message == WM_KEYDOWN){                                     /* keys go to the running program, not to the prompt */
         int ch = (int)((unsigned long long)msg.lParam >> 32 & 0xFFFF);  /* Willows passes the typed character with the key (TranslateMessage would make WM_CHAR of it) */
         if(ch == 3){ API(kernel32, WillowsReadOutput)(pid, 0, 0); term_write("^C\n"); ztop = -1; ovr = -1; return; }   /* Ctrl+C: give the prompt back */
+        view_off = 0; blink = 1; blinked = API(kernel32, GetTickCount64)();
         API(kernel32, WillowsSendKey)((int)msg.wParam, ch); continue;    /* one event with both, as on Windows */
       }
       if(msg.message == WM_CHAR){
@@ -751,7 +761,7 @@ static void run_line(char *line){
 }
 
 /* ---------------------------------------------------------------- line editor */
-static char inbuf[200]; static int inlen, incur, prompting, prompt_len, hpos = -1, blink = 1, completing_shown;
+static char inbuf[200]; static int inlen, incur, prompting, prompt_len, hpos = -1, completing_shown;
 static void prompt_dir(char *shown, int max){                     /* the current folder as the prompt shows it (~ = C:\Documents) */
   char cwd[260]; API(kernel32, GetCurrentDirectoryA)(sizeof cwd, cwd); const char *p = cwd + 3; char u[200]; int k = 0; for(; p[k] && k < 190; k++) u[k] = p[k] == '\\' ? '/' : p[k]; u[k] = 0;
   if(!strcmp(u, "Documents")) snprintf(shown, max, "~"); else if(!strncmp(u, "Documents/", 10)) snprintf(shown, max, "~/%s", u + 10); else snprintf(shown, max, "/%s", u);
@@ -820,10 +830,16 @@ static void paint(HANDLE dc){
     if(blink){ int cx = PADX + (prompt_len + incur) * cw; fill(dc, cx, PADY + row * chh + 1, cw, chh - 2, 0xF6823B);
       if(incur < inlen){ char ch = inbuf[incur]; API(gdi32, SetTextColor)(dc, 0x1A110C); API(gdi32, TextOutA)(dc, cx, PADY + row * chh, &ch, 1); } }
   }
+  if(job_reads && curvis && blink && view_off == 0){                         /* a program waits for typing: its cursor */
+    int li = curl(), row = anchored_top ? li : li - (bottom - (rows - 1));
+    if(row >= 0 && row < rows && ocol < cols){ int cx = PADX + ocol * cw; fill(dc, cx, PADY + row * chh + 1, cw, chh - 2, 0xF6823B);
+      char ch = (char)LINE(li)[ocol].ch; if(ch && ch != ' '){ API(gdi32, SetTextColor)(dc, 0x1A110C); API(gdi32, TextOutA)(dc, cx, PADY + row * chh, &ch, 1); } }
+  }
   if(view_off > 0){ char t[40]; snprintf(t, sizeof t, "[scrolled %d lines - End to return]", view_off); API(gdi32, SetTextColor)(dc, 0x80726B); API(gdi32, TextOutA)(dc, PADX, PADY + 0 * chh, t, (int)strlen(t)); }
 }
 static void relayout(int w, int h){
   cols = (w - 2 * PADX) / cw; rows = (h - 2 * PADY) / chh; if(cols < 20) cols = 20; if(cols > MAXC) cols = MAXC; if(rows < 4) rows = 4;
+  API(kernel32, WillowsConsoleSize)(0, cols, rows); if(job_pid) API(kernel32, WillowsConsoleSize)(job_pid, cols, rows);
 }
 static void repaint(void){ API(user32, InvalidateRect)(hwnd, 0, 0); }
 static void scroll_by(int d){ view_off += d; int max = nl - rows; if(max < 0) max = 0; if(view_off > max) view_off = max; if(view_off < 0) view_off = 0; repaint(); }

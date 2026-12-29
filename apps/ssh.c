@@ -125,7 +125,7 @@ static int session(struct ssh *c, const char *command){
     if(p.p[0] == MSG_CHANNEL_OPEN_FAILURE){ ssh_fail(c, "the server refused to open a session"); goto out; }
     if(p.p[0] == MSG_GLOBAL_REQUEST){ char n[80]; unsigned w; g_cstr(&p, n, sizeof n); g_u8(&p, &w); if(w){ struct buf r = {0}; b_u8(&r, MSG_REQUEST_FAILURE); ssh_send(c, &r); b_free(&r); } } }
   { uint32_t me; g_u32(&p, &me); g_u32(&p, &remote); }
-  int cols = 80, rows = 24; { unsigned char sb[22]; if(API(kernel32, GetConsoleScreenBufferInfo)(hout, sb)){ int w = *(short*)(sb + 18) - *(short*)(sb + 14) + 1, h = *(short*)(sb + 20) - *(short*)(sb + 16) + 1; if(w > 20) cols = w; if(h > 5) rows = h; } }
+  int cols = 80, rows = 24; { unsigned char sb[22]; if(API(kernel32, GetConsoleScreenBufferInfo)(hout, sb)){ int w = *(short*)(sb + 14) - *(short*)(sb + 10) + 1, h = *(short*)(sb + 16) - *(short*)(sb + 12) + 1; if(w > 20) cols = w; if(h > 5) rows = h; } }
   p.n = 0; b_u8(&p, MSG_CHANNEL_REQUEST); b_u32(&p, remote); b_cstr(&p, "pty-req"); b_u8(&p, 1); b_cstr(&p, "xterm");
   b_u32(&p, cols); b_u32(&p, rows); b_u32(&p, 0); b_u32(&p, 0); b_str(&p, "\0", 1); if(ssh_send(c, &p)) goto out;
   p.n = 0; b_u8(&p, MSG_CHANNEL_REQUEST); b_u32(&p, remote); b_cstr(&p, command ? "exec" : "shell"); b_u8(&p, 1); if(command) b_cstr(&p, command);

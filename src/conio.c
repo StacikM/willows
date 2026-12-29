@@ -35,8 +35,22 @@ static int WINAPI c_SetConsoleTextAttribute(HANDLE h, u16 a){
   (void)h; static const int ansi[8]={0,4,2,6,1,5,3,7};                                  /* Windows colour bits are BGR, ANSI is RGB */
   int fg=ansi[a&7], bg=ansi[(a>>4)&7]; emit("\x1b[0;"); emit_num((a&8)? 90+fg : 30+fg); kputc(';'); emit_num(((a&0x80)? 100 : 40)+bg); kputc('m'); return 1;
 }
-static int WINAPI c_GetConsoleScreenBufferInfo(HANDLE h, u8 *i){                          /* CONSOLE_SCREEN_BUFFER_INFO: size, cursor, attributes, window, maximum size */
-  (void)h; if(!i) return 0; memset(i,0,22); *(u16*)i=80; *(u16*)(i+2)=25; *(u16*)(i+8)=7; *(u16*)(i+12)=0; *(u16*)(i+14)=0; *(u16*)(i+16)=79; *(u16*)(i+18)=24; *(u16*)(i+20)=80; return 1;
+/* CONSOLE_SCREEN_BUFFER_INFO: size 0, cursor 4, attributes 8, window (left, top, right, bottom) 10, maximum size 18. The size is that of the
+   terminal the program was started from. (Python wraps its input line at the window's width: a wrong one put a \ after every letter.) */
+static int WINAPI c_GetConsoleScreenBufferInfo(HANDLE h, u8 *i){
+  (void)h; if(!i) return 0; u16 w=cur->con_w? cur->con_w : 80, r=cur->con_h? cur->con_h : 25, *c=(u16*)i;
+  memset(i,0,22); c[0]=w; c[1]=r; c[4]=7; c[7]=(u16)(w-1); c[8]=(u16)(r-1); c[9]=w; c[10]=r; return 1;
+}
+/* Willows extension: the Terminal says how big it is; pid 0: itself, for the programs it starts from now on */
+static int WINAPI c_WillowsConsoleSize(u32 pid, int w, int h){
+  if(pid>=MAXPROC || w<1 || h<1) return 0; struct proc *p= pid? &procs[pid] : cur; if(!p->used) return 0; p->con_w=(u16)w; p->con_h=(u16)h; return 1;
+}
+/* moves a part of the screen; the Terminal can only move all of it up, which is what programs use this for (dest: x and y of the new place) */
+static int WINAPI c_ScrollConsoleScreenBufferW(HANDLE h, const i16 *rect, const i16 *clip, u32 dest, const void *fill){
+  (void)h; (void)clip; (void)fill; if(!rect){ win32_set_last_error(87); return 0; }
+  int up=rect[1]-(i16)(dest>>16), rows=cur->con_h? cur->con_h : 25; if(up<=0) return 1;
+  if(up>=rows){ emit("\x1b[2J\x1b[H"); return 1; }                          /* everything out of the window: how cmd clears the screen */
+  emit("\x1b["); emit_num(up); kputc('S'); return 1;
 }
 static int WINAPI c_FillConsoleOutputCharacterA(HANDLE h, char ch, DWORD n, u32 coord, DWORD *written){
   (void)h; c_SetConsoleCursorPosition(0,coord); for(DWORD i=0;i<n && i<4000;i++) kputc(ch); c_SetConsoleCursorPosition(0,coord); if(written) *written=n; return 1;
@@ -54,6 +68,7 @@ static int WINAPI c_WillowsSendKey(int vk, int ch){ if(vk) ci_key(vk,ch); else i
 const struct export con_exports[] = {
   CO(GetNumberOfConsoleInputEvents), CO(ReadConsoleInputA), CO(ReadConsoleInputW), CO(PeekConsoleInputA), CO(PeekConsoleInputW), CO(FlushConsoleInputBuffer),
   CO(SetConsoleCursorPosition), CO(SetConsoleCursorInfo), CO(GetConsoleCursorInfo), CO(SetConsoleTextAttribute), CO(GetConsoleScreenBufferInfo),
-  CO(FillConsoleOutputCharacterA), CO(FillConsoleOutputAttribute), CO(SetConsoleScreenBufferSize), CO(SetConsoleWindowInfo), CO(WillowsSendKey),
+  CO(FillConsoleOutputCharacterA), CO(FillConsoleOutputAttribute), CO(SetConsoleScreenBufferSize), CO(SetConsoleWindowInfo), CO(WillowsSendKey), CO(WillowsConsoleSize),
+  CO(ScrollConsoleScreenBufferW), {"kernel32","ScrollConsoleScreenBufferA",c_ScrollConsoleScreenBufferW},
 };
 const unsigned con_nexports = sizeof con_exports / sizeof *con_exports;

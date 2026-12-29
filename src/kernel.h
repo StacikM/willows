@@ -105,6 +105,7 @@ void *memmove(void*, const void*, unsigned long); int memcmp(const void*, const 
 unsigned long strlen(const char*); int strcmp(const char*, const char*); int stricmp(const char*, const char*);
 /* mm.c / vm.c */
 void mm_init(u64 heap_start, u64 heap_end); void mm_guard_null(void); void *kmalloc(u64 size, u64 align);
+void ***env_list(int wide, int again); void env_lists_changed(void);     /* win32x.c: the environment as the C runtime's _environ / _wenviron */
 void *heap_alloc(u64 n); void *heap_alloc_prog(u64 n); void *heap_alloc_for(int pid, u64 n); void *heap_alloc_for64(int pid, u64 n); void heap_free_process(int pid); void heap_free(void *p); u64 heap_size(void *p); void *heap_realloc(void *p, u64 n);
 int vm_map(u64 virt, u64 phys, u64 len);       /* 2MB-granular mapping above 4GB */
 /* idt.c */
@@ -158,6 +159,7 @@ struct proc {
   u64 out_h, in_h;                                                /* pipe handles standing in for stdout/stdin (CreateProcess with STARTF_USESTDHANDLES) */
   u64 inh[64]; int ninh;                                          /* handles inherited from the parent (its own references, closed when it exits) */
   char exe[FS_PATH];                                            /* canonical path of the program file (GetModuleFileName), empty for built-in apps */
+  u16 con_w, con_h;                                             /* size of its terminal in characters, inherited; 0: 80 x 25 */
   u8 con_in;                                                     /* the program reads console input (so the terminal keeps it attached and forwards keys) */
   u64 cr3;                                                       /* its own page tables (mm_space_new), 0: the common ones */
   u8 *teb32, *peb32;                                            /* 32-bit programs: the main thread's 32-bit TEB (FS base) and the 32-bit PEB */

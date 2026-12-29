@@ -406,22 +406,21 @@ int win32_messagebox(u64 owner, const char *text, const char *caption, unsigned 
 
 /* ---- msvcrt / ucrt (all ms_abi) ---- */
 static char iob[3*64];                                  /* FILE objects: stdin, stdout, stderr */
-static int fmode_, commode_, argc_=1, errno_; static char *argv_[2], *env_[1]; static char **argv_p, **env_p;
+static int fmode_, commode_, argc_=1, errno_; static char *argv_[2]; static char **argv_p;
 static msfn atexit_fns[MAXPROC][64]; static int natexit[MAXPROC];
 static void *WINAPI c___iob_func(void){ return iob; }
 static void *WINAPI c___acrt_iob_func(u32 i){ return iob+(i%3)*64; }
 static int WINAPI c___getmainargs(int *argc, char ***argv, char ***env, int wild, void *si){
-  (void)wild;(void)si; env_[0]=0; env_p=env_;
-  *argc=cur->argc; *argv=cur->argvp; *env=env_; return 0;
+  (void)wild;(void)si; *argc=cur->argc; *argv=cur->argvp; *env=(char**)*env_list(0,0); return 0;
 }
 static void WINAPI c___set_app_type(int t){ (void)t; }
 static int WINAPI c__configure_narrow_argv(int m){ (void)m; return 0; }
-static char **WINAPI c__get_initial_narrow_environment(void){ env_p=env_; return env_p; }
+static char **WINAPI c__get_initial_narrow_environment(void){ return (char**)*env_list(0,0); }
 static int *WINAPI c___p__fmode(void){ return &fmode_; }
 static int *WINAPI c___p__commode(void){ return &commode_; }
 static int *WINAPI c___p___argc(void){ argc_=cur->argc; return &argc_; }
 static char ***WINAPI c___p___argv(void){ argv_p=cur->argvp; return &argv_p; }
-static char ***WINAPI c___p__environ(void){ env_p=env_; return &env_p; }
+static char ***WINAPI c___p__environ(void){ return (char***)env_list(0,0); }
 static int *WINAPI c__errno(void){ return &errno_; }
 static u32 WINAPI c__controlfp(u32 n, u32 m){ (void)n;(void)m; return 0x9001F; }
 static int WINAPI c__controlfp_s(u32 *cur, u32 n, u32 m){ (void)n;(void)m; if(cur) *cur=0x9001F; return 0; }

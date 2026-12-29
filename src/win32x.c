@@ -144,7 +144,8 @@ static void env_set_in(struct penv *e, const char *k, int kl, const char *v){
   int n=kl<47? kl : 47; memcpy(e->k[i],k,n); e->k[i][n]=0;
   unsigned j=0; for(;v[j]&&j<319;j++) e->v[i][j]=v[j]; e->v[i][j]=0;
 }
-void env_reset(int pid){ if(pid>0 && pid<MAXPROC) memset(&penv_[pid],0,sizeof penv_[pid]); }   /* a new process in this slot (CreateProcess then fills it) */
+static void **env_lists[MAXPROC][2];
+void env_reset(int pid){ if(pid>0 && pid<MAXPROC){ memset(&penv_[pid],0,sizeof penv_[pid]); env_lists[pid][0]=env_lists[pid][1]=0; } }   /* a new process in this slot (CreateProcess then fills it) */
 /* a new process: its environment is its parent's, or the block given to CreateProcess ("k=v\0...\0\0", narrow or UTF-16) */
 void env_inherit(int child, int parent, const void *block, int wide){
   if(child<=0 || child>=MAXPROC) return; struct penv *e=&penv_[child];
@@ -160,11 +161,14 @@ void env_inherit(int child, int parent, const void *block, int wide){
    Networking stays in the main process (MOZ_DISABLE_SOCKET_PROCESS: one process less, and its poll loop busy-waits here). The GPU
    process keeps its sandbox, so its launch fails at once and Firefox composites in the main process: its own GPU process stalls
    during start-up on Willows (not solved yet), and in-process compositing also saves a whole process's memory. */
+/* what every program finds in its environment (the folders are those of SHGetFolderPath, win32y.c) */
+static const char *const sys_env[][2]={ {"TEMP","C:\\Temp"},{"TMP","C:\\Temp"},{"SystemRoot","C:\\Willows"},{"windir","C:\\Willows"},{"SystemDrive","C:"},{"PATH","C:\\Willows\\System32"},
+  {"USERPROFILE","C:\\"},{"HOMEDRIVE","C:"},{"HOMEPATH","\\"},{"USERNAME","user"},{"APPDATA","C:\\AppData\\Roaming"},{"LOCALAPPDATA","C:\\AppData\\Local"},{"ProgramData","C:\\ProgramData"},{"OS","Windows_NT"} };
 static const char *sys_default_env(const char *k){
   static const char *const off[]={"MOZ_DISABLE_CONTENT_SANDBOX","MOZ_DISABLE_RDD_SANDBOX","MOZ_DISABLE_UTILITY_SANDBOX",
     "MOZ_DISABLE_GMP_SANDBOX","MOZ_DISABLE_VR_SANDBOX","MOZ_DISABLE_SOCKET_PROCESS"};
   for(unsigned j=0;j<sizeof off/sizeof *off;j++) if(!stricmp(k,off[j])) return "1";
-  return !stricmp(k,"TEMP")||!stricmp(k,"TMP")? "C:\\Temp" : !stricmp(k,"SystemRoot")||!stricmp(k,"windir")? "C:\\Willows" : !stricmp(k,"PATH")? "C:\\Willows\\System32" : 0;
+  for(unsigned j=0;j<sizeof sys_env/sizeof *sys_env;j++) if(!stricmp(k,sys_env[j][0])) return sys_env[j][1]; return 0;
 }
 static DWORD WINAPI x_GetEnvironmentVariableA(const char *k, char *b, DWORD n){
   int i=env_find(k); const char *v= i>=0? envv[i] : sys_default_env(k);
@@ -182,13 +186,25 @@ static BOOL WINAPI x_SetEnvironmentVariableW(const u16 *k, const u16 *v){ char k
 /* the whole environment as one block "k=v\0...\0\0" (the program frees it with FreeEnvironmentStrings) */
 static void *env_block(int wide){
   struct penv *e=myenv(); u64 n=2; for(int i=0;i<NENV;i++) if(e->k[i][0]) n+=strlen(e->k[i])+strlen(e->v[i])+2;
+  int nd=(int)(sizeof sys_env/sizeof *sys_env); for(int i=0;i<nd;i++) n+=strlen(sys_env[i][0])+strlen(sys_env[i][1])+2;
   u8 *b=heap_alloc_prog(n*(wide? 2 : 1)); if(!b) return 0; u64 o=0;
-  for(int i=0;i<NENV;i++) if(e->k[i][0]){ const char *parts[2]={e->k[i],e->v[i]};
+  for(int i=0;i<NENV+nd;i++) if(i<NENV? e->k[i][0]!=0 : env_find(sys_env[i-NENV][0])<0){ const char *parts[2]={i<NENV? e->k[i] : sys_env[i-NENV][0], i<NENV? e->v[i] : sys_env[i-NENV][1]};
     for(int p=0;p<2;p++){ for(const char *c=parts[p];*c;c++){ if(wide) ((u16*)b)[o++]=(u8)*c; else b[o++]=*c; } if(!p){ if(wide) ((u16*)b)[o++]='='; else b[o++]='='; } }
     if(wide) ((u16*)b)[o++]=0; else b[o++]=0; }
   if(wide){ ((u16*)b)[o]=0; ((u16*)b)[o+1]=0; } else { b[o]=0; b[o+1]=0; }
   return b;
 }
+/* the same as the C runtime's _environ and _wenviron: a list of strings. again: something changed (putenv) */
+void ***env_list(int wide, int again){
+  void ***slot=&env_lists[cur->pid][wide!=0]; if(*slot && !again) return slot;
+  u8 *b=env_block(wide); u64 step= wide? 2 : 1; int n=0; if(!b) return slot;
+  #define ENV_END(p) (!(p)[0] && (!wide || !(p)[1]))
+  for(u8 *p=b;!ENV_END(p);n++){ while(!ENV_END(p)) p+=step; p+=step; }
+  void **v=heap_alloc_prog(((u64)n+1)*8); if(!v){ heap_free(b); return slot; } n=0;
+  for(u8 *p=b;!ENV_END(p);){ v[n++]=p; while(!ENV_END(p)) p+=step; p+=step; }
+  v[n]=0; *slot=v; return slot;                                            /* (an old list is left alone: the program may still be reading it) */
+}
+void env_lists_changed(void){ for(int w=0;w<2;w++) if(env_lists[cur->pid][w]) env_list(w,1); }
 static void *WINAPI x_GetEnvironmentStringsA(void){ return env_block(0); }
 static void *WINAPI x_GetEnvironmentStringsW(void){ return env_block(1); }
 static BOOL WINAPI x_FreeEnvironmentStringsA(void *p){ heap_free(p); return 1; }
@@ -622,7 +638,11 @@ static BOOL WINAPI x_SetHandleInformation(HANDLE h, DWORD m, DWORD f){ (void)h;(
 static BOOL WINAPI x_IsDBCSLeadByteEx(u32 cp, u8 c){ (void)cp;(void)c; return 0; }
 static BOOL WINAPI x_LocalFileTimeToFileTime(const u64 *l, u64 *f){ *f = *l; return 1; }
 static void WINAPI x_GlobalMemoryStatus(u32 *m){ m[0] = 32; m[1] = 20; m[2] = 256u << 20; m[3] = 120u << 20; m[4] = 512u << 20; m[5] = 300u << 20; m[6] = 0x7FFF0000; m[7] = 0x7F000000; }
-static BOOL WINAPI x_ReadConsoleW(HANDLE h, u16 *b, DWORD n, DWORD *got, void *c){ (void)h;(void)b;(void)n;(void)c; if(got) *got = 0; return 0; }
+static BOOL WINAPI x_ReadConsoleW(HANDLE h, u16 *b, DWORD n, DWORD *got, void *c){      /* one line, as ReadConsoleA (Python's input()) */
+  (void)c; if(got) *got = 0; if(!n) return 1; BOOL (WINAPI *rd)(HANDLE, char*, DWORD, DWORD*, void*) = K32("ReadConsoleA"); if(n > 4096) n = 4096;
+  char *t = heap_alloc(n); DWORD g = 0; if(!t){ last_error = 8; return 0; }
+  BOOL r = rd(h, t, n, &g, 0); for(DWORD i = 0; i < g; i++) b[i] = (u8)t[i]; heap_free(t); if(got) *got = g; return r;
+}
 static BOOL WINAPI x_fail0(void){ last_error = 5; return 0; }
 static HANDLE WINAPI x_failh(void){ last_error = 5; return 0; }
 /* WIN32_FIND_DATAW, 592 bytes: a FILETIME is two DWORDs (4-byte aligned), so the times must not get u64 alignment. Unpacked, the

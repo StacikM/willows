@@ -154,6 +154,6 @@ int kb_readline(char *out,int max){
     int c=kb_getc();
     if(c=='\n'){ kputc('\n'); if(n<max) out[n++]='\r'; if(n<max) out[n++]='\n'; return n; }
     if(c=='\b'){ if(n){ n--; kputs("\b \b"); } continue; }
-    if(c>=32 && c<127 && n<max-2){ out[n++]=c; kputc(c); }
+    if(((c>=32 && c<127) || c>=160) && n<max-2){ out[n++]=c; kputc(c); }
   }
 }

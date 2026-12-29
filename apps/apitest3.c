@@ -195,7 +195,13 @@ IMP(kernel32, HANDLE, CreateFileA, (const char*, DWORD, DWORD, void*, DWORD, DWO
 IMP(iphlpapi, U32, GetUnicastIpAddressTable, (U64, void**))
 IMP(iphlpapi, U32, GetIpForwardTable2, (U64, void**))
 IMP(iphlpapi, void, FreeMibTable, (void*))
+IMP(kernel32, BOOL, GetConsoleScreenBufferInfo, (HANDLE, void*))
+IMP(msvcrt, char***, __p__environ, (void))
 static void system_checks(void){
+  short ci[11] = {0}; int ok = API(kernel32, GetConsoleScreenBufferInfo)((HANDLE)7, ci);
+  check("the console's size and window agree", ok && ci[0] >= 20 && ci[1] >= 4 && ci[5] == 0 && ci[6] == 0 && ci[7] - ci[5] + 1 == ci[0] && ci[8] - ci[6] + 1 == ci[1]);
+  int home = 0; char **env = *API(msvcrt, __p__environ)(); for(int i = 0; env && env[i]; i++) if(!strcmp(env[i], "USERPROFILE=C:\\")) home = 1;
+  check("the C runtime's list of environment variables", home);
   volatile U32 *us = (volatile U32*)0x7FFE0000ull; U64 up = *(volatile U64*)(us + 0x320/4), now = API(kernel32, GetTickCount64)();
   check("the shared page says Windows 10 on AMD64", us[0x26C/4] == 10 && us[0x260/4] == 19045 && ((volatile unsigned short*)us)[0x26A/2] == 9);
   check("the shared page's clock is the tick count", up <= now && now - up < 200);

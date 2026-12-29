@@ -828,21 +828,21 @@ static int W_ u_getenv_s(u64 *len, char *b, u64 n, const char *k){ char *v=u_get
 static int W_ u__wgetenv_s(u64 *len, wc *b, u64 n, const wc *k){ wc *v=u__wgetenv(k); if(!v){ if(len) *len=0; if(b&&n) b[0]=0; return 0; } u64 l=wlen(v); if(len) *len=l+1; if(!b) return 0; if(n<=l) return ERANGE; memcpy(b,v,(l+1)*2); return 0; }
 static int W_ u__dupenv_s(char **o, u64 *len, const char *k){ char *v=u_getenv(k); *o=v? u__strdup(v) : 0; if(len) *len=v? strlen(v)+1 : 0; return 0; }
 static int W_ u__wdupenv_s(wc **o, u64 *len, const wc *k){ wc *v=u__wgetenv(k); *o=v? u__wcsdup(v) : 0; if(len) *len=v? wlen(v)+1 : 0; return 0; }
-static int W_ u__putenv_s(const char *k, const char *v){ return KCALL(BOOL (W_*)(const char*,const char*),SetEnvironmentVariableA)(k,v&&*v? v : 0)? 0 : EINVAL; }
+static int W_ u__putenv_s(const char *k, const char *v){ if(!KCALL(BOOL (W_*)(const char*,const char*),SetEnvironmentVariableA)(k,v&&*v? v : 0)) return EINVAL; env_lists_changed(); return 0; }
 static int W_ u__putenv(const char *kv){ char k[128]; int i=0; while(kv[i] && kv[i]!='=' && i<127){ k[i]=kv[i]; i++; } k[i]=0; if(kv[i]!='=') return -1; return u__putenv_s(k,kv+i+1)? -1 : 0; }
 static int W_ u__wputenv(const wc *kv){ char a[600]; w2a_buf(kv,a,sizeof a); return u__putenv(a); }
 static int W_ u__wputenv_s(const wc *k, const wc *v){ char a[128], b[512]; w2a_buf(k,a,sizeof a); w2a_buf(v,b,sizeof b); return u__putenv_s(a,b); }
 
 /* ================= start-up: wide argv, environment, command line ================= */
-static wc **wargv_[MAXPROC]; static wc *wenv_[MAXPROC][1]; static wc **wenv_p[MAXPROC]; static int wargc_[MAXPROC]; static wc *wcmd_[MAXPROC];
+static wc **wargv_[MAXPROC]; static int wargc_[MAXPROC]; static wc *wcmd_[MAXPROC];
 static void build_wargv(void){
   int p=cur->pid; if(wargv_[p] && wargc_[p]==cur->argc) return;
   wc **v=heap_alloc((u64)(cur->argc+1)*8); if(!v) return; for(int i=0;i<cur->argc;i++) v[i]=a2w_dup(cur->argvp[i]); v[cur->argc]=0; wargv_[p]=v; wargc_[p]=cur->argc;
 }
 static int W_ u__configure_wide_argv(int m){ (void)m; build_wargv(); return 0; }
-static int W_ u__initialize_wide_environment(void){ wenv_[cur->pid][0]=0; wenv_p[cur->pid]=wenv_[cur->pid]; return 0; }
-static wc **W_ u__get_initial_wide_environment(void){ u__initialize_wide_environment(); return wenv_p[cur->pid]; }
-static wc ***W_ u___p__wenviron(void){ u__initialize_wide_environment(); return &wenv_p[cur->pid]; }
+static int W_ u__initialize_wide_environment(void){ env_list(1,0); return 0; }
+static wc **W_ u__get_initial_wide_environment(void){ return (wc**)*env_list(1,0); }
+static wc ***W_ u___p__wenviron(void){ return (wc***)env_list(1,0); }
 static wc ***W_ u___p___wargv(void){ build_wargv(); return &wargv_[cur->pid]; }
 static int *W_ u___p___wargc(void){ build_wargv(); return &wargc_[cur->pid]; }
 static int W_ u___wgetmainargs(int *argc, wc ***argv, wc ***env, int wild, void *si){ (void)wild;(void)si; build_wargv(); *argc=wargc_[cur->pid]; *argv=wargv_[cur->pid]; if(env) *env=u__get_initial_wide_environment(); return 0; }
