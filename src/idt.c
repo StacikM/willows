@@ -13,13 +13,24 @@ static void set_gate(int n, u64 h){ idt[n]=(struct idt_ent){h&0xFFFF,0x08,0,0x8E
 struct tss64 { u32 r0; u64 rsp[3]; u64 r1; u64 ist[7]; u64 r2; u16 r3, iomap; } __attribute__((packed));
 static struct tss64 tss __attribute__((aligned(16)));
 static u8 ist_stack[32768] __attribute__((aligned(16))), irq_stack[32768] __attribute__((aligned(16)));
-static void tss_init(void){
-  extern u64 gdt64_tss[2];
-  memset(&tss,0,sizeof tss); tss.ist[0]=(u64)(ist_stack+sizeof ist_stack); tss.ist[1]=(u64)(irq_stack+sizeof irq_stack); tss.iomap=sizeof tss;
-  u64 b=(u64)&tss, lim=sizeof tss-1;
-  gdt64_tss[0]=(lim&0xFFFF)|((b&0xFFFFFF)<<16)|(0x89ull<<40)|(((lim>>16)&0xF)<<48)|(((b>>24)&0xFF)<<56);   /* present, 64-bit TSS (available) */
-  gdt64_tss[1]=b>>32;
+static void tss_load(struct tss64 *t, u64 *desc, u8 *ist1_end, u8 *ist2_end){
+  memset(t,0,sizeof *t); t->ist[0]=(u64)ist1_end; t->ist[1]=(u64)ist2_end; t->iomap=sizeof *t;
+  u64 b=(u64)t, lim=sizeof *t-1;
+  desc[0]=(lim&0xFFFF)|((b&0xFFFFFF)<<16)|(0x89ull<<40)|(((lim>>16)&0xF)<<48)|(((b>>24)&0xFF)<<56);   /* present, 64-bit TSS (available) */
+  desc[1]=b>>32;
   __asm__ volatile("ltr %w0"::"r"((u16)0x28));
+}
+/* another core: the same interrupt table, its own GDT, TSS and interrupt stacks */
+void idt_init_cpu(struct cpu *c){
+  extern u64 gdt64[]; _Static_assert(sizeof c->tss==sizeof(struct tss64),"struct cpu: the TSS's size");
+  for(int i=0;i<5;i++) c->gdt[i]=gdt64[i];
+  struct { u16 lim; u64 base; } __attribute__((packed)) g={sizeof c->gdt-1,(u64)c->gdt}, d={sizeof idt-1,(u64)idt};
+  __asm__ volatile("lgdt %0; mov %1,%%ds; mov %1,%%es; mov %1,%%ss"::"m"(g),"r"(0x10));      /* (CS 0x08 is the same as in ap_boot's own GDT) */
+  u8 *s=kmalloc(65536,16); if(s) tss_load((struct tss64 *)c->tss,c->gdt+5,s+32768,s+65536);
+  __asm__ volatile("lidt %0"::"m"(d));
+}
+static void tss_init(void){
+  extern u64 gdt64_tss[2]; tss_load(&tss,gdt64_tss,ist_stack+sizeof ist_stack,irq_stack+sizeof irq_stack);
   idt[14].ist=1; idt[8].ist=1;                                          /* page fault, double fault */
   u64 cr0; __asm__ volatile("mov %%cr0,%0":"=r"(cr0)); cr0|=1ull<<16; __asm__ volatile("mov %0,%%cr0"::"r"(cr0));   /* WP: read-only pages hold for the kernel too (shared image pages, pe.c) */
 }

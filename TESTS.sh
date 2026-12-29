@@ -296,12 +296,21 @@ for d in $slow; do case $d in usb) dev=stick pc=modern ;; *) dev=sata0 pc=sata ;
 mk "notes" && loadvm save "" 'until:Starting notes:60' wait3 typehallo wait1 ctrl-s wait1 typebox.txt ctrl-shift-t wait2 'typeecho meanwhile > /Documents/while.txt' ret wait42 shot1 \
   typeexit ret wait1 ret wait1 typex wait1 at831,87 mb1 wait0.3 mb0 wait1 shot2 y wait2 ctrl-shift-t wait2 typeshutdown ret off:30
 mk "hello > /Documents/hello.txt" "shutdown" && loadvm msgbox "" 'until:Starting hello:60' wait3 ctrl-shift-t wait2 'typeecho meanwhile > /Documents/while.txt' ret wait42 shot1 typeexit ret wait1 ret off:30
-for v in load save msgbox $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+# more CPU cores (smp.c): all of them start, on a BIOS PC and on a UEFI one, and everything else works as before
+CORES=build/dev/testdata-cores; rm -rf "$CORES"; mkdir -p "$CORES/System"; echo all >"$CORES/System/cores.cfg"
+cores(){ rm -f build/dev/test.img; TESTDATA=$CORES tools/dev/mktest.sh "sleep 2" "apitest3 > /Documents/cores.txt" "shutdown" >>"$OUT/mktest.log" 2>&1; }
+corevms="cores4"; [ -n "$ovmf" ] && corevms="cores4 cores8"
+for v in $corevms; do case $v in cores4) pc= ;; *) pc=modern ;; esac
+  if cores; then export CPUS=${v#cores}; loadvm $v "$pc" off:90; unset CPUS; else fail "making the disk for $v" "see $OUT/mktest.log"; fi; done
+for v in load save msgbox $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
 l=$(grep '^load:' "$OUT/disk-load/Documents/load.txt" 2>/dev/null); w=$(echo "$l" | sed -n 's/.*Sleep(10) \([0-9]*\) ms.*/\1/p'); share=$(echo "$l" | sed -n 's/.*between \([0-9]*\) and.*/\1/p')
 if [ -z "$l" ]; then fail "busy threads" "no report: see $OUT/serial-load.txt"
 elif stood load; then fail "busy threads: the desktop stood still" "see $OUT/serial-load.txt"
 elif [ "$w" -le 200 ] && [ "$share" -ge 25 ]; then pass "60 busy threads: the desktop goes on, everybody gets a turn (worst Sleep(10) $w ms)"; else fail "busy threads" "$l"; fi
 if grep -q '^programs: ok' "$OUT/disk-load/Documents/programs.txt" 2>/dev/null; then pass "40 programs at the same time"; else fail "40 programs at the same time" "see $OUT/disk-load/Documents/programs.txt and $OUT/serial-load.txt"; fi
+for v in $corevms; do n=${v#cores} s="$OUT/serial-$v.txt"
+  if grep -q "CPU cores: $n found, $n started" "$s" && grep -q 'ALL TESTS PASSED' "$OUT/disk-$v/Documents/cores.txt" 2>/dev/null && [ "$(cat "$OUT/off-$v")" = 0 ] && ! grep -q 'CPU exception\|\*\*\* PANIC\|\[smp!\]' "$s"
+  then pass "$n CPU cores start"; else fail "$n CPU cores" "see $s and $OUT/disk-$v/Documents/cores.txt"; fi; done
 for v in save msgbox; do c="$OUT/disk-$v/Documents"; case $v in save) what="a Save window, then \"Save changes?\"" f=box.txt want=hallox ;; *) what="a message box" f=hello.txt want='not reached' ;; esac
   if stood $v; then fail "$what: the desktop stood still" "see $OUT/serial-$v.txt"
   elif grep -q meanwhile "$c/while.txt" 2>/dev/null && grep -q "$want" "$c/$f" 2>/dev/null && [ "$(cat "$OUT/off-$v")" = 0 ]; then pass "$what: other programs go on meanwhile"

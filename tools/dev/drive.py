@@ -87,7 +87,7 @@ if os.environ.get("AUDIO"):
 # FWD=2222-:22 (comma-separated list): forward host TCP ports to the guest (localhost only), e.g. to test the SSH server with the
 # host's ssh. The guest reaches the host itself at 10.0.2.2.
 nic = "user,model=e1000" + "".join(f",hostfwd=tcp:127.0.0.1:{f}" for f in os.environ.get("FWD", "").split(",") if f)
-q = subprocess.Popen(["qemu-system-x86_64", *accel, "-m", os.environ.get("MEM", "1024"), *fw, *disk, "-nic", nic,
+q = subprocess.Popen(["qemu-system-x86_64", *accel, "-m", os.environ.get("MEM", "1024"), "-smp", os.environ.get("CPUS", "1"), *fw, *disk, "-nic", nic,
                       "-serial", f"file:{OUT}/serial.txt", "-monitor", f"unix:{SOCK},server,nowait", "-display", "none", *os.environ.get("QEMU_EXTRA", "").split()],
                      stdout=subprocess.DEVNULL, stderr=open(f"{OUT}/qemu.txt", "w"))      # QEMU's own complaints: a VM that stands still may be its doing
 for _ in range(100):

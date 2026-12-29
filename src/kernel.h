@@ -103,6 +103,10 @@ void *heap_alloc(u64 n); void *heap_alloc_prog(u64 n); void *heap_alloc_for(int 
 int vm_map(u64 virt, u64 phys, u64 len);       /* 2MB-granular mapping above 4GB */
 /* idt.c */
 void idt_init(void); void timer_init(void); extern volatile u32 ticks;
+/* smp.c: the CPU cores. cpus[0] is the one that booted. Each has its own GDT (the TSS's busy bit, a 32-bit program's FS) and interrupt stacks */
+#define MAXCPU 16
+struct cpu { int n; u32 apic; volatile int online; u8 *stack; u64 tsc0; u64 gdt[7]; u32 tss[26]; };
+extern struct cpu cpus[MAXCPU]; extern int ncpu, ncpu_found; void smp_init(const struct mb_info *m); void idt_init_cpu(struct cpu *c); const u8 *acpi_find_table(const char *name);
 /* pe.c / win32.c */
 struct pe_image { u64 base, entry, stack_top, stack_lo, tls_start, tls_end, tls_index, tls_callbacks; u32 tls_zero, exp_rva, exp_size, size; u8 is32, gui; };   /* size: SizeOfImage */   /* is32: a 32-bit (PE32) program, run in compatibility mode; gui: Windows subsystem (no console) */
 int pe_load(const void *file, u64 size, struct pe_image *out); int pe_load_ex(const void *file, u64 size, struct pe_image *out, int dll); void pe_unload(u64 base); extern int pe_owner;

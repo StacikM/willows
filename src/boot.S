@@ -104,6 +104,84 @@ long_mode:
     hlt
     jmp 1b
 
+/* Where the other CPU cores start (smp.c): in 16-bit real mode, at offset 0 of a page below 1 MB that this code was copied to. It cannot use
+   its link-time addresses until it is in the kernel, so it finds itself through CS and patches its two far jumps. */
+.global ap_boot, ap_boot_end, ap_boot_args
+.align 16
+.code16
+ap_boot:
+    cli
+    cld
+    mov %cs, %ax
+    mov %ax, %ds
+    xor %ebx, %ebx
+    mov %ax, %bx
+    shl $4, %ebx                        /* ebx = the page's address */
+    lea (ap_gdt - ap_boot)(%ebx), %eax
+    mov %eax, ap_gdt_desc - ap_boot + 2
+    lea (ap_32 - ap_boot)(%ebx), %eax
+    mov %eax, ap_far32 - ap_boot
+    lea (ap_64 - ap_boot)(%ebx), %eax
+    mov %eax, ap_far64 - ap_boot
+    lgdtl ap_gdt_desc - ap_boot
+    mov %cr0, %eax
+    and $0x9FFFFFFF, %eax               /* caches on: INIT leaves them off */
+    or  $1, %eax
+    mov %eax, %cr0
+    ljmpl *(ap_far32 - ap_boot)
+.code32
+ap_32:
+    mov $0x10, %ax
+    mov %ax, %ds
+    mov %ax, %es
+    mov %ax, %ss
+    mov (ap_boot_args - ap_boot + 24)(%ebx), %eax
+    mov %eax, %cr3
+    mov $0x20, %eax                     /* PAE */
+    mov %eax, %cr4
+    mov $0xC0000080, %ecx
+    rdmsr
+    or  $0x100, %eax                    /* EFER.LME */
+    wrmsr
+    mov %cr0, %eax
+    or  $0x80000000, %eax
+    mov %eax, %cr0
+    ljmpl *(ap_far64 - ap_boot)(%ebx)
+.code64
+ap_64:
+    mov %ebx, %ebx
+    mov (ap_boot_args - ap_boot)(%rbx), %rsp
+    mov (ap_boot_args - ap_boot + 8)(%rbx), %rax
+    mov (ap_boot_args - ap_boot + 16)(%rbx), %rdi
+    xor %ecx, %ecx
+    mov %cx, %fs
+    mov %cx, %gs
+    call *%rax
+1:  cli
+    hlt
+    jmp 1b
+.align 8
+ap_gdt:
+    .quad 0
+    .quad 0x00AF9A000000FFFF           /* 0x08 64-bit code, 0x10 data, 0x18 32-bit code: as gdt64 */
+    .quad 0x00CF92000000FFFF
+    .quad 0x00CF9A000000FFFF
+ap_gdt_desc:
+    .word ap_gdt_desc - ap_gdt - 1
+    .long 0
+.align 8
+ap_far32:
+    .long 0
+    .word 0x18
+.align 8
+ap_far64:
+    .long 0
+    .word 0x08
+.align 8
+ap_boot_args:
+    .quad 0, 0, 0, 0                   /* stack, entry, cpu, cr3 (struct ap_args) */
+ap_boot_end:
+
 /* void ctx_switch(u64 *save_rsp, u64 new_rsp): cooperative context switch (callee-saved registers on the stack) */
 .global ctx_switch
 ctx_switch:

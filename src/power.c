@@ -14,17 +14,18 @@ const u8 *find_rsdp(void){                                                      
   return NULL;
 }
 static const u8 *tbl(u64 a){ return a && a<0x100000000ull? (const u8*)a : 0; }     /* tables above 4 GB are not mapped (none seen in practice) */
-/* the FADT ("FACP"), from the XSDT (64-bit entries, ACPI 2.0 and later: what current PCs fill in) or the RSDT */
-static const u8 *find_fadt(void){
+/* a table by its signature, from the XSDT (64-bit entries, ACPI 2.0 and later: what current PCs fill in) or the RSDT */
+const u8 *acpi_find_table(const char *name){
   const u8 *r=find_rsdp(); if(!r) return NULL;
   const u8 *x= r[15]>=2? tbl(*(const u64*)(r+24)) : 0;
   if(x && sig(x,"XSDT",4)){ u32 n=(*(const u32*)(x+4)-36)/8;
-    for(u32 i=0;i<n;i++){ const u8 *t=tbl(*(const u64*)(x+36+i*8)); if(t && sig(t,"FACP",4)) return t; } }
+    for(u32 i=0;i<n;i++){ const u8 *t=tbl(*(const u64*)(x+36+i*8)); if(t && sig(t,name,4)) return t; } }
   const u8 *rsdt=tbl(*(const u32*)(r+16)); if(!rsdt || !sig(rsdt,"RSDT",4)) return NULL;
   u32 n=(*(const u32*)(rsdt+4)-36)/4;
-  for(u32 i=0;i<n;i++){ const u8 *t=tbl(((const u32*)(rsdt+36))[i]); if(t && sig(t,"FACP",4)) return t; }
+  for(u32 i=0;i<n;i++){ const u8 *t=tbl(((const u32*)(rsdt+36))[i]); if(t && sig(t,name,4)) return t; }
   return NULL;
 }
+static const u8 *find_fadt(void){ return acpi_find_table("FACP"); }
 static u32 fadt_port(const u8 *t, int off32, int offx){                             /* a PM1 block: the 32-bit field, or the 64-bit one (I/O space) */
   u32 p=*(const u32*)(t+off32); u32 len=*(const u32*)(t+4);
   if(!p && len>=(u32)offx+12 && t[offx]==1) p=(u32)*(const u64*)(t+offx+4);

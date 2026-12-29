@@ -23,6 +23,20 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
 - Per-process resources (heap blocks, pipes, kernel objects, sockets, GDI objects, environment, window classes, exception handlers)
   are owned by their process and released when it exits.
 
+## CPU cores
+Everything above runs on one core. More of them are being added in steps, behind `C:\System\cores.cfg` (`all` or a number; without the
+file Willows uses one core and leaves the others asleep).
+- Done (`src/smp.c`): the cores listed in the ACPI MADT are woken with INIT and start-up messages, go from real mode to 64-bit mode in
+  `ap_boot` (`src/boot.S`, copied to a free page below 640 KB), get their own GDT, TSS and interrupt stacks, and sleep.
+- Next, one lock around the whole kernel: only one core at a time runs kernel code, so "kernel code is never preempted" stays true for all
+  the code that relies on it; programs' own code runs on all cores at once. Programs call the kernel's functions directly (there is no
+  system call instruction), so the lock is taken by a gate in front of each function, put there when an import is resolved, and in the
+  tables of COM objects. A gate must be invisible to stack walking and exceptions (`src/seh.c`). The lock can be let go whenever the kernel
+  calls into a program (a window procedure, `DllMain`): that code can be preempted today already, so nothing relies on it being atomic.
+- `cur`, `cur_thr` and `cur_teb` stay ordinary variables: the core that takes the lock sets them.
+- Interrupt handlers of the drivers may touch what kernel code uses, so they run on the core that holds the lock.
+- Changes to page tables must reach every core (`invlpg` only works on one), and a program that ends must first leave the other cores.
+
 ## Booting and hardware
 - The disk image (`tools/mkdisk.sh`) boots BIOS and UEFI PCs: GRUB's BIOS boot code in the MBR, and GRUB for UEFI in a small
   FAT partition (`EFI/BOOT/BOOTX64.EFI`, written by `tools/mkfat.py`). Both read the same `grub.cfg` from the ext2 partition and

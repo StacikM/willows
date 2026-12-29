@@ -80,6 +80,7 @@ void kmain(u32 magic, u32 mbi_addr){
   splash_step("Starting the desktop...",97);
   settings_load();
   kprintf("Programs: %d, files: %d\n",app_count(),fs_count());
+  smp_init(mbi);                                                  /* the other CPU cores */
 
   if(net_init()) kprintf("Network: %s found, requesting an address (DHCP)\n",nic_name()); else kputs("Network: no supported network card (Intel e1000 or Realtek RTL8168)\n");
 
