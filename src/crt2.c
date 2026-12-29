@@ -66,7 +66,7 @@ typedef int (WINAPI *cmpfn)(const void *, const void *);
 static void WINAPI c2_qsort(void *base, u64 n, u64 size, cmpfn cmp){
   if(n < 2 || !size || size > 256) return; u8 *a = base; u8 tmp[256];
   for(u64 gap = n / 2; gap > 0; gap /= 2)                                  /* shell sort: no recursion, fine for the sizes programs sort */
-    for(u64 i = gap; i < n; i++){ memcpy(tmp, a + i * size, size); u64 j = i; while(j >= gap && cmp(a + (j - gap) * size, tmp) > 0){ memcpy(a + j * size, a + (j - gap) * size, size); j -= gap; } memcpy(a + j * size, tmp, size); }
+    for(u64 i = gap; i < n; i++){ memcpy(tmp, a + i * size, size); u64 j = i; while(j >= gap && PROG(cmp, cmp(a + (j - gap) * size, tmp)) > 0){ memcpy(a + j * size, a + (j - gap) * size, size); j -= gap; } memcpy(a + j * size, tmp, size); }
 }
 /* ---- environment, locale ---- */
 static char *WINAPI c2_getenv(const char *name){

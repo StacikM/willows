@@ -24,6 +24,7 @@ static void tss_load(struct tss64 *t, u64 *desc, u8 *ist1_end, u8 *ist2_end){
 void idt_init_cpu(struct cpu *c){
   extern u64 gdt64[]; _Static_assert(sizeof c->tss==sizeof(struct tss64),"struct cpu: the TSS's size");
   for(int i=0;i<5;i++) c->gdt[i]=gdt64[i];
+  c->gdt[7]=0x0040920000000000ull|(u64)c->n;                             /* its number, for cpu_no() */
   struct { u16 lim; u64 base; } __attribute__((packed)) g={sizeof c->gdt-1,(u64)c->gdt}, d={sizeof idt-1,(u64)idt};
   __asm__ volatile("lgdt %0; mov %1,%%ds; mov %1,%%es; mov %1,%%ss"::"m"(g),"r"(0x10));      /* (CS 0x08 is the same as in ap_boot's own GDT) */
   u8 *s=kmalloc(65536,16); if(s) tss_load((struct tss64 *)c->tss,c->gdt+5,s+32768,s+65536);
@@ -144,7 +145,8 @@ static int veh_redirect(struct regs *r, u64 cr2){
      itself (1 KB: what it calls). Its frames are gone when the thread resumes. */
   u64 top=r->rsp, here; __asm__ volatile("mov %%rsp,%0":"=r"(here)); if(here<top && top-here<8192) top=here-1024;
   u64 base=(top-128-(0x4d0+0x98+16+0x80))&~0xFull;                       /* CONTEXT, EXCEPTION_RECORD, EXCEPTION_POINTERS, call frame */
-  for(u64 p=base&~0xFFFull; p<r->rsp; p+=4096){ vmem_grow_stack(p); if(!readable(p)) return 0; }
+  u64 sp=base-0x30-8;                                                     /* where the thread goes on: as if called (a return slot and 32 bytes of home space above it), below all of these, as its frames grow down */
+  for(u64 p=sp&~0xFFFull; p<r->rsp; p+=4096){ vmem_grow_stack(p); if(!readable(p)) return 0; }
   u8 *ctx=(u8 *)base; memset(ctx,0,0x4d0+0x98+16);
   u8 *rec=ctx+0x4d0; u64 *ptrs=(u64 *)(rec+0x98); ptrs[0]=(u64)rec; ptrs[1]=(u64)ctx;
   __asm__ volatile("fxsave64 %0" : "=m"(*(u8 (*)[512])(ctx+0x100)));
@@ -165,13 +167,18 @@ static int veh_redirect(struct regs *r, u64 cr2){
     default: code=0xC00002B4; break;                                      /* multiple floating point faults */
   }
   *(u32 *)rec=code; *(u64 *)(rec+0x10)=rip; *(u32 *)(rec+0x18)=n; memcpy(rec+0x20,info,sizeof info);
-  u64 sp=(((u64)ptrs-0x30)&~0xFull)-8; *(u64 *)sp=0;                      /* as if called: a return slot and 32 bytes of home space above it */
+  *(u64 *)sp=0;
   r->rsp=sp; r->rip=(u64)veh_dispatch; r->rcx=(u64)ptrs; r->rflags&=~0x500ull;   /* (DF and TF off, as for any call) */
   return 1;
 }
 
+static void exception(struct regs *r, u64 cr2);
 void exception_handler(struct regs *r){
   u64 cr2; __asm__ volatile("mov %%cr2,%0":"=r"(cr2));
+  int had=bkl_enter(); exception(r,cr2);
+  if(r->rip!=(u64)veh_dispatch) bkl_leave(had);                          /* (veh_dispatch is where the thread goes on, and it is kernel code) */
+}
+static void exception(struct regs *r, u64 cr2){
   if(r->vec==14 && vmem_grow_stack(cr2)) return;                         /* a stack growing into its reservation: the page is there now, retry */
   if(r->vec==14 && (r->err&3)==3 && pe_cow_fault(cr2)) return;           /* a write to a shared image page: now a private copy, retry */
   if(veh_redirect(r,cr2)) return;                                         /* the program's own exception handlers get a look first */

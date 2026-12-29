@@ -71,7 +71,7 @@ void win32_set_context(struct proc *p){            /* GS base = the running thre
   if(p->img.is32) wow_load_fs(p);
 }
 void win32_run_tls_callbacks(struct proc *p){
-  if(p->img.tls_callbacks) for(u64 *cb=(u64*)p->img.tls_callbacks; *cb; cb++) ((void (WINAPI*)(u64,u32,void*))*cb)(p->img.base,1,0);
+  if(p->img.tls_callbacks) for(u64 *cb=(u64*)p->img.tls_callbacks; *cb; cb++) PROGV(*cb,((void (WINAPI*)(u64,u32,void*))*cb)(p->img.base,1,0));
 }
 
 /* ---- kernel32 ---- */
@@ -83,7 +83,7 @@ static void exit_note(const char *how, DWORD code, void *ra){            /* an e
     for(u64 i=n; i>0 && i+8192>n && k<24; i--){ u64 e=api_ring[1+((i-1)&8191)]; if((int)(e>>56)==cur->pid) pick[k++]=(const char *)(e&0x00FFFFFFFFFFFFFFull); }
     kdbg("    last API calls (newest last):"); while(k) kdbg(" %s",pick[--k]); kdbg("\n"); }
 }
-static void WINAPI k_ExitProcess(DWORD code){ exit_note("ExitProcess",code,__builtin_return_address(0)); proc_exit(code); }
+static void WINAPI k_ExitProcess(DWORD code){ exit_note("ExitProcess",code,CALLER()); proc_exit(code); }
 static HANDLE WINAPI k_GetStdHandle(DWORD n){ return n==STD_IN?H_STDIN: n==STD_OUT?H_STDOUT: n==STD_ERR?H_STDERR: (HANDLE)-1; }
 /* OVERLAPPED {Internal, InternalHigh, Offset, OffsetHigh, hEvent}: on a file it gives the position of the transfer (SQLite and
    others use it even on ordinary handles). Willows completes the I/O at once: the result goes into the structure, its event is
@@ -156,7 +156,7 @@ static BOOL WINAPI k_SetConsoleTitleA(const char *s){ (void)s; return 1; }
 static long WINAPI n_NtClose(HANDLE h){ k_CloseHandle(h); return 0; }
 static HANDLE WINAPI k_LoadLibraryA(const char *n){ u64 r=dll_loadlib(n); if(r) return r; r=win32_fake_module(n); if(!r) last_error=126; return r; }
 static LPVOID WINAPI k_GetProcAddress(HANDLE m, const char *n){
-  int real; void *rf=dll_getproc(m,n,&real); if(real){ if(!rf) last_error=127; return rf; } if((u64)n<0x10000) return 0;
+  int real; void *rf=dll_getproc(m,n,&real); if(real){ if(!rf) last_error=127; return (u64)n<0x10000? gate_for(rf,0) : gate_for(rf,n); } if((u64)n<0x10000) return 0;
   const char *fake=win32_fake_name(m); void *f= fake? win32_resolve(fake,n) : 0;       /* a built-in DLL: its own functions first */
   if(!f) f=resolve_any(n); if(!f){ f=pe_make_soft_stub(n); }
   if(trace_files()){ int hit=0; for(const char *q=n;*q;q++) if(((q[0]|32)=='a'&&q[1]=='d'&&q[2]=='d'&&q[3]=='r')||(q[0]=='h'&&q[1]=='o'&&q[2]=='s'&&q[3]=='t')) hit=1;
@@ -170,7 +170,7 @@ static BOOL WINAPI k_CloseHandle(HANDLE h){
   else if(map_is_handle(h)) map_close(h);
   return 1; }
 static BOOL WINAPI k_TerminateProcess(HANDLE h, DWORD c){
-  if(h==(HANDLE)-1 || h==0x8000+(HANDLE)cur->pid) exit_note("TerminateProcess",c,__builtin_return_address(0));
+  if(h==(HANDLE)-1 || h==0x8000+(HANDLE)cur->pid) exit_note("TerminateProcess",c,CALLER());
   if(h>=0x8000 && h<0x8000+MAXPROC){ int pid=(int)(h-0x8000); if(pid!=cur->pid){ proc_last_exit[pid]=c; proc_kill(pid); return 1; } }
   proc_terminate((int)c);   /* as on Windows: no DllMain(DETACH), so no C runtime exit callbacks (Firefox's ran off the main thread and crashed) */
 }
@@ -249,11 +249,13 @@ static void WINAPI k_GetSystemTime(u16 *st){
   int y,mo,d,h,mi,s,wd; unix_to_civil(time_now(),&y,&mo,&d,&h,&mi,&s,&wd);
   st[0]=y; st[1]=mo; st[2]=wd; st[3]=d; st[4]=h; st[5]=mi; st[6]=s; st[7]=ticks%1000;
 }
-static i32 WINAPI k_InterlockedIncrement(volatile i32 *p){ return ++*p; }
-static i32 WINAPI k_InterlockedDecrement(volatile i32 *p){ return --*p; }
-static i32 WINAPI k_InterlockedExchange(volatile i32 *p, i32 v){ i32 o=*p; *p=v; return o; }
-static i32 WINAPI k_InterlockedExchangeAdd(volatile i32 *p, i32 v){ i32 o=*p; *p+=v; return o; }
-static i32 WINAPI k_InterlockedCompareExchange(volatile i32 *p, i32 x, i32 c){ i32 o=*p; if(o==c) *p=x; return o; }
+/* (really atomic, and called without the kernel's lock (smp.c): programs also change the same variables with their own locked instructions) */
+#define SEQ __ATOMIC_SEQ_CST
+static i32 WINAPI k_InterlockedIncrement(volatile i32 *p){ return __atomic_add_fetch(p,1,SEQ); }
+static i32 WINAPI k_InterlockedDecrement(volatile i32 *p){ return __atomic_sub_fetch(p,1,SEQ); }
+static i32 WINAPI k_InterlockedExchange(volatile i32 *p, i32 v){ return __atomic_exchange_n(p,v,SEQ); }
+static i32 WINAPI k_InterlockedExchangeAdd(volatile i32 *p, i32 v){ return __atomic_fetch_add(p,v,SEQ); }
+static i32 WINAPI k_InterlockedCompareExchange(volatile i32 *p, i32 x, i32 c){ __atomic_compare_exchange_n(p,&c,x,0,SEQ,SEQ); return c; }
 static void WINAPI k_InitializeSListHead(u64 *h){ h[0]=h[1]=0; }
 static BOOL WINAPI k_IsProcessorFeaturePresent(DWORD f){ switch(f){ case 6: case 10: case 12: case 13: case 14: case 17: return 1; default: return 0; } }   /* SSE, SSE2, NX, SSE3, CMPXCHG128, 64-bit; not FASTFAIL (23) */
 static BOOL WINAPI k_IsDebuggerPresent(void){ return 0; }
@@ -415,9 +417,9 @@ static int *WINAPI c__errno(void){ return &errno_; }
 static u32 WINAPI c__controlfp(u32 n, u32 m){ (void)n;(void)m; return 0x9001F; }
 static int WINAPI c__controlfp_s(u32 *cur, u32 n, u32 m){ (void)n;(void)m; if(cur) *cur=0x9001F; return 0; }
 static void WINAPI c__fpreset(void){}
-static void WINAPI c__initterm(msfn *b, msfn *e){ for(;b<e;b++) if(*b) (*b)(); }
+static void WINAPI c__initterm(msfn *b, msfn *e){ for(;b<e;b++) if(*b) PROGV(*b,(*b)()); }
 typedef int (WINAPI *msfn_i)(void);
-static int WINAPI c__initterm_e(msfn_i *b, msfn_i *e){ for(;b<e;b++) if(*b){ int r=(*b)(); if(r) return r; } return 0; }
+static int WINAPI c__initterm_e(msfn_i *b, msfn_i *e){ for(;b<e;b++) if(*b){ int r=PROG(*b,(*b)()); if(r) return r; } return 0; }
 static void WINAPI c__amsg_exit(int c){ kprintf("\nruntime error R%04d\n",c); k_ExitProcess(255); }
 /* atexit: one list per process (run by exit()); _register_onexit_function: the table the caller passes - a DLL's C runtime keeps
    its own and runs it when the DLL unloads, so its functions must not end up in the process list (they would run after the DLL
@@ -435,9 +437,9 @@ static int  WINAPI c__register_onexit_function(struct onexit_tab *t, msfn f){
 }
 static int  WINAPI c__execute_onexit_table(struct onexit_tab *t){
   if(!t || !t->first) return 0; msfn *f=t->first, *l=t->last; t->first=t->last=t->end=0;
-  while(l>f){ msfn fn=*--l; if(fn) fn(); } heap_free(f); return 0;
+  while(l>f){ msfn fn=*--l; if(fn) PROGV(fn,fn()); } heap_free(f); return 0;
 }
-static void WINAPI c__cexit(void){ int p=cur->pid; while(natexit[p]) atexit_fns[p][--natexit[p]](); }
+static void WINAPI c__cexit(void){ int p=cur->pid; while(natexit[p]){ msfn f=atexit_fns[p][--natexit[p]]; PROGV(f,f()); } }
 void win32_atexit_reset(int pid){ natexit[pid]=0; }                    /* a new process in this slot */
 static void WINAPI c__exit(int c){ k_ExitProcess(c); }
 static void WINAPI c_exit(int c){ c__cexit(); k_ExitProcess(c); }
@@ -657,7 +659,7 @@ u64 win32_fake_module(const char *name){
   u32 sp=strs;
   for(u32 i=0;i<n;i++){
     u32 l=strlen(list[i]->name)+1; memcpy(b+sp,list[i]->name,l); ((u32*)(b+names))[i]=sp; sp+=l; ((u16*)(b+ords))[i]=(u16)i;
-    u8 *t=b+thunks+16*i; t[0]=0xFF; t[1]=0x25; *(u32*)(t+2)=0; *(u64*)(t+6)=(u64)list[i]->fn;     /* jmp [rip+0]; dq target */
+    u8 *t=b+thunks+16*i; t[0]=0xFF; t[1]=0x25; *(u32*)(t+2)=0; *(u64*)(t+6)=(u64)gate_for(list[i]->fn,list[i]->name);   /* jmp [rip+0]; dq target */
     ((u32*)(b+funcs))[i]=thunks+16*i;
   }
   struct fakemod *f=&fakes[nfakes++]; memcpy(f->key,key,sizeof f->key); f->base=base; f->size=size;

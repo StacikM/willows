@@ -185,7 +185,7 @@ static u64 build_dialog(const u8 *t, u64 owner_hwnd, u64 dlgproc, i64 lparam, in
 static i64 dlg_proc(u64 h, u32 m, u64 wp, i64 lp){
   struct wnd *w = get(h); if(!w) return 0; struct dlgst *d = (struct dlgst *)w->ext;
   if(w->userdata){
-    i64 r = ((wndproc_t)w->userdata)(h, m, wp, lp);
+    u64 f = w->userdata; i64 r = PROG(f, ((wndproc_t)f)(h, m, wp, lp));
     w = get(h); if(!w) return r; d = (struct dlgst *)w->ext;
     if(r){ if(m == WM_INITDIALOG) return r; return d ? d->msgres : 1; }
   }

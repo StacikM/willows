@@ -91,7 +91,7 @@ int timer_wants(u64 rip, u64 cs){
   stall_count(rip); return preempts(rip,cs) || (watching && ticks-alive_t>=5000);
 }
 void timer_preempt(u64 rip, u64 cs, const u64 *frame){
-  freeze_check(frame); if(preempts(rip,cs)) schedule();
+  int had=bkl_enter(); freeze_check(frame); if(preempts(rip,cs)) schedule(); bkl_leave(had);
 }
 static int slot_runnable(int q){
   if(q<MAXPROC) return procs[q].used && !procs[q].main_done && !procs[q].main_suspended;
@@ -122,7 +122,7 @@ void schedule(void){
     __asm__ volatile("cli");
     if(q<MAXPROC){ cur=&procs[q]; cur_thr=0; cur_teb=cur->teb; next=cur->rsp; }
     else { struct thread *t=&threads[q-MAXPROC]; cur=&procs[t->pid]; cur_thr=t; cur_teb=t->teb; next=t->rsp; }
-    win32_set_context(cur);
+    win32_set_context(cur); bkl_sync_cur();
     ctx_switch(save,next);
     __asm__ volatile("sti");                       /* resumed: back in the previous thread's context */
     return;
@@ -132,16 +132,16 @@ void schedule(void){
 void idle_wait(void){
   static u32 last;
   net_poll(); disk_pump();
-  if(procs_alive()==0 || cur==&procs[0]){ if(last==ticks && !wake_pending && !sweep_left) __asm__ volatile("hlt"); last=ticks; }   /* (not while a woken thread waits for its turn) */
+  if(procs_alive()==0 || cur==&procs[0]){ if(last==ticks && !wake_pending && !sweep_left){ bkl_unlock(); __asm__ volatile("hlt"); bkl_lock(); } last=ticks; }   /* (not while a woken thread waits for its turn) */
   from_wait=1; schedule();
 }
 
 void proc_main(void){
   struct proc *p=cur;
   dll_init_owner(p->pid);
-  if(p->img.is32){ u32 code=(u32)wow_enter(p->img.entry,p->img.stack_top&~15ull,&p->wow_rsp); proc_exit((int)code); }      /* a 32-bit program: run in compatibility mode */
+  if(p->img.is32){ u32 code=(u32)PROG(~0ull,wow_enter(p->img.entry,p->img.stack_top&~15ull,&p->wow_rsp)); proc_exit((int)code); }      /* a 32-bit program: run in compatibility mode */
   win32_run_tls_callbacks(p);
-  int code=((int (WINAPI*)(void))p->img.entry)();
+  int code=PROG(p->img.entry,((int (WINAPI*)(void))p->img.entry)());
   proc_exit(code);
 }
 static void release_pipes(struct proc *p){                 /* the child's copies of its redirected stdin/stdout go away with it: readers then see end-of-file */

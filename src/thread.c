@@ -16,7 +16,7 @@ static u64 *teb_now(void){ return cur_teb; }
 volatile int debug_dump_request;
 static const char *w_what[MAXPROC+MAXTHR]; static u64 w_arg[MAXPROC+MAXTHR], w_ra[MAXPROC+MAXTHR];
 static int my_slot(void){ return cur_thr? MAXPROC+(int)(cur_thr-threads) : (int)(cur-procs); }
-#define WAITING(what,arg) do{ int s_=my_slot(); w_what[s_]=(what); w_arg[s_]=(u64)(arg); w_ra[s_]=(u64)__builtin_return_address(0); }while(0)
+#define WAITING(what,arg) do{ int s_=my_slot(); w_what[s_]=(what); w_arg[s_]=(u64)(arg); w_ra[s_]=(u64)CALLER(); }while(0)
 #define DONE_WAITING() (w_what[my_slot()]=0)
 void thread_note_wait(const char *what, u64 arg, u64 ra){ int s=my_slot(); w_what[s]=what; w_arg[s]=arg; w_ra[s]=ra; }   /* for waits in other files */
 void thread_end_wait(void){ DONE_WAITING(); }
@@ -160,7 +160,7 @@ int kobj_signaled(u64 h){ return sig(h,1)==1; }
 /* ================= APCs ================= */
 static int run_apcs(void){
   struct thread *t=cur_thr; if(!t || !t->napc) return 0;
-  while(t->napc){ u64 f=t->apc_fn[0], a=t->apc_arg[0]; t->napc--; for(int i=0;i<t->napc;i++){ t->apc_fn[i]=t->apc_fn[i+1]; t->apc_arg[i]=t->apc_arg[i+1]; } ((void (WINAPI_*)(u64))f)(a); }
+  while(t->napc){ u64 f=t->apc_fn[0], a=t->apc_arg[0]; t->napc--; for(int i=0;i<t->napc;i++){ t->apc_fn[i]=t->apc_fn[i+1]; t->apc_arg[i]=t->apc_arg[i+1]; } PROGV(f,((void (WINAPI_*)(u64))f)(a)); }
   return 1;
 }
 static DWORD WINAPI_ t_QueueUserAPC(u64 fn, HANDLE h, u64 arg){
@@ -403,7 +403,7 @@ static BOOL WINAPI_ t_InitOnceBeginInitialize(volatile u64 *o, DWORD fl, BOOL *p
 static BOOL WINAPI_ t_InitOnceComplete(volatile u64 *o, DWORD fl, void *ctx){ if(fl&4){ *o=0; return 1; } *o=((u64)ctx&~3ull)|2; return 1; }   /* INIT_ONCE_INIT_FAILED */
 static BOOL WINAPI_ t_InitOnceExecuteOnce(volatile u64 *o, BOOL (WINAPI_ *fn)(volatile u64 *, void *, void **), void *param, void **ctx){
   BOOL pending; t_InitOnceBeginInitialize(o,0,&pending,ctx); if(!pending) return 1;
-  void *c=0; if(!fn || !fn(o,param,&c)){ *o=0; return 0; }
+  void *c=0; if(!fn || !PROG(fn,fn(o,param,&c))){ *o=0; return 0; }
   *o=((u64)c&~3ull)|2; if(ctx) *ctx=c; return 1;
 }
 static u32 WINAPI_ t_RtlRunOnceExecuteOnce(volatile u64 *o, BOOL (WINAPI_ *fn)(volatile u64 *, void *, void **), void *param, void **ctx){ return t_InitOnceExecuteOnce(o,fn,param,ctx)? 0 : 0xC0000001; }
@@ -463,7 +463,7 @@ void thread_kill_all(int pid){
 int thread_runnable(int i){ struct thread *t=&threads[i]; return t->used && !t->done && !t->suspended && procs[t->pid].used; }
 static void fls_callbacks(void){
   u64 *teb=teb_now(); if(!teb) return;
-  for(int i=1;i<128;i++) if(cur->fls_used[i] && cur->fls_cb[i] && teb[FLS_OFF+i]){ u64 v=teb[FLS_OFF+i]; teb[FLS_OFF+i]=0; ((void (WINAPI_*)(u64))cur->fls_cb[i])(v); }
+  for(int i=1;i<128;i++) if(cur->fls_used[i] && cur->fls_cb[i] && teb[FLS_OFF+i]){ u64 v=teb[FLS_OFF+i], f=(u64)cur->fls_cb[i]; teb[FLS_OFF+i]=0; PROGV(f,((void (WINAPI_*)(u64))f)(v)); }
 }
 static void WINAPI_ t_ExitThread(DWORD code){
   struct thread *t=cur_thr;
@@ -483,7 +483,7 @@ static void WINAPI_ t_ExitThread(DWORD code){
 void thread_main(void){                                            /* first activation of a new thread (thread_start in boot.S) */
   struct thread *t=cur_thr;
   dll_thread_notify(t->pid,2);                                     /* DLL_THREAD_ATTACH, TLS callbacks */
-  u32 code=((DWORD (WINAPI_*)(u64))t->fn)(t->arg);
+  u64 fn=t->fn, arg=t->arg; u32 code=PROG(fn,((DWORD (WINAPI_*)(u64))fn)(arg));
   t_ExitThread(code);
 }
 static void tls_init_thread(u64 *teb, int pid){                   /* implicit TLS blocks of the program and its DLLs */
@@ -597,8 +597,8 @@ static BOOL WINAPI_ t_DuplicateHandle(HANDLE sp, HANDLE sh, HANDLE tp, HANDLE *t
 struct bt { u64 fn, arg; int ex; };
 static DWORD WINAPI_ bt_trampoline(u64 a){
   struct bt b=*(struct bt*)a; heap_free((void*)a);
-  if(b.ex) return ((u32 (WINAPI_*)(u64))b.fn)(b.arg);
-  ((void (*)(u64))b.fn)(b.arg); return 0;                           /* _beginthread: cdecl, void */
+  if(b.ex) return PROG(b.fn,((u32 (WINAPI_*)(u64))b.fn)(b.arg));
+  PROGV(b.fn,((void (WINAPI_*)(u64))b.fn)(b.arg)); return 0;        /* _beginthread: cdecl (on x64 the same as every other function), void */
 }
 static u64 WINAPI_ t__beginthreadex(void *sec, u32 stk, u64 fn, u64 arg, u32 fl, u32 *tid){
   (void)sec; struct bt *b=heap_alloc(sizeof *b); if(!b) return 0; b->fn=fn; b->arg=arg; b->ex=1;

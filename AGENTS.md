@@ -37,7 +37,7 @@ saves screenshots to `build/dev/*.png`; the serial log goes to `build/dev/serial
 **Run `./TESTS.sh` before calling a change done.** It builds, boots the test disk once and checks the API suites (apitest 43,
 apitest2 33, apitest3 40 and cxxtest 8 checks), the network, that saved files survive reboots (`fstest`, four boots), that `shutdown` turns the PC off, that registry changes survive a reboot (two boots), the kernel's C++/Rust self-tests (`Languages: C++ ok, Rust ok` in
 the serial log), sound (Beep, waveOut and PlaySound recorded from an HD Audio card and checked for pitch and length), a UEFI PC
-with only USB input and a USB stick as the disk (`PC=modern`, two boots, one through a hub, and a third with a very slow stick), a laptop with a pretend battery (`tools/dev/battery.asl`) whose keyboard and mouse interrupts are cut off, the tray's panel (Wi-Fi list, brightness, volume), that the desktop goes on under load (`latencytest load`), that 40 programs can run at once (`latencytest programs`), that files can be read from a slow USB stick and a slow SATA drive while others are being written, that the desktop goes on while a message box and a Save window are open, installing on
+with only USB input and a USB stick as the disk (`PC=modern`, two boots, one through a hub, and a third with a very slow stick), a laptop with a pretend battery (`tools/dev/battery.asl`) whose keyboard and mouse interrupts are cut off, the tray's panel (Wi-Fi list, brightness, volume), that the desktop goes on under load (`latencytest load`), that 40 programs can run at once (`latencytest programs`), that 4 and 8 CPU cores start and that the API suites pass with the kernel's lock on (`cores.cfg`), that files can be read from a slow USB stick and a slow SATA drive while others are being written, that the desktop goes on while a message box and a Save window are open, installing on
 a pretend SATA drive and updating it (in VMs of their own beside the other tests), partition tables (`src/rust/src/parts.rs`), the USB input parser on the
 host (`tools/dev/hidtest.c`), the Realtek network driver on a pretend chip (`tools/dev/rtltest.c`), the Wi-Fi driver on another (`tools/dev/wifitest.c`), TCP against Linux's over a lossy pretend network (`tools/dev/tcptest.c`), the touchpad driver on pretend pads (`tools/dev/tptest.c`), the file system on a pretend disk with power cuts (`tools/dev/disktest.c`) and that nothing crashed or panicked;
 exit status 0 means everything passed. `./TESTS.sh --panic` adds the three
@@ -86,6 +86,8 @@ Each `drive.py` call boots a fresh VM from the image, so put all the steps of on
   A failure must set an error code (a stale one surfaces later as a confusing error, e.g. "Error 317").
 - **Handle numbers are global**, not per process (file handles from `0x5000`, pipes from `0x50000`, mappings `0x40000`, kernel objects
   through `ko_get`). Anything a process holds must be owned and released when it exits, and duplicated handles must be counted.
+- Every call from the kernel into a program is written `PROG(function, call)`, and every kernel function handed to a program goes through
+  `gate_for`: see [docs/INTERNALS.md](docs/INTERNALS.md#cpu-cores).
 - Kernel code is never preempted and runs in the calling program's thread; anything that waits must use the existing wait
   helpers (`idle_wait`, `thread_note_wait`).
 - Log rare failures to the serial log with `kdbg` (prefix like `[pipe!]`); keep per-call logging behind the trace switch.

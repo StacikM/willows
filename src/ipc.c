@@ -118,7 +118,7 @@ int pipe_read_ov(u64 h, void *buf, u32 n, u32 *got, u8 *ov){
   }
   while(p->r[rr]==p->w[rr]){
     if(p->refs[1-s]<=0){ win32_set_last_error(ERR_BROKEN_PIPE); return 0; }       /* every writer is gone: end of file */
-    thread_note_wait("ReadFile(pipe)",h,(u64)__builtin_return_address(0)); idle_wait();
+    thread_note_wait("ReadFile(pipe)",h,(u64)CALLER()); idle_wait();
   }
   thread_end_wait();
   u32 k=ring_take(p,rr,buf,n); if(got) *got=k; return 1;
@@ -173,7 +173,7 @@ static BOOL WINAPI i_ConnectNamedPipe(u64 h, u8 *ov){
   if(!pipe_is_handle(h) || !pp(h)->named || side(h)!=0){ win32_set_last_error(ERR_INVALID_HANDLE); return 0; }
   struct pipe *p=pp(h); if(p->connected){ win32_set_last_error(ERR_PIPE_CONNECTED); return 0; }
   if(ov){ if(!pend_add(h,1,0,0,ov)){ win32_set_last_error(8); return 0; } win32_set_last_error(997); return 0; }    /* ERROR_IO_PENDING */
-  thread_note_wait("ConnectNamedPipe",h,(u64)__builtin_return_address(0));
+  thread_note_wait("ConnectNamedPipe",h,(u64)CALLER());
   while(!p->connected) idle_wait();
   thread_end_wait(); return 1;
 }
@@ -185,7 +185,7 @@ static BOOL WINAPI i_GetOverlappedResultEx(u64 h, u8 *ov, DWORD *n, DWORD ms, BO
   (void)h;(void)al; if(!ov){ win32_set_last_error(ERR_INVALID_PARAMETER); return 0; }
   if(*(u32*)ov==STATUS_PENDING){
     if(!ms){ win32_set_last_error(996); return 0; }                               /* ERROR_IO_INCOMPLETE */
-    u32 t0=ticks; thread_note_wait("GetOverlappedResult",h,(u64)__builtin_return_address(0));
+    u32 t0=ticks; thread_note_wait("GetOverlappedResult",h,(u64)CALLER());
     while(*(volatile u32*)ov==STATUS_PENDING){ if(ms!=0xFFFFFFFF && (u32)(ticks-t0)>=ms){ thread_end_wait(); win32_set_last_error(258); return 0; } idle_wait(); }
     thread_end_wait();
   }

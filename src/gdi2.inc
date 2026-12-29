@@ -213,7 +213,7 @@ static i32 enum_fonts(int wide, void *cb, u64 lp){
   static const char *const faces[] = {"Open Sans", "Courier New"}; typedef i32 (WINAPI *efn)(const void *, const void *, u32, u64); i32 r = 1;
   for(int i = 0; i < 2 && r; i++){ u8 lf[92 + 64]; u8 tm[64 * 4]; memset(lf, 0, sizeof lf); memset(tm, 0, sizeof tm); *(i32 *)lf = -13; *(i32 *)(lf + 16) = 400; lf[23] = 1;
     if(wide){ for(int k = 0; faces[i][k]; k++) ((u16 *)(lf + 28))[k] = (u8)faces[i][k]; } else strcpy_k((char *)(lf + 28), faces[i]);
-    *(i32 *)tm = 13; r = ((efn)cb)(lf, tm, 4, lp); }
+    *(i32 *)tm = 13; r = PROG(cb, ((efn)cb)(lf, tm, 4, lp)); }
   return r;
 }
 static i32 WINAPI w_EnumFontFamiliesExA(u64 dc, const void *lf, void *cb, u64 lp, u32 fl){ (void)dc; (void)lf; (void)fl; return enum_fonts(0, cb, lp); }

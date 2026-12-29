@@ -39,12 +39,12 @@ static void tls_block(struct mod *m, u64 *arr){
   if(raw) memcpy(b,(void*)m->tls_start,raw); arr[m->tls_idx]=(u64)b;
 }
 void dll_tls_fill(int owner, u64 *arr){ for(int i=0;i<MAXMOD;i++) if(mods[i].used && mods[i].owner==owner && mods[i].tls_idx) tls_block(&mods[i],arr); }
-static void tls_callbacks(u64 list, u64 base, u32 reason){ if(list) for(u64 *cb=(u64*)list; *cb; cb++) ((void (WINAPI*)(u64,u32,void*))*cb)(base,reason,0); }
+static void tls_callbacks(u64 list, u64 base, u32 reason){ if(list) for(u64 *cb=(u64*)list; *cb; cb++) PROGV(*cb,((void (WINAPI*)(u64,u32,void*))*cb)(base,reason,0)); }
 void dll_thread_notify(int owner, u32 reason){                                       /* DLL_THREAD_ATTACH (2) / DETACH (3): TLS callbacks, then DllMain */
   if(owner>0 && owner<MAXPROC) tls_callbacks(procs[owner].img.tls_callbacks,procs[owner].img.base,reason);
   for(int i=0;i<MAXMOD;i++){ struct mod *m=&mods[i]; if(!m->used || m->owner!=owner || !m->inited) continue;
     tls_callbacks(m->tls_cb,m->base,reason);
-    if(m->entry) ((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,reason,0); }
+    if(m->entry) PROGV(m->entry,((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,reason,0)); }
 }
 static void *export_of(struct mod *m, const char *name, int owner, int hops);
 void *dll_find_export(int owner, const char *name){                                   /* look a name up in every DLL of a process */
@@ -126,10 +126,10 @@ void *dll_import(const char *dll, const char *fn, int owner){
 void dll_init_owner(int owner){                                                       /* DllMain(DLL_PROCESS_ATTACH) in load order */
   for(int i=0;i<MAXMOD;i++){ struct mod *m=&mods[i]; if(!m->used||m->owner!=owner||m->inited) continue; m->inited=1;
     tls_callbacks(m->tls_cb,m->base,1);
-    if(m->entry){ int ok=((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,1,0); if(!ok) kdbg("  [dll] %s: DllMain returned FALSE\n",m->path); } }
+    if(m->entry){ int ok=PROG(m->entry,((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,1,0)); if(!ok) kdbg("  [dll] %s: DllMain returned FALSE\n",m->path); } }
 }
 void dll_exit(int owner){                                                              /* DLL_PROCESS_DETACH in reverse order, then free */
-  for(int i=MAXMOD-1;i>=0;i--){ struct mod *m=&mods[i]; if(m->used&&m->owner==owner&&m->inited&&m->entry) ((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,0,(void*)1); }
+  for(int i=MAXMOD-1;i>=0;i--){ struct mod *m=&mods[i]; if(m->used&&m->owner==owner&&m->inited&&m->entry) PROGV(m->entry,((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,0,(void*)1)); }
   dll_cleanup(owner);
 }
 void dll_cleanup(int owner){ for(int i=0;i<MAXMOD;i++) if(mods[i].used&&mods[i].owner==owner){ pe_unload(mods[i].base); mods[i].used=0; } }
@@ -160,5 +160,5 @@ void *dll_getproc(u64 h, const char *name, int *real){
 }
 const char *dll_modpath(u64 h){ struct mod *m=mod_of(h); return m? m->path : 0; }
 int dll_freelib(u64 h){ struct mod *m=mod_of(h); if(!m) return 1; if(--m->refs>0) return 1;
-  if(m->inited&&m->entry) ((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,0,0);
+  if(m->inited&&m->entry) PROGV(m->entry,((int (WINAPI*)(u64,u32,void*))m->entry)(m->base,0,0));
   pe_unload(m->base); m->used=0; return 1; }

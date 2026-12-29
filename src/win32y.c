@@ -17,7 +17,7 @@ static void cat_(char *d, const char *s){ while(*d) d++; while((*d++=*s++)); }
 /* ================= locks and one-time initialisation ================= */
 /* SRW locks, INIT_ONCE and critical sections: see thread.c. WaitOnAddress polls (cooperative scheduling). */
 static BOOL WINAPI y_WaitOnAddress(volatile void *addr, void *cmp, u64 size, DWORD ms){
-  u32 end=ticks+ms; thread_note_wait("WaitOnAddress",(u64)addr,(u64)__builtin_return_address(0));
+  u32 end=ticks+ms; thread_note_wait("WaitOnAddress",(u64)addr,(u64)CALLER());
   for(;;){
     if(memcmp((const void*)addr,cmp,size)){ thread_end_wait(); return 1; }
     if(ms!=0xFFFFFFFF && (i32)(ticks-end)>=0){ thread_end_wait(); last_error=1460; return 0; }
@@ -426,7 +426,7 @@ static long WINAPI si_GetAttributes(struct sitem *s, u32 mask, u32 *attr){
 static long WINAPI si_Compare(struct sitem *s, struct sitem *o, u32 hint, int *order){
   (void)hint; char a[260], b[260]; w2a(s->path,a,260); w2a(o? o->path : (const u16 *)u"",b,260); int r=stricmp(a,b); if(order) *order=r; return r? 1 : S_OK_; }
 static struct sitem *sitem_new(const u16 *path){
-  if(!sitem_vt[0]){ void *v[8]={(void*)si_QueryInterface,(void*)si_AddRef,(void*)si_Release,(void*)si_BindToHandler,(void*)si_GetParent,(void*)si_GetDisplayName,(void*)si_GetAttributes,(void*)si_Compare}; memcpy(sitem_vt,v,sizeof v); }
+  if(!sitem_vt[0]){ void *v[8]={(void*)si_QueryInterface,(void*)si_AddRef,(void*)si_Release,(void*)si_BindToHandler,(void*)si_GetParent,(void*)si_GetDisplayName,(void*)si_GetAttributes,(void*)si_Compare}; gate_table(v,8); memcpy(sitem_vt,v,sizeof v); }
   struct sitem *s=heap_alloc_prog(sizeof *s); if(!s) return 0; s->vt=sitem_vt; s->refs=1; wcpy(s->path,path,260); return s;
 }
 static long WINAPI y_SHCreateItemFromParsingName(const u16 *path, void *bc, const u8 *iid, void **out){
@@ -516,9 +516,9 @@ long com_create_builtin(const u8 *clsid, const u8 *iid, void **out){
       (void*)fd_Advise,(void*)fd_Unadvise,(void*)fd_SetOptions,(void*)fd_GetOptions,(void*)fd_SetFolder,(void*)fd_SetFolder,(void*)fd_GetFolder,(void*)fd_GetCurrentSelection,
       (void*)fd_SetFileName,(void*)fd_GetFileName,(void*)fd_SetTitle,(void*)fd_SetLabel,(void*)fd_SetLabel,(void*)fd_GetResult,(void*)fd_AddPlace,(void*)fd_SetDefaultExtension,
       (void*)fd_Close,(void*)fd_SetClientGuid,(void*)fd_ClearClientData,(void*)fd_SetFilter,(void*)fd_Slot27,(void*)fd_Slot28,(void*)fd_Props,(void*)fd_GetProperties,(void*)fd_ApplyProperties};
-    memcpy(fdlg_vt,v,sizeof v);
+    gate_table(v,32); memcpy(fdlg_vt,v,sizeof v);
     void *a[10]={(void*)sa_QueryInterface,(void*)sa_AddRef,(void*)sa_Release,(void*)sa_NotImpl,(void*)sa_NotImpl,(void*)sa_NotImpl,(void*)sa_NotImpl,(void*)sa_GetCount,(void*)sa_GetItemAt,(void*)sa_NotImpl};
-    memcpy(sarr_vt,a,sizeof a);
+    gate_table(a,10); memcpy(sarr_vt,a,sizeof a);
   }
   struct fdlg *d=heap_alloc_prog(sizeof *d); if(!d) return (long)0x8007000E; memset(d,0,sizeof *d); d->vt=fdlg_vt; d->refs=1; d->save=save;
   long r=fd_QueryInterface(d,iid,out); fd_Release(d); return r;

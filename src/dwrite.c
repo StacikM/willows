@@ -93,7 +93,9 @@ static HRESULT M not_impl(void){ return E_NOTIMPL; }
 static void *obj_new(void **vt, u64 size){ struct com *o=heap_alloc(size); if(!o) return 0; o->vt=vt; o->refs=1; return o; }
 static void addref_out(void **out, void *o){ if(o) com_addref(o); *out=o; }
 /* calling another program's COM object (a custom font file loader and its stream) */
-#define VCALL(obj,idx,type) ((type)(((void***)(obj))[0][idx]))
+#define VFN(obj,idx) (((void***)(obj))[0][idx])
+#define VCALL(obj,idx,type,args) PROG(VFN(obj,idx),((type)VFN(obj,idx))args)
+#define VCALLV(obj,idx,type,args) PROGV(VFN(obj,idx),((type)VFN(obj,idx))args)     /* (no result) */
 
 /* ---- font data ---- */
 struct font {                                                         /* one face of one font file */
@@ -229,9 +231,9 @@ static HRESULT M ll_path(struct com *o, const char *key, u32 size, wc *buf, u32 
 static HRESULT M ll_time(struct com *o, const void *key, u32 size, u64 *t){ (void)o;(void)key;(void)size; *t=0x01D0000000000000ull; return S_OK; }
 static void *vt_loader_[]={ll_qi,com_addref,com_release,ll_stream,ll_pathlen,ll_path,ll_time};
 static HRESULT M fi_qi(struct dwfile *o, const struct guid *g, void **out){ return qi(&o->c,g,&IID_FontFile,0,out,"FontFile"); }
-static u32 M fi_release(struct dwfile *o){ if(--o->c.refs>0) return (u32)o->c.refs; if(o->loader) VCALL(o->loader,2,u32 (M*)(void*))(o->loader); if(o->key) heap_free(o->key); heap_free(o); return 0; }
+static u32 M fi_release(struct dwfile *o){ if(--o->c.refs>0) return (u32)o->c.refs; if(o->loader) VCALLV(o->loader,2,u32 (M*)(void*),(o->loader)); if(o->key) heap_free(o->key); heap_free(o); return 0; }
 static HRESULT M fi_key(struct dwfile *o, const void **key, u32 *size){ if(o->loader){ *key=o->key; *size=o->keysize; } else { *key=o->path; *size=(u32)strlen(o->path)+1; } return S_OK; }
-static HRESULT M fi_loader(struct dwfile *o, void **out){ if(o->loader){ VCALL(o->loader,1,u32 (M*)(void*))(o->loader); *out=o->loader; } else addref_out(out,&local_loader); return S_OK; }
+static HRESULT M fi_loader(struct dwfile *o, void **out){ if(o->loader){ VCALLV(o->loader,1,u32 (M*)(void*),(o->loader)); *out=o->loader; } else addref_out(out,&local_loader); return S_OK; }
 static int file_data(struct dwfile *f, u8 **data, u64 *size);
 static HRESULT M fi_analyze(struct dwfile *o, BOOL *ok, u32 *ftype, u32 *ftype2, u32 *faces){
   u8 *d; u64 n; if(!file_data(o,&d,&n) || n<12){ *ok=0; return S_OK; }
@@ -246,11 +248,11 @@ static struct { void *loader; u8 *key; u32 ks; u8 *data; u64 size; } cache[64]; 
 static int file_data(struct dwfile *f, u8 **data, u64 *size){
   if(!f->loader){ struct ramfile *r=fs_find(f->path); if(!r||r->isdir||!fs_data(r)) return 0; *data=r->data; *size=r->size; return 1; }
   for(int i=0;i<ncache;i++) if(cache[i].loader==f->loader && cache[i].ks==f->keysize && !memcmp(cache[i].key,f->key,f->keysize)){ *data=cache[i].data; *size=cache[i].size; return 1; }
-  void *st=0; if(VCALL(f->loader,3,HRESULT (M*)(void*,const void*,u32,void**))(f->loader,f->key,f->keysize,&st)<0 || !st) return 0;
-  u64 n=0; VCALL(st,5,HRESULT (M*)(void*,u64*))(st,&n); const void *p=0; void *ctx=0; u8 *copy= n? heap_alloc(n) : 0;
-  if(copy && VCALL(st,3,HRESULT (M*)(void*,const void**,u64,u64,void**))(st,&p,0,n,&ctx)>=0 && p){ memcpy(copy,p,n); VCALL(st,4,void (M*)(void*,void*))(st,ctx); }
+  void *st=0; if(VCALL(f->loader,3,HRESULT (M*)(void*,const void*,u32,void**),(f->loader,f->key,f->keysize,&st))<0 || !st) return 0;
+  u64 n=0; VCALLV(st,5,HRESULT (M*)(void*,u64*),(st,&n)); const void *p=0; void *ctx=0; u8 *copy= n? heap_alloc(n) : 0;
+  if(copy && VCALL(st,3,HRESULT (M*)(void*,const void**,u64,u64,void**),(st,&p,0,n,&ctx))>=0 && p){ memcpy(copy,p,n); VCALLV(st,4,void (M*)(void*,void*),(st,ctx)); }
   else { if(copy) heap_free(copy); copy=0; }
-  VCALL(st,2,u32 (M*)(void*))(st);
+  VCALLV(st,2,u32 (M*)(void*),(st));
   if(!copy) return 0;
   int slot= ncache<64? ncache++ : 0; cache[slot].loader=f->loader; cache[slot].key=heap_alloc(f->keysize? f->keysize : 1); memcpy(cache[slot].key,f->key,f->keysize); cache[slot].ks=f->keysize; cache[slot].data=copy; cache[slot].size=n;
   *data=copy; *size=n; return 1;
@@ -295,21 +297,21 @@ static u64 pt(float x, float y){ union { float f[2]; u64 u; } v; v.f[0]=x; v.f[1
 struct goff { float adv, asc; };
 static HRESULT M fa_outline(struct face *o, float em, const u16 *g, const float *advs, const struct goff *offs, u32 n, BOOL sideways, BOOL rtl, void *sink){
   (void)sideways; if(!sink) return E_INVALIDARG; float sc=em/o->f->upem, pen=0;
-  VCALL(sink,3,void (M*)(void*,u32))(sink,1);                                        /* D2D1_FILL_MODE_WINDING */
+  VCALLV(sink,3,void (M*)(void*,u32),(sink,1));                                      /* D2D1_FILL_MODE_WINDING */
   for(u32 i=0;i<n;i++){
     float adv; if(advs) adv=advs[i]; else { struct gmetrics gm; glyph_metrics(o->f,g[i],&gm); adv=gm.adv*sc; }
     float ox= rtl? pen-adv : pen, oy=0; if(offs){ ox+= rtl? -offs[i].adv : offs[i].adv; oy-=offs[i].asc; }
     stbtt_vertex *v=0; int nv=stbtt_GetGlyphShape(&o->f->info,g[i],&v); int open=0; float cx=0, cy=0;
     for(int k=0;k<nv;k++){
       float x=ox+v[k].x*sc, y=oy-v[k].y*sc;
-      if(v[k].type==STBTT_vmove){ if(open) VCALL(sink,8,void (M*)(void*,u32))(sink,1); VCALL(sink,5,void (M*)(void*,u64,u32))(sink,pt(x,y),0); open=1; }
-      else if(v[k].type==STBTT_vline){ u64 p=pt(x,y); VCALL(sink,6,void (M*)(void*,const u64*,u32))(sink,&p,1); }
+      if(v[k].type==STBTT_vmove){ if(open) VCALLV(sink,8,void (M*)(void*,u32),(sink,1)); u64 p=pt(x,y); VCALLV(sink,5,void (M*)(void*,u64,u32),(sink,p,0)); open=1; }
+      else if(v[k].type==STBTT_vline){ u64 p=pt(x,y); VCALLV(sink,6,void (M*)(void*,const u64*,u32),(sink,&p,1)); }
       else if(v[k].type==STBTT_vcurve){ float qx=ox+v[k].cx*sc, qy=oy-v[k].cy*sc; u64 b[3]={pt(cx+2.0f/3*(qx-cx),cy+2.0f/3*(qy-cy)),pt(x+2.0f/3*(qx-x),y+2.0f/3*(qy-y)),pt(x,y)};   /* quadratic -> cubic */
-        VCALL(sink,7,void (M*)(void*,const u64*,u32))(sink,b,1); }
-      else if(v[k].type==STBTT_vcubic){ u64 b[3]={pt(ox+v[k].cx*sc,oy-v[k].cy*sc),pt(ox+v[k].cx1*sc,oy-v[k].cy1*sc),pt(x,y)}; VCALL(sink,7,void (M*)(void*,const u64*,u32))(sink,b,1); }
+        VCALLV(sink,7,void (M*)(void*,const u64*,u32),(sink,b,1)); }
+      else if(v[k].type==STBTT_vcubic){ u64 b[3]={pt(ox+v[k].cx*sc,oy-v[k].cy*sc),pt(ox+v[k].cx1*sc,oy-v[k].cy1*sc),pt(x,y)}; VCALLV(sink,7,void (M*)(void*,const u64*,u32),(sink,b,1)); }
       cx=x; cy=y;
     }
-    if(open) VCALL(sink,8,void (M*)(void*,u32))(sink,1);
+    if(open) VCALLV(sink,8,void (M*)(void*,u32),(sink,1));
     if(v) stbtt_FreeShape(&o->f->info,v);
     pen+= rtl? -adv : adv;
   }
@@ -474,7 +476,7 @@ static HRESULT M fc_filereference(struct com *o, const wc *path, const u64 *time
 static HRESULT M fc_customfile(struct com *o, const void *key, u32 size, struct com *loader, void **out){
   (void)o; if(!loader) return E_INVALIDARG; if(loader==&local_loader) return fc_filereference(o,0,0,out);
   struct dwfile *f=obj_new(vt_file,sizeof *f); if(!f) return E_OUTOFMEMORY; f->key=heap_alloc(size? size : 1); memcpy(f->key,key,size); f->keysize=size;
-  f->loader=loader; VCALL(loader,1,u32 (M*)(void*))(loader); *out=f; return S_OK;
+  f->loader=loader; VCALLV(loader,1,u32 (M*)(void*),(loader)); *out=f; return S_OK;
 }
 static HRESULT M fc_face(struct com *o, u32 type, u32 nfiles, struct dwfile **files, u32 index, u32 sim, void **out){
   (void)o;(void)type; if(!nfiles || !files || !files[0]) return E_INVALIDARG; scan_fonts();
@@ -487,12 +489,17 @@ static HRESULT M fc_face(struct com *o, u32 type, u32 nfiles, struct dwfile **fi
 static HRESULT M fc_params(struct com *o, void **out){ (void)o; *out=params_new(1.8f,0.5f,0.0f,1,5); return *out? S_OK : E_OUTOFMEMORY; }
 static HRESULT M fc_monparams(struct com *o, u64 mon, void **out){ (void)mon; return fc_params(o,out); }
 static HRESULT M fc_customparams(struct com *o, float g, float c, float ct, u32 geo, u32 mode, void **out){ (void)o; *out=params_new(g,c,ct,geo,mode); return *out? S_OK : E_OUTOFMEMORY; }
-static HRESULT M fc_regloader(struct com *o, void *l){ (void)o; if(l) VCALL(l,1,u32 (M*)(void*))(l); return S_OK; }   /* loaders are called directly through the file objects */
+static HRESULT M fc_regloader(struct com *o, void *l){ (void)o; if(l) VCALLV(l,1,u32 (M*)(void*),(l)); return S_OK; }   /* loaders are called directly through the file objects */
 static HRESULT M fc_unregloader(struct com *o, void *l){ (void)o;(void)l; return S_OK; }
 static HRESULT M fc_gdi(struct com *o, void **out){ (void)o; addref_out(out,&gdi_interop); return S_OK; }
 static HRESULT M fc_analysis(struct com *o, const struct glyphrun *run, float ppd, const struct matrix *t, u32 mode, u32 mm, float bx, float by, void **out){ (void)o;(void)mm; return make_analysis(run,ppd,t,mode,bx,by,out); }
 static void *vt_factory_[]={fc_qi,com_addref,com_release,fc_syscoll,not_impl,not_impl,not_impl,fc_filereference,fc_customfile,fc_face,fc_params,fc_monparams,fc_customparams,
   fc_regloader,fc_unregloader,not_impl,not_impl,fc_gdi,not_impl,not_impl,not_impl,not_impl,not_impl,fc_analysis};
+void dwrite_gates(void){                                                     /* smp.c: programs call these with several cores running */
+#define G(v) gate_table(v,sizeof v/sizeof *v)
+  G(vt_strings_); G(vt_file_); G(vt_loader_); G(vt_stream_); G(vt_face_); G(vt_font_); G(vt_family_); G(vt_flist_); G(vt_coll_); G(vt_params_); G(vt_analysis_); G(vt_gdi_); G(vt_factory_);
+#undef G
+}
 /* object kinds whose vtables are in the static arrays above */
 static void init_vtables(void){
   static int done; if(done) return; done=1;

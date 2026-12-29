@@ -302,7 +302,11 @@ cores(){ rm -f build/dev/test.img; TESTDATA=$CORES tools/dev/mktest.sh "sleep 2"
 corevms="cores4"; [ -n "$ovmf" ] && corevms="cores4 cores8"
 for v in $corevms; do case $v in cores4) pc= ;; *) pc=modern ;; esac
   if cores; then export CPUS=${v#cores}; loadvm $v "$pc" off:90; unset CPUS; else fail "making the disk for $v" "see $OUT/mktest.log"; fi; done
-for v in load save msgbox $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+# the kernel's lock and the gates in front of its functions, on one core: every API suite
+GATES=build/dev/testdata-gates; rm -rf "$GATES"; mkdir -p "$GATES/System"; echo gates >"$GATES/System/cores.cfg"; rm -f build/dev/test.img
+if TESTDATA=$GATES tools/dev/mktest.sh "sleep 2" "apitest > /Documents/g1.txt" "apitest2 > /Documents/g2.txt" "apitest3 > /Documents/g3.txt" "cxxtest > /Documents/g4.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1
+then loadvm gates "" off:120; else fail "making the disk for the gates" "see $OUT/mktest.log"; fi
+for v in load save msgbox gates $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
 l=$(grep '^load:' "$OUT/disk-load/Documents/load.txt" 2>/dev/null); w=$(echo "$l" | sed -n 's/.*Sleep(10) \([0-9]*\) ms.*/\1/p'); share=$(echo "$l" | sed -n 's/.*between \([0-9]*\) and.*/\1/p')
 if [ -z "$l" ]; then fail "busy threads" "no report: see $OUT/serial-load.txt"
 elif stood load; then fail "busy threads: the desktop stood still" "see $OUT/serial-load.txt"
@@ -311,6 +315,9 @@ if grep -q '^programs: ok' "$OUT/disk-load/Documents/programs.txt" 2>/dev/null; 
 for v in $corevms; do n=${v#cores} s="$OUT/serial-$v.txt"
   if grep -q "CPU cores: $n found, $n started" "$s" && grep -q 'ALL TESTS PASSED' "$OUT/disk-$v/Documents/cores.txt" 2>/dev/null && [ "$(cat "$OUT/off-$v")" = 0 ] && ! grep -q 'CPU exception\|\*\*\* PANIC\|\[smp!\]' "$s"
   then pass "$n CPU cores start"; else fail "$n CPU cores" "see $s and $OUT/disk-$v/Documents/cores.txt"; fi; done
+s="$OUT/serial-gates.txt" c="$OUT/disk-gates/Documents"
+if grep -q 'gates on' "$s" && [ "$(cat "$c"/g[1-4].txt 2>/dev/null | grep -c 'ALL TESTS PASSED')" = 4 ] && grep -q '^load:' "$c/load.txt" && [ "$(cat "$OUT/off-gates")" = 0 ] && ! grep -q '\*\*\* PANIC\|\[smp!\]' "$s"
+then pass "the kernel's lock and gates: all API suites"; else fail "the kernel's lock and gates" "see $s and $c/g*.txt"; fi
 for v in save msgbox; do c="$OUT/disk-$v/Documents"; case $v in save) what="a Save window, then \"Save changes?\"" f=box.txt want=hallox ;; *) what="a message box" f=hello.txt want='not reached' ;; esac
   if stood $v; then fail "$what: the desktop stood still" "see $OUT/serial-$v.txt"
   elif grep -q meanwhile "$c/while.txt" 2>/dev/null && grep -q "$want" "$c/$f" 2>/dev/null && [ "$(cat "$OUT/off-$v")" = 0 ]; then pass "$what: other programs go on meanwhile"

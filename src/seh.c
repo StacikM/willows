@@ -62,7 +62,7 @@ static int pdata_of(u64 base, struct rtf **t, u32 *n){                    /* the
 static struct rtf *WINAPI s_RtlLookupFunctionEntry(u64 pc, u64 *base, void *history){
   (void)history; if(base) *base=0;
   for(int i=0;i<MAXDYN;i++){ struct dyn *d=&dyns[i]; if(!d->used || d->pid!=cur->pid || pc<d->lo || pc>=d->hi) continue;
-    struct rtf *f= d->cb? d->cb(pc,d->cbctx) : search(d->tab,d->count,(u32)(pc-d->base)); if(f){ if(base) *base=d->base; return f; } }
+    struct rtf *f= d->cb? PROG(d->cb,d->cb(pc,d->cbctx)) : search(d->tab,d->count,(u32)(pc-d->base)); if(f){ if(base) *base=d->base; return f; } }
   if(in_kernel(pc)) return 0;
   u64 b=dll_module_at(pc); struct rtf *t; u32 n; if(!b || !pdata_of(b,&t,&n)) return 0;
   struct rtf *f=search(t,n,(u32)(pc-b)); if(f && base) *base=b;
@@ -218,7 +218,7 @@ void seh_proc_exit(int pid){
 static void *WINAPI s_SetUnhandledExceptionFilter(void *f){ int p=cur->pid; if(p<0 || p>=MAXFILTER) return 0; void *o=top_filter[p]; top_filter[p]=f; return o; }
 static i32 WINAPI s_UnhandledExceptionFilter(void *ptrs){
   int p=cur->pid; i32 (WINAPI *f)(void *)= (p>=0 && p<MAXFILTER)? (i32 (WINAPI *)(void *))top_filter[p] : 0;
-  return f? f(ptrs) : 0;                                                         /* EXCEPTION_CONTINUE_SEARCH: no filter */
+  return f? PROG(f,f(ptrs)) : 0;                                                       /* EXCEPTION_CONTINUE_SEARCH: no filter */
 }
 /* 1 = handled: continue from ctx (which the handlers may have changed). 0 = nobody took it. */
 int seh_dispatch(struct rec *r, u8 *ctx){
@@ -233,7 +233,7 @@ int seh_dispatch(struct rec *r, u8 *ctx){
     if(!h) continue;
     dc.ctx=ctx; dc.handler=(void *)h;
     struct bound b; bound_push(&b,ctx,0,0);                                       /* a nested walk from inside the handler resumes at the exception */
-    DWORD d=h(r,dc.frame,ctx,&dc);
+    DWORD d=PROG(h,h(r,dc.frame,ctx,&dc));
     bound_pop(&b);
     if(d==0){ if(r->flags&EH_NONCONTINUABLE) return 0; return 1; }               /* ExceptionContinueExecution */
     /* ExceptionContinueSearch (1) and the nested cases: keep searching */
@@ -249,7 +249,8 @@ static void unhandled(struct rec *r, u8 *ctx){
   for(;;) __asm__ volatile("hlt");
 }
 /* RaiseException / RtlRaiseException: ctx is the caller's context (captured by the stubs in boot.S) */
-void seh_raise_rec_c(struct rec *r, u8 *ctx){
+void seh_raise_rec_c(struct rec *r, u8 *ctx){                                   /* (these three have no gate, as the stubs look at the caller's frame: they take the kernel's lock themselves, and ctx_restore gives it back) */
+  bkl_enter();
   if(!r->addr) r->addr=REG(ctx,16);
   if(r->code==0x406D1388){ ctx_restore(ctx); }                                  /* MSVC "name this thread" for a debugger: no debugger, nothing to do */
   if(seh_dispatch(r,ctx)) ctx_restore(ctx);
@@ -285,7 +286,7 @@ static void unwind(u64 target_frame, u64 target_ip, struct rec *r, u64 retval, u
       r->flags=(r->flags&EH_NONCONTINUABLE) | flags | (dc.frame==target_frame? EH_TARGET_UNWIND : 0) | (coll? EH_COLLIDED_UNWIND : 0);
       dc.target_ip=target_ip; dc.ctx=frame_ctx; dc.handler=(void *)h;
       struct bound b; bound_push(&b,frame_ctx,&dc,1);                               /* an unwind started by this handler collides with ours */
-      DWORD d=h(r,dc.frame,frame_ctx,&dc);
+      DWORD d=PROG(h,h(r,dc.frame,frame_ctx,&dc));
       bound_pop(&b);
       (void)d;                                                                     /* ExceptionContinueSearch; a collided unwind has already left */
     }
@@ -297,7 +298,7 @@ done:
   REG(ctx,0)=retval;
   restore(ctx,r);
 }
-void seh_unwind_c(u64 target_frame, u64 target_ip, struct rec *r, u64 retval, u8 *ctx){ unwind(target_frame,target_ip,r,retval,ctx); }
+void seh_unwind_c(u64 target_frame, u64 target_ip, struct rec *r, u64 retval, u8 *ctx){ bkl_enter(); unwind(target_frame,target_ip,r,retval,ctx); }
 
 /* RtlRestoreContext: STATUS_UNWIND_CONSOLIDATE runs the callback in the record (MSVC: the catch block) and resumes where it says;
    STATUS_LONGJUMP takes the registers from a jmp_buf. */
@@ -305,7 +306,7 @@ static void restore(u8 *ctx, struct rec *r){
   if(r && r->code==STATUS_UNWIND_CONSOLIDATE && r->n>=1){
     u64 (WINAPI *cb)(struct rec *)=(u64 (WINAPI *)(struct rec *))r->info[0];
     struct bound b; bound_push(&b,ctx,0,0);                                        /* an exception inside the catch block walks up from the target frame */
-    u64 ip=cb(r); bound_pop(&b); REG(ctx,16)=ip;
+    u64 ip=PROG(cb,cb(r)); bound_pop(&b); REG(ctx,16)=ip;
   } else if(r && r->code==STATUS_LONGJUMP && r->n>=1){
     const u64 *jb=(const u64 *)r->info[0];                                         /* _JUMP_BUFFER: Frame Rbx Rsp Rbp Rsi Rdi R12-R15 Rip MxCsr+FpCsr Spare Xmm6-15 */
     REG(ctx,3)=jb[1]; REG(ctx,4)=jb[2]; REG(ctx,5)=jb[3]; REG(ctx,6)=jb[4]; REG(ctx,7)=jb[5];
@@ -327,7 +328,7 @@ static DWORD WINAPI s___C_specific_handler(struct rec *r, u64 frame, u8 *ctx, st
       if(dc->pc<b || dc->pc>=e || t->r[i].target) continue;
       if((r->flags&EH_TARGET_UNWIND) && dc->target_ip>=b && dc->target_ip<e) break;
       dc->scope=i+1;
-      ((void (WINAPI *)(u8, u64))(dc->base+t->r[i].handler))(1,frame);            /* __finally, abnormal termination */
+      u64 fin=dc->base+t->r[i].handler; PROGV(fin,((void (WINAPI *)(u8, u64))fin)(1,frame));            /* __finally, abnormal termination */
     }
     return 1;
   }
@@ -336,7 +337,7 @@ static DWORD WINAPI s___C_specific_handler(struct rec *r, u64 frame, u8 *ctx, st
     if(dc->pc<b || dc->pc>=e || !t->r[i].target) continue;
     if(t->r[i].handler!=1){                                                        /* 1 = EXCEPTION_EXECUTE_HANDLER without a filter */
       u64 ptrs[2]={(u64)r,(u64)ctx};
-      i32 v=((i32 (WINAPI *)(void *, u64))(dc->base+t->r[i].handler))(ptrs,frame);
+      u64 flt=dc->base+t->r[i].handler; i32 v=PROG(flt,((i32 (WINAPI *)(void *, u64))flt)(ptrs,frame));
       if(v<0) return 0;                                                            /* EXCEPTION_CONTINUE_EXECUTION */
       if(v==0) continue;                                                           /* EXCEPTION_CONTINUE_SEARCH */
     }

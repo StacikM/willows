@@ -151,7 +151,7 @@ static i64 dlg_proc(u64 h, u32 m, u64 wp, i64 lp);
 static i64 box_proc(int id, u64 h, u32 m, u64 wp, i64 lp); static void box_draw(struct wnd *w, int cx, int cy);
 static i64 call_proc(u64 proc, u64 h, u32 m, u64 wp, i64 lp){
   if(proc<16) return builtin_proc((int)proc,h,m,wp,lp);
-  return ((wndproc_t)proc)(h,m,wp,lp);
+  return PROG(proc,((wndproc_t)proc)(h,m,wp,lp));
 }
 static const char *narrowed_text;                                     /* WM_SETTEXT text Willows hands to a window procedure (always narrow; see DefWindowProcW) */
 static i64 send(u64 h, u32 m, u64 wp, i64 lp){
@@ -181,7 +181,7 @@ static void post(u64 h, u32 m, u64 wp, i64 lp){
 
 static void set_focus(u64 h){
   if(h==g_focus) return;
-  if(wm_trace()){ struct wnd *w=get(h); kdbg("  [wm] focus -> %p (%s, visible %d, pid %d) from %p\n",(void*)h,w? w->cls : "-",w? w->visible : 0,w? w->owner : -1,__builtin_return_address(0)); }
+  if(wm_trace()){ struct wnd *w=get(h); kdbg("  [wm] focus -> %p (%s, visible %d, pid %d) from %p\n",(void*)h,w? w->cls : "-",w? w->visible : 0,w? w->owner : -1,CALLER()); }
   u64 old=g_focus; g_focus=h; dirty=1; if(h) desktop_defocus();
   if(get(old)) post(old,WM_KILLFOCUS,h,0);
   if(get(h)) post(h,WM_SETFOCUS,old,0);
@@ -1343,7 +1343,7 @@ static i32 pop_msg_ex(u8 *msg, u64 h, u32 lo, u32 hi, int remove){
 }
 static i32 pop_msg(u8 *msg){ return pop_msg_ex(msg,0,0,0,1); }
 static i32 WINAPI w_GetMessageA(u8 *msg, u64 h, u32 lo, u32 hi){
-  thread_note_wait("GetMessage",h,(u64)__builtin_return_address(0));
+  thread_note_wait("GetMessage",h,(u64)CALLER());
   for(;;){
     if(cur->quit){ cur->quit=0; memset(msg,0,48); *(u32*)(msg+8)=WM_QUIT; *(u64*)(msg+16)=cur->quit_code; thread_end_wait(); return 0; }
     wm_service();

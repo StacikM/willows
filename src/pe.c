@@ -23,10 +23,10 @@ static void WINAPI unimpl(const char *what){
 static int has_prefix(const char *s, const char *p){ while(*p){ if(*s++ != *p++) return 0; } return 1; }
 static u64 WINAPI soft_unimpl(const char *what){
   static const char *seen[1024]; static u32 count[1024]; static int ns; int first = 1, k = -1; for(int i = 0; i < ns; i++) if(seen[i] == what){ first = 0; k = i; }
-  if(first && ns < 1024){ k = ns; seen[ns++] = what; char at[64]; if(!dll_addr_name((u64)__builtin_return_address(0), at, sizeof at)) ksnprintf(at, sizeof at, "%p", __builtin_return_address(0));
+  if(first && ns < 1024){ k = ns; seen[ns++] = what; char at[64]; if(!dll_addr_name((u64)CALLER(), at, sizeof at)) ksnprintf(at, sizeof at, "%p", CALLER());
     kdbg("  [soft] unimplemented %s called from %s, returning failure\n", what, at); }
   if(k >= 0){ u32 c = ++count[k]; if(c == 1000 || c == 10000 || c == 100000 || c == 1000000)   /* one called over and over: a program retrying it in a loop */
-    kdbg("  [soft] unimplemented %s: called %u times (last from %p)\n", what, c, __builtin_return_address(0)); }
+    kdbg("  [soft] unimplemented %s: called %u times (last from %p)\n", what, c, CALLER()); }
   /* failure codes that callers recognise: NTSTATUS for the native API, HRESULT for COM/WinRT, CR_FAILURE for the config manager */
   if(has_prefix(what,"Nt")||has_prefix(what,"Zw")||has_prefix(what,"Ldr")||has_prefix(what,"Rtl")||has_prefix(what,"Wmi")||has_prefix(what,"Perf")||has_prefix(what,"D3DKMT")||has_prefix(what,"Lsa")) return 0xC00000BBull;
   if(has_prefix(what,"Ro")||has_prefix(what,"Windows")||has_prefix(what,"SHGet")||has_prefix(what,"Co")||has_prefix(what,"StrRet")||has_prefix(what,"GetDpiFor")) return 0x80004001ull;
@@ -47,7 +47,7 @@ void *pe_make_soft_stub(const char *name){                 /* one stub per name,
   static struct { const char *name; void *stub; } made[2048]; static int nmade;
   for(int i = 0; i < nmade; i++) if(!strcmp(made[i].name, name)) return made[i].stub;
   u32 n = strlen(name) + 1; u8 *p = kmalloc(32, 16); char *s = kmalloc(n, 1); if(!p || !s) return NULL; memcpy(s, name, n);
-  p[0] = 0x48; p[1] = 0xB9; *(u64*)(p + 2) = (u64)s; p[10] = 0x48; p[11] = 0xB8; *(u64*)(p + 12) = (u64)soft_unimpl; p[20] = 0xFF; p[21] = 0xE0;
+  p[0] = 0x48; p[1] = 0xB9; *(u64*)(p + 2) = (u64)s; p[10] = 0x48; p[11] = 0xB8; *(u64*)(p + 12) = (u64)gate_for(soft_unimpl,0); p[20] = 0xFF; p[21] = 0xE0;
   if(nmade < 2048){ made[nmade].name = s; made[nmade].stub = p; nmade++; }
   return p;
 }
@@ -58,7 +58,7 @@ void *pe_make_stub(const char *dll, const char *name){
   if(used+n>sizeof buf) used=0;
   char *s=buf+used; used+=n; u32 i=0; for(const char *d=dll;*d;) s[i++]=*d++; s[i++]='!'; for(const char *d=name;*d;) s[i++]=*d++; s[i]=0;
   p[0]=0x48; p[1]=0xB9; *(u64*)(p+2)=(u64)s;                 /* mov rcx, imm64 */
-  p[10]=0x48; p[11]=0xB8; *(u64*)(p+12)=(u64)unimpl;         /* mov rax, imm64 */
+  p[10]=0x48; p[11]=0xB8; *(u64*)(p+12)=(u64)gate_for(unimpl,0);         /* mov rax, imm64 */
   p[20]=0xFF; p[21]=0xE0;                                    /* jmp rax */
   return p;
 }
@@ -101,8 +101,8 @@ static int noisy(const char *dll, const char *fn){                  /* very freq
   return 0;
 }
 static void *trace_stub(const char *dll, const char *fn, void *target){
-  if(!is_code((u64)target) || noisy(dll,fn)) return target;
-  u8 *p=kmalloc(96,16); u32 dl=strlen(dll), fl=strlen(fn); char *name=kmalloc(dl+fl+2,1); if(!p || !name) return target;
+  if(!is_code((u64)target) || noisy(dll,fn)) return gate_for(target,fn);
+  target=gate_for(target,fn); u8 *p=kmalloc(96,16); u32 dl=strlen(dll), fl=strlen(fn); char *name=kmalloc(dl+fl+2,1); if(!p || !name) return target;
   memcpy(name,dll,dl); name[dl]='!'; memcpy(name+dl+1,fn,fl+1);
   u32 k=0;
   p[k++]=0x49; p[k++]=0xBB; *(u64*)(p+k)=(u64)api_ring; k+=8;       /* movabs r11, api_ring */
@@ -119,7 +119,7 @@ static void *trace_stub(const char *dll, const char *fn, void *target){
   p[k++]=0x41; p[k++]=0xFF; p[k++]=0xE3;                              /* jmp r11 */
   return p;
 }
-void *pe_trace_wrap(const char *dll, const char *fn, void *target){ return (target && trace_wanted())? trace_stub(dll,fn,target) : target; }   /* GetProcAddress results */
+void *pe_trace_wrap(const char *dll, const char *fn, void *target){ return (target && trace_wanted())? trace_stub(dll,fn,target) : gate_for(target,fn); }   /* GetProcAddress results; imports without the trace */
 static void *soft_stub_for(const char *dll, const char *fn){       /* imports by ordinal are named "dll!#n" so the log says which DLL */
   void *s;
   if(fn[0]!='#') s=pe_make_soft_stub(fn);
@@ -270,7 +270,7 @@ int pe_load_ex(const void *file, u64 size, struct pe_image *out, int isdll){
         else fn=(char*)img+(*lk&0x7FFFFFFF)+2;
         void *a=bind_import(dll,fn);
         if(!a){ static int nmiss; if(++nmiss<=6) kdbg("  [import] %s!%s  -> not available (returns failure)\n",dll,fn); a=soft_stub_for(dll,fn); }
-        if(tr && a) a=trace_stub(dll,fn,a);
+        if(a) a= tr? trace_stub(dll,fn,a) : gate_for(a,fn);
         *iat=(u64)a;
       }
     }
@@ -283,7 +283,7 @@ int pe_load_ex(const void *file, u64 size, struct pe_image *out, int isdll){
         const char *fn; char ord[12];
         if(*lk>>63){ u32 v=*lk&0xFFFF; int n=0; ord[n++]='#'; char t[6]; int k=0; do{t[k++]='0'+v%10;v/=10;}while(v); while(k) ord[n++]=t[--k]; ord[n]=0; fn=ord; }
         else fn=(char*)img+(*lk&0x7FFFFFFF)+2;
-        void *a=bind_import(dll,fn); if(!a) a=soft_stub_for(dll,fn); if(tr && a) a=trace_stub(dll,fn,a);
+        void *a=bind_import(dll,fn); if(!a) a=soft_stub_for(dll,fn); if(a) a= tr? trace_stub(dll,fn,a) : gate_for(a,fn);
         *iat=(u64)a;
       }
     }

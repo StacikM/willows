@@ -3,7 +3,7 @@ SECTIONS {
   . = 1M;
   .text   : ALIGN(4K) { *(.multiboot) *(.text*) }
   kernel_text_end = .;
-  .rodata : ALIGN(4K) { *(.rodata*) }
+  .rodata : ALIGN(4K) { wasapi_ro = .; *wasapi.o(.rodata*) wasapi_ro_end = .; *(.rodata*) }   /* (its C++ vtables, which programs call through: gate_tables in smp.c) */
   /* C++ global constructors (src/cxxrt.cpp runs them at boot) */
   .init_array : ALIGN(8) { __init_array_start = .; KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*))) KEEP(*(.init_array)) __init_array_end = .; }
   .data   : ALIGN(4K) { *(.data*) }

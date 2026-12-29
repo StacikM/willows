@@ -105,8 +105,18 @@ int vm_map(u64 virt, u64 phys, u64 len);       /* 2MB-granular mapping above 4GB
 void idt_init(void); void timer_init(void); extern volatile u32 ticks;
 /* smp.c: the CPU cores. cpus[0] is the one that booted. Each has its own GDT (the TSS's busy bit, a 32-bit program's FS) and interrupt stacks */
 #define MAXCPU 16
-struct cpu { int n; u32 apic; volatile int online; u8 *stack; u64 tsc0; u64 gdt[7]; u32 tss[26]; };
+struct cpu { struct proc *cur; struct thread *thr; u64 *teb;               /* what runs on it: cur, cur_thr and cur_teb while it has the kernel's lock (gate_enter in boot.S knows these offsets) */
+  int n; u32 apic; volatile int online; u8 *stack; u64 tsc0; u64 gdt[8]; u32 tss[26]; } __attribute__((aligned(256)));
 extern struct cpu cpus[MAXCPU]; extern int ncpu, ncpu_found; void smp_init(const struct mb_info *m); void idt_init_cpu(struct cpu *c); const u8 *acpi_find_table(const char *name);
+/* The kernel's lock (docs/INTERNALS.md, "CPU cores"). smp_on: several cores, or cores.cfg asks for the gates; otherwise all of this does nothing.
+   A program's own code never runs with the lock: every call from the kernel into a program goes through PROG(function, call) (PROGV: a
+   call without a result). What `call` needs from the kernel's data must be in local variables. */
+extern int smp_on; int cpu_no(void); int bkl_mine(void); void bkl_lock(void); void bkl_unlock(void); int bkl_enter(void); void bkl_leave(int was);
+int prog_out(u64 fn); void prog_in(int was); void *gate_for(void *fn, const char *name); void gate_table(void **t, u64 n); void bkl_sync_cur(void); void smp_check(void);
+void *caller_of(void *ret, u64 cfa);
+#define CALLER() caller_of(__builtin_return_address(0),(u64)__builtin_dwarf_cfa())     /* where the program called this function from, looking through a gate */
+#define PROG(fn,call)({ int out_=prog_out((u64)(fn)); __auto_type res_=(call); prog_in(out_); res_; })
+#define PROGV(fn,call) do{ int out_=prog_out((u64)(fn)); (call); prog_in(out_); }while(0)
 /* pe.c / win32.c */
 struct pe_image { u64 base, entry, stack_top, stack_lo, tls_start, tls_end, tls_index, tls_callbacks; u32 tls_zero, exp_rva, exp_size, size; u8 is32, gui; };   /* size: SizeOfImage */   /* is32: a 32-bit (PE32) program, run in compatibility mode; gui: Windows subsystem (no console) */
 int pe_load(const void *file, u64 size, struct pe_image *out); int pe_load_ex(const void *file, u64 size, struct pe_image *out, int dll); void pe_unload(u64 base); extern int pe_owner;

@@ -323,8 +323,8 @@ isr_common:
 
 /* ---- ctx_restore(CONTEXT *ctx): resume a thread exactly as a Windows CONTEXT (x64 layout) describes it - all general registers,
    rflags, rsp, rip and the SSE state. Used when a vectored exception handler answers "continue execution". Never returns. ---- */
-.global ctx_restore
-ctx_restore:
+.global ctx_resume                      /* (ctx_restore in smp.c gives the kernel's lock back first) */
+ctx_resume:
     fxrstor64 0x100(%rdi)
     movzwq 0x42(%rdi), %rax
     push %rax                    /* ss */
@@ -430,6 +430,89 @@ seh_RtlUnwind:
     mov %r10, %r8
     call seh_unwind_c                          /* (frame, ip, record, retval, ctx) - does not return */
     ud2
+
+/* ---- Gates: programs' calls into the kernel when several CPU cores run (smp.c) ----
+   A gate (gate_for) is "mov r11, function; jmp gate_enter". gate_enter takes the kernel's lock, calls the function and gives the lock back.
+   The function needs its stack arguments where a call puts them, so they are copied: up to 16 arguments in all, and for printf and its kind
+   (gate_enter_va) 64 more words, but nothing above the top of the stack. All registers that may carry arguments (rcx rdx r8 r9, xmm0-3) stay as they are;
+   rax, r10, xmm4 and xmm5 are free. Code here is kernel code to the timer: it is never preempted, so the thread stays on its core.
+   A thread that already has the lock goes straight on: that is the kernel calling one of its own functions through a pointer of a program's, or a
+   call into a program that PROG() was forgotten for (gate_odd: smp.c reports it). */
+.macro GATE_LOCK
+    mov $0x38, %eax
+    lsl %eax, %eax                      /* this core's number */
+    cmp %eax, bkl_owner(%rip)
+    je  gate_inside
+    push %rbp
+    mov %rsp, %rbp
+    mov %eax, %r10d
+1:  mov $-1, %eax
+    lock cmpxchg %r10d, bkl_owner(%rip)
+    je  3f
+    incq bkl_waits(%rip)
+2:  pause
+    cmpl $-1, bkl_owner(%rip)
+    jne 2b
+    jmp 1b
+3:  shl $8, %r10d                       /* struct cpu: 256 bytes, aligned; cur, thr, teb come first */
+    lea cpus(%r10), %r10
+    mov (%r10), %rax
+    mov %rax, cur(%rip)
+    mov 8(%r10), %rax
+    mov %rax, cur_thr(%rip)
+    mov 16(%r10), %rax
+    mov %rax, cur_teb(%rip)
+.endm
+.global gate_enter, gate_enter_va, gate_leave, gate_leave_va      /* (caller_of in smp.c knows both frames' sizes) */
+.align 16
+gate_enter:
+    GATE_LOCK
+    sub $128, %rsp                      /* 32 bytes of home space, 12 words */
+    movups 48(%rbp), %xmm4
+    movups 64(%rbp), %xmm5
+    movups %xmm4, 32(%rsp)
+    movups %xmm5, 48(%rsp)
+    movups 80(%rbp), %xmm4
+    movups 96(%rbp), %xmm5
+    movups %xmm4, 64(%rsp)
+    movups %xmm5, 80(%rsp)
+    movups 112(%rbp), %xmm4
+    movups 128(%rbp), %xmm5
+    movups %xmm4, 96(%rsp)
+    movups %xmm5, 112(%rsp)
+    call *%r11
+gate_leave:                             /* the results (rax, xmm0) stay */
+    movl $-1, bkl_owner(%rip)
+    leave
+    ret
+.align 16
+gate_enter_va:
+    GATE_LOCK
+    sub $560, %rsp                      /* home space, 64 words, r11 */
+    mov %r11, 552(%rsp)
+    mov %gs:8, %r11                     /* StackBase */
+    lea 48(%rbp), %r10
+    sub %r10, %r11
+    shr $3, %r11
+    cmp $64, %r11
+    jbe 1f
+    mov $64, %r11d
+1:  test %r11, %r11
+    jz  3f
+2:  mov 40(%rbp,%r11,8), %rax
+    mov %rax, 24(%rsp,%r11,8)
+    dec %r11
+    jnz 2b
+3:  mov 552(%rsp), %r11
+    call *%r11
+gate_leave_va:
+    jmp gate_leave
+gate_inside:
+    mov (%rsp), %rax
+    cmp $kernel_text_end, %rax
+    jb  1f
+    mov %rax, gate_odd(%rip)
+1:  jmp *%r11
 
 /* ---- IRQs: save caller-saved registers, call C handler, EOI ----
    They all arrive on a stack of their own (IST2, idt.c), with interrupts off for as long as they are on it. */
@@ -569,6 +652,13 @@ wow_thunk64:                        /* stack: [esp] = table index (4 bytes), the
     mov (%r11), %r10                /* the Win64 function */
     sub $128, %rsp
     and $-16, %rsp
+    mov %rsi, 96(%rsp)
+    mov %rdi, 104(%rsp)
+    mov %r10, 112(%rsp)
+    call bkl_enter                  /* (this is the 32-bit programs' gate) */
+    mov 96(%rsp), %rsi
+    mov 104(%rsp), %rdi
+    mov 112(%rsp), %r10
     movl 4(%r12), %ecx              /* first four arguments in registers, the rest on the stack (zero-extended) */
     movl 8(%r12), %edx
     movl 12(%r12), %r8d
@@ -595,6 +685,8 @@ wow_thunk64:                        /* stack: [esp] = table index (4 bytes), the
     mov %rdi, 104(%rsp)
     mov cur(%rip), %rdi             /* the call may have switched processes: reload this process's GS and FS */
     call win32_set_context
+    xor %edi, %edi
+    call bkl_leave
     mov 96(%rsp), %rsi
     mov 104(%rsp), %rdi
     mov (%rsp), %rax
@@ -663,6 +755,7 @@ gdt64:
 .global gdt64_tss
 gdt64_tss:
     .quad 0, 0                         /* 0x28 the TSS (16-byte system descriptor, filled in by idt.c): page faults run on their own stack */
+    .quad 0x0040920000000000           /* 0x38 a segment nobody loads: its limit is the CPU core's number, which LSL reads (cpu_no in smp.c; Linux has the same trick) */
 gdt64_desc:
     .word gdt64_desc - gdt64 - 1
     .long gdt64

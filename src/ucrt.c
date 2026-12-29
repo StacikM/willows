@@ -298,15 +298,15 @@ struct lldiv_ { i64 q, r; };
 static struct lldiv_ *W_ u_lldiv(struct lldiv_ *out, i64 a, i64 b){ out->q=a/b; out->r=a%b; return out; }   /* 16-byte struct: hidden return pointer */
 static void *W_ u_bsearch(const void *key, const void *base, u64 n, u64 sz, int (*cmp)(const void*,const void*)){
   int (W_ *c)(const void*,const void*)=(void*)cmp; u64 lo=0, hi=n;
-  while(lo<hi){ u64 m=(lo+hi)/2; const u8 *p=(const u8*)base+m*sz; int r=c(key,p); if(!r) return (void*)p; if(r<0) hi=m; else lo=m+1; }
+  while(lo<hi){ u64 m=(lo+hi)/2; const u8 *p=(const u8*)base+m*sz; int r=PROG(c,c(key,p)); if(!r) return (void*)p; if(r<0) hi=m; else lo=m+1; }
   return 0;
 }
 static void *W_ u__lfind(const void *key, const void *base, u32 *n, u64 sz, int (*cmp)(const void*,const void*)){
-  int (W_ *c)(const void*,const void*)=(void*)cmp; for(u32 i=0;i<*n;i++){ const u8 *p=(const u8*)base+i*sz; if(!c(key,p)) return (void*)p; } return 0;
+  int (W_ *c)(const void*,const void*)=(void*)cmp; for(u32 i=0;i<*n;i++){ const u8 *p=(const u8*)base+i*sz; if(!PROG(c,c(key,p))) return (void*)p; } return 0;
 }
 static void W_ u_qsort_s(void *base, u64 n, u64 sz, int (*cmp)(void*,const void*,const void*), void *ctx){
   int (W_ *c)(void*,const void*,const void*)=(void*)cmp; u8 *b=base; u8 tmp[256]; if(sz>sizeof tmp) return;
-  for(u64 i=1;i<n;i++) for(u64 j=i;j>0 && c(ctx,b+(j-1)*sz,b+j*sz)>0;j--){ memcpy(tmp,b+j*sz,sz); memcpy(b+j*sz,b+(j-1)*sz,sz); memcpy(b+(j-1)*sz,tmp,sz); }
+  for(u64 i=1;i<n;i++) for(u64 j=i;j>0 && PROG(c,c(ctx,b+(j-1)*sz,b+j*sz))>0;j--){ memcpy(tmp,b+j*sz,sz); memcpy(b+j*sz,b+(j-1)*sz,sz); memcpy(b+(j-1)*sz,tmp,sz); }
 }
 static int W_ u_rand_s(u32 *r){ u32 v; if(rdrand32(&v)) *r=v; else *r=(u32)(ticks*2654435761u ^ (u32)(u64)r); return 0; }
 
@@ -869,7 +869,7 @@ static int W_ u__register_onexit_function(struct onexit_table *t, u64 fn){
 }
 static int W_ u__execute_onexit_table(struct onexit_table *t){
   if(!t || !t->first) return 0; u64 *f=t->first, *l=t->last; t->first=t->last=t->end=0;
-  while(l>f){ u64 fn=*--l; if(fn) ((void (W_*)(void))fn)(); }
+  while(l>f){ u64 fn=*--l; if(fn) PROGV(fn,((void (W_*)(void))fn)()); }
   heap_free(f); return 0;
 }
 static void W_ u__register_thread_local_exe_atexit_callback(u64 cb){ (void)cb; }
@@ -877,7 +877,7 @@ static int W_ u__seh_filter_dll(u32 code, void *ep){ (void)code;(void)ep; return
 static u64 new_handler;
 static u64 W_ u__set_new_handler(u64 h){ u64 o=new_handler; new_handler=h; return o; }
 static u64 W_ u__query_new_handler(void){ return new_handler; }
-static int W_ u__callnewh(u64 sz){ if(!new_handler) return 0; return ((int (W_*)(u64))new_handler)(sz); }
+static int W_ u__callnewh(u64 sz){ u64 h=new_handler; return h? PROG(h,((int (W_*)(u64))h)(sz)) : 0; }
 static void W_ u_terminate(void){ kprintf("\n*** C++ runtime: terminate() called\n"); proc_exit(3); }
 static void W_ u_abort(void){ kprintf("\n*** abort() called\n"); proc_exit(3); }
 static void W_ u__wassert(const wc *msg, const wc *file, u32 line){ char a[200], b[200]; w2a_buf(msg,a,sizeof a); w2a_buf(file,b,sizeof b); kprintf("\n*** Assertion failed: %s, file %s, line %u\n",a,b,line); proc_exit(3); }
@@ -889,7 +889,7 @@ static void ucrt_proc_reset_startup(int p){                            /* start-
   memset(sig_handlers[p],0,sizeof sig_handlers[p]);
 }
 static u64 W_ u_signal(int s, u64 h){ if(s<0||s>=23) return (u64)-1; u64 o=sig_handlers[cur->pid][s]; sig_handlers[cur->pid][s]=h; return o; }
-static int W_ u_raise(int s){ if(s<0||s>=23) return -1; u64 h=sig_handlers[cur->pid][s]; if(h==1) return 0; if(h>1){ ((void (W_*)(int))h)(s); return 0; } if(s==2||s==15||s==22||s==6){ kprintf("\n*** raise(%d)\n",s); proc_exit(3); } return 0; }
+static int W_ u_raise(int s){ if(s<0||s>=23) return -1; u64 h=sig_handlers[cur->pid][s]; if(h==1) return 0; if(h>1){ PROGV(h,((void (W_*)(int))h)(s)); return 0; } if(s==2||s==15||s==22||s==6){ kprintf("\n*** raise(%d)\n",s); proc_exit(3); } return 0; }
 static const char *errtext(int e){
   switch(e){ case 0: return "No error"; case 1: return "Operation not permitted"; case ENOENT: return "No such file or directory"; case EBADF: return "Bad file descriptor";
     case ENOMEM: return "Not enough space"; case EACCES: return "Permission denied"; case EEXIST: return "File exists"; case EINVAL: return "Invalid argument";

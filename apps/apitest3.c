@@ -135,13 +135,13 @@ static void exception_checks(void){
   void *h = API(kernel32, AddVectoredExceptionHandler)(1, (void*)on_exception); check("AddVectoredExceptionHandler", h != 0);
   U64 rax_out, xmm_out, in = 0x1122334455667788ull;
   __asm__ volatile("movq %[in], %%xmm6\n\t"
-                   "xor %%ecx, %%ecx\n\t"
+                   "mov $0x238, %%ecx\n\t"
                    "xor %%eax, %%eax\n\t"
-                   ".byte 0x48, 0x8b, 0x01\n\t"          /* mov rax, [rcx]: reads address 0 */
+                   ".byte 0x48, 0x8b, 0x01\n\t"          /* mov rax, [rcx]: reads a field of a NULL object */
                    "movq %%xmm6, %[x]\n\t"
                    : "=a"(rax_out), [x]"=r"(xmm_out) : [in]"r"(in) : "rcx", "xmm6", "memory");
   check("fault handled, execution resumes with the handler's registers", rax_out == 42 && veh_hits == 1);
-  check("exception record: access violation reading address 0", veh_code == 0xC0000005 && veh_addr == 0);
+  check("exception record: access violation reading address 0x238", veh_code == 0xC0000005 && veh_addr == 0x238);
   check("SSE registers survive the exception", xmm_out == in);
   { U64 ud; __asm__ volatile("xor %%eax, %%eax\n\t ud2" : "=a"(ud) : : "memory", "cc"); check("an illegal instruction goes to the handler too", ud == 43); }
   API(kernel32, RaiseException)(0xE0001234, 0, 0, 0); check("RaiseException reaches the handler and continues", raised == 1);

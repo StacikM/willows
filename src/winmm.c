@@ -51,7 +51,7 @@ static void *K(const char *dll, const char *fn){ return win32_resolve(dll,fn); }
 static void notify(struct wdev *d, u32 msg, u64 p1){
   HANDLE h=hwo_of((int)(d-D));
   switch(d->cbtype){
-    case 0x30000: if(d->cb) ((void (WINAPI*)(u64,u32,u64,u64,u64))d->cb)(h,msg,d->inst,p1,0); break;            /* CALLBACK_FUNCTION */
+    case 0x30000: if(d->cb) PROGV(d->cb,((void (WINAPI*)(u64,u32,u64,u64,u64))d->cb)(h,msg,d->inst,p1,0)); break;            /* CALLBACK_FUNCTION */
     case 0x50000: if(d->cb) ((BOOL (WINAPI*)(u64))K("kernel32","SetEvent"))(d->cb); break;                         /* CALLBACK_EVENT */
     case 0x10000: if(d->cb) ((BOOL (WINAPI*)(u64,u32,u64,i64))K("user32","PostMessageA"))(d->cb,msg,h,(i64)p1); break;          /* CALLBACK_WINDOW */
     case 0x20000: if(d->cb) ((BOOL (WINAPI*)(u32,u32,u64,i64))K("user32","PostThreadMessageA"))((u32)d->cb,msg,h,(i64)p1); break;  /* CALLBACK_THREAD */

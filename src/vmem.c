@@ -179,7 +179,7 @@ int vmem_grow_stack(u64 addr){                                       /* page fau
 static void *va_core(void *addr, u64 size, DWORD type, DWORD prot);
 static void *WINAPI v_VirtualAlloc(void *addr, u64 size, DWORD type, DWORD prot){       /* failures are logged with the caller: they are rare and usually fatal */
   void *r=va_core(addr,size,type,prot);
-  if(!r){ char at[64]; if(!dll_addr_name((u64)__builtin_return_address(0),at,sizeof at)) ksnprintf(at,sizeof at,"%p",__builtin_return_address(0));
+  if(!r){ char at[64]; if(!dll_addr_name((u64)CALLER(),at,sizeof at)) ksnprintf(at,sizeof at,"%p",CALLER());
     kdbg("  [vmem] VirtualAlloc(%p, %p, type %x, prot %x) failed (error %u) from %s\n",addr,(void*)size,type,prot,win32_get_last_error(),at); }
   return r;
 }

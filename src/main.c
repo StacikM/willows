@@ -105,7 +105,7 @@ void kmain(u32 magic, u32 mbi_addr){
     }
     if(debug_dump_request){ debug_dump_request=0; debug_dump(); }   /* Ctrl+F12 */
     reg_service();                                                  /* registry changes go to C:\System\registry.dat */
-    stall_check();                                                  /* a freeze (something held the CPU) leaves a trace in the log */
+    smp_check(); stall_check();                                                /* a freeze (something held the CPU) leaves a trace in the log */
     fs_service();                                                   /* deferred saving of changed files (at most every 2 s) */
     usb_service();                                                  /* USB devices plugged in or out */
     acpi_service();                                                 /* the battery */

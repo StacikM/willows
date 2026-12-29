@@ -28,13 +28,19 @@ Everything above runs on one core. More of them are being added in steps, behind
 file Willows uses one core and leaves the others asleep).
 - Done (`src/smp.c`): the cores listed in the ACPI MADT are woken with INIT and start-up messages, go from real mode to 64-bit mode in
   `ap_boot` (`src/boot.S`, copied to a free page below 640 KB), get their own GDT, TSS and interrupt stacks, and sleep.
-- Next, one lock around the whole kernel: only one core at a time runs kernel code, so "kernel code is never preempted" stays true for all
-  the code that relies on it; programs' own code runs on all cores at once. Programs call the kernel's functions directly (there is no
-  system call instruction), so the lock is taken by a gate in front of each function, put there when an import is resolved, and in the
-  tables of COM objects. A gate must be invisible to stack walking and exceptions (`src/seh.c`). The lock can be let go whenever the kernel
-  calls into a program (a window procedure, `DllMain`): that code can be preempted today already, so nothing relies on it being atomic.
-- `cur`, `cur_thr` and `cur_teb` stay ordinary variables: the core that takes the lock sets them.
-- Interrupt handlers of the drivers may touch what kernel code uses, so they run on the core that holds the lock.
+- Done: one lock around the whole kernel (`bkl_lock`). Only one core at a time runs kernel code, so "kernel code is never preempted" stays
+  true for all the code that relies on it; programs' own code will run on all cores at once. The lock belongs to a core and stays taken
+  across a thread switch. `cur`, `cur_thr` and `cur_teb` stay ordinary variables: the core that takes the lock sets them.
+- Programs call the kernel's functions directly (there is no system call instruction), so a *gate* in front of each function takes the lock
+  (`gate_for`, `gate_enter` in `src/boot.S`), put there when an import is resolved, by `GetProcAddress`, and in the tables of COM objects.
+  The gate copies the stack arguments (16 arguments in all; more for `printf` and `scanf`). A new way to hand a kernel function to a
+  program must use `gate_for` or `gate_table` too. A few functions have no gate (`ungated` in `src/smp.c`): the ones that look at their
+  caller's frame (`RaiseException`, `RtlUnwind`...) take the lock themselves, `memcpy` and its kind need none.
+- **Every call from the kernel into a program must be written `PROG(function, call)`** (`PROGV` if it returns nothing): it lets go of the
+  lock meanwhile. A forgotten one is logged as `[smp!]`. `CALLER()` is the program's return address, looking through the gate.
+- `cores.cfg` with the word `gates` uses one core with the lock and the gates, to test them alone. Without the file there are none, and
+  the calls are as direct as before.
+- Next: programs on the other cores. Interrupt handlers of the drivers may touch what kernel code uses, so they run on the core that holds the lock.
 - Changes to page tables must reach every core (`invlpg` only works on one), and a program that ends must first leave the other cores.
 
 ## Booting and hardware

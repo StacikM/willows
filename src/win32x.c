@@ -225,7 +225,7 @@ static BOOL WINAPI x_GetSystemPowerStatus(u8 *s){                               
   s[0]= battery.ac<0? 255 : (u8)battery.ac; s[2]= p<0? 255 : (u8)p;
   s[1]=(u8)((p<0? 0 : p>66? 1 : p<5? 4 : p<33? 2 : 0)|(battery.charging? 8 : 0)); return 1; }
 static void WINAPI x_RaiseFailFastException(const u32 *rec, void *ctx, DWORD fl){      /* immediate termination, as on Windows; the log says who asked */
-  (void)ctx;(void)fl; char at[64]; if(!dll_addr_name((u64)__builtin_return_address(0),at,sizeof at)) ksnprintf(at,sizeof at,"%p",__builtin_return_address(0));
+  (void)ctx;(void)fl; char at[64]; if(!dll_addr_name((u64)CALLER(),at,sizeof at)) ksnprintf(at,sizeof at,"%p",CALLER());
   u32 code= rec? rec[0] : 0xC0000409; kprintf("\n*** RaiseFailFastException 0x%x from %s: the program ends\n",code,at); kdbg("  [exit] RaiseFailFastException 0x%x from %s\n",code,at);
   proc_terminate((int)code);
 }
@@ -254,7 +254,7 @@ int veh_call(void *ptrs){
   for(int i=0;i<MAXVEH;i++) if(vehs[i].used && !vehs[i].cont && vehs[i].pid==cur->pid) l[n++]=vehs[i];
   for(int i=1;i<n;i++){ struct veh k=l[i]; int j=i-1;                     /* heads (newest first), then tails (oldest first) */
     while(j>=0 && ((k.first && (!l[j].first || l[j].seq<k.seq)) || (!k.first && !l[j].first && l[j].seq>k.seq))){ l[j+1]=l[j]; j--; } l[j+1]=k; }
-  for(int i=0;i<n;i++){ i32 (WINAPI *h)(void *)=(i32 (WINAPI *)(void *))l[i].fn; if(h(ptrs)==-1) return 1; }
+  for(int i=0;i<n;i++){ i32 (WINAPI *h)(void *)=(i32 (WINAPI *)(void *))l[i].fn; if(PROG(h,h(ptrs))==-1) return 1; }
   return 0;
 }
 /* (RaiseException itself is in seh.c: vectored handlers, then the frames' handlers) */
@@ -299,16 +299,17 @@ static long WINAPI x_RtlGetVersion(struct osvi *v){ x_GetVersionExA(v); return 0
 static BOOL WINAPI x_VerifyVersionInfoW(void *v, DWORD m, u64 c){ (void)v;(void)m;(void)c; return 1; }
 static u64 WINAPI x_VerSetConditionMask(u64 m, DWORD t, u8 c){ (void)t;(void)c; return m; }
 
-/* ---- interlocked 64-bit and pointer forms ---- */
-static i64 WINAPI x_InterlockedCompareExchange64(volatile i64 *d, i64 x, i64 c){ i64 o=*d; if(o==c) *d=x; return o; }
-static i64 WINAPI x_InterlockedExchange64(volatile i64 *d, i64 v){ i64 o=*d; *d=v; return o; }
-static i64 WINAPI x_InterlockedExchangeAdd64(volatile i64 *d, i64 v){ i64 o=*d; *d=o+v; return o; }
-static i64 WINAPI x_InterlockedIncrement64(volatile i64 *d){ return ++*d; }
-static i64 WINAPI x_InterlockedDecrement64(volatile i64 *d){ return --*d; }
-static i32 WINAPI x_InterlockedOr(volatile i32 *d, i32 v){ i32 o=*d; *d=o|v; return o; }
-static i32 WINAPI x_InterlockedAnd(volatile i32 *d, i32 v){ i32 o=*d; *d=o&v; return o; }
-static void *WINAPI x_InterlockedExchangePointer(void *volatile *d, void *v){ void *o=*d; *d=v; return o; }
-static void *WINAPI x_InterlockedCompareExchangePointer(void *volatile *d, void *x, void *c){ void *o=*d; if(o==c) *d=x; return o; }
+/* ---- interlocked 64-bit and pointer forms (as the 32-bit ones in win32.c: really atomic) ---- */
+#define SEQ __ATOMIC_SEQ_CST
+static i64 WINAPI x_InterlockedCompareExchange64(volatile i64 *d, i64 x, i64 c){ __atomic_compare_exchange_n(d,&c,x,0,SEQ,SEQ); return c; }
+static i64 WINAPI x_InterlockedExchange64(volatile i64 *d, i64 v){ return __atomic_exchange_n(d,v,SEQ); }
+static i64 WINAPI x_InterlockedExchangeAdd64(volatile i64 *d, i64 v){ return __atomic_fetch_add(d,v,SEQ); }
+static i64 WINAPI x_InterlockedIncrement64(volatile i64 *d){ return __atomic_add_fetch(d,1,SEQ); }
+static i64 WINAPI x_InterlockedDecrement64(volatile i64 *d){ return __atomic_sub_fetch(d,1,SEQ); }
+static i32 WINAPI x_InterlockedOr(volatile i32 *d, i32 v){ return __atomic_fetch_or(d,v,SEQ); }
+static i32 WINAPI x_InterlockedAnd(volatile i32 *d, i32 v){ return __atomic_fetch_and(d,v,SEQ); }
+static void *WINAPI x_InterlockedExchangePointer(void *volatile *d, void *v){ return __atomic_exchange_n(d,v,SEQ); }
+static void *WINAPI x_InterlockedCompareExchangePointer(void *volatile *d, void *x, void *c){ __atomic_compare_exchange_n(d,&c,x,0,SEQ,SEQ); return c; }
 
 /* (the registry now lives in registry.c) */
 /* ---- ini files: always empty, defaults returned ---- */
@@ -440,7 +441,7 @@ static DWORD WINAPI rwait_thread(void *p){
   while(!w->cancelled){
     DWORD r=wait? wait(w->obj,w->ms) : 1; if(w->cancelled) break;
     if(r==0xFFFFFFFF){ break; }                                                     /* WAIT_FAILED: the object is gone */
-    w->running=1; w->cb(w->ctx,(u8)(r==258)); w->running=0;                        /* TimerOrWaitFired: TRUE on timeout */
+    w->running=1; PROGV(w->cb,w->cb(w->ctx,(u8)(r==258))); w->running=0;                        /* TimerOrWaitFired: TRUE on timeout */
     if(w->flags&8) break;
     if(r==258 && w->ms==0) break;
   }

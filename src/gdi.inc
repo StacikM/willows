@@ -286,7 +286,7 @@ static void timers_service(void){
   for(int i = 0; i < 32; i++){ struct timer_ent *t = &timers[i]; if(!t->used || t->owner != cur->pid) continue;
     if((u32)(ticks - t->last) >= t->ms){ t->last = ticks;
       if(t->hwnd && !get(t->hwnd)){ t->used = 0; continue; }
-      if(t->proc) ((void (WINAPI *)(u64, u32, u64, u32))t->proc)(t->hwnd, 0x113, t->id, ticks);
+      if(t->proc){ u64 f = (u64)t->proc, h = t->hwnd, id = t->id; PROGV(f, ((void (WINAPI *)(u64, u32, u64, u32))f)(h, 0x113, id, ticks)); }
       else if(t->hwnd) post(t->hwnd, 0x113, t->id, 0);
       else { post(top_visible(), 0x113, t->id, 0); } } }
 }
@@ -463,7 +463,7 @@ static u64 WINAPI w_SetClassLongPtrA(u64 h, i32 i, u64 v){ (void)h; (void)i; (vo
 extern int kobj_signaled(u64 h);
 int wm_has_msg(void);                                                   /* a message is queued for the calling thread (wm.c) */
 static u32 WINAPI w_MsgWaitForMultipleObjects(u32 n, const u64 *hs, i32 all, u32 ms, u32 mask){
-  (void)mask; u32 t0 = ticks; thread_note_wait("MsgWaitForMultipleObjects", n ? hs[0] : 0, (u64)__builtin_return_address(0));
+  (void)mask; u32 t0 = ticks; thread_note_wait("MsgWaitForMultipleObjects", n ? hs[0] : 0, (u64)CALLER());
   for(;;){
     wm_service();
     for(u32 i = 0; i < n; i++){ if(kobj_signaled(hs[i])){ thread_end_wait(); return i; } }
@@ -531,7 +531,7 @@ static i32 WINAPI w_GetMonitorInfoA(u64 m, u32 *mi){
   rc[0] = 0; rc[1] = 0; rc[2] = wm_screen_w() + 2 * FRAME; rc[3] = (i32)gfx_h; rc[4] = 0; rc[5] = 0; rc[6] = rc[2]; rc[7] = (i32)gfx_h - 60; mi[9] = 1;
   if(sz >= 72) memset((u8 *)mi + 40, 0, sz - 40); return 1;
 }
-static i32 WINAPI w_EnumDisplayMonitors(u64 dc, const i32 *clip, i32 (WINAPI *cb)(u64, u64, i32 *, i64), i64 data){ (void)dc; (void)clip; i32 rc[4] = {0, 0, (i32)gfx_w, (i32)gfx_h}; return cb ? cb(0x1234, 0, rc, data) : 0; }
+static i32 WINAPI w_EnumDisplayMonitors(u64 dc, const i32 *clip, i32 (WINAPI *cb)(u64, u64, i32 *, i64), i64 data){ (void)dc; (void)clip; i32 rc[4] = {0, 0, (i32)gfx_w, (i32)gfx_h}; return cb ? PROG(cb, cb(0x1234, 0, rc, data)) : 0; }
 static i32 WINAPI w_GetSystemMetrics(i32 i);
 static i32 WINAPI w_GetSystemMetricsForDpi(i32 i, u32 dpi){ (void)dpi; return w_GetSystemMetrics(i); }     /* Willows runs at 96 DPI */
 static u32 WINAPI w_GetDpiForWindow(u64 h){ (void)h; return 96; }
