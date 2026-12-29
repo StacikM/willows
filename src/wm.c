@@ -69,7 +69,11 @@ struct wnd {
   u8 custom_frame;                                                /* the program draws its own title bar (WM_NCCALCSIZE gave it the whole window) */
   u8 alpha;                                                       /* frameless popup whose pixels carry alpha (Firefox menus): blended over what is behind */
   u8 ownpix;                                                      /* pix was allocated for this window (backing store): freed with it */
+  u64 icon_s, icon_b;                                             /* WM_SETICON (icons.inc) */
+  u8 notab, flash, prog_state; u16 prog; u32 *badge;              /* its button in the dock: not wanted, asking to be looked at, a progress bar (0..1000), a small picture on it (16 x 16) */
 };
+static void icon_cleanup(int pid); static u64 set_icon(struct wnd *w,u64 which,u64 h); static const u32 *window_icon(struct wnd *w,int sz); static const u32 *file_icon(const char *path,int index,int sz);
+static int ti_width(void); static void ti_draw(int by,int H); static void ti_popups(void); static int ti_over(int mx,int my); static void ti_mouse(int mx,int my);
 static u32 g_seq;
 static struct wnd W[MAXW];
 static u64 Z[MAXW]; static int nz;                 /* top-level windows, back to front */
@@ -190,7 +194,7 @@ static void raise_one(u64 h){
   for(int i=0;i<nz;i++) if(Z[i]==h){ for(int j=i;j<nz-1;j++) Z[j]=Z[j+1]; Z[nz-1]=h; dirty=1; return; }
 }
 static void raise_top(u64 h){                                      /* to the front, with the windows it owns (popups, menus) above it */
-  raise_one(h);
+  raise_one(h); { struct wnd *w=get(h); if(w) w->flash=0; }
   for(int pass=0;pass<2;pass++) for(int i=0;i<MAXW;i++) if(W[i].used && W[i].ownerw==h && W[i].visible && !(W[i].style&WS_CHILD)) raise_one(HW(i));
 }
 static u64 first_edit(u64 parent){
@@ -228,6 +232,8 @@ static i64 def_proc(u64 h, u32 m, u64 wp, i64 lp){
       if(!(fl&1)){ int a,b; client_size(w,&a,&b); send(h,WM_SIZE,w->maximized? 2 : 0,((i64)b<<16)|(a&0xFFFF)); }
       if(!(fl&2)){ int x,y; client_origin(w,&x,&y); send(h,3,0,((i64)(y&0xFFFF)<<16)|(x&0xFFFF)); }
       return 0; }
+    case 0x80: return (i64)set_icon(w,wp,(u64)lp);                       /* WM_SETICON */
+    case 0x7F: return (i64)(wp==1? w->icon_b : w->icon_s);               /* WM_GETICON */
     case WM_NCCREATE: return 1;
     case WM_ERASEBKGND: return 1;
     case WM_CLOSE: destroy(h); return 0;
@@ -305,12 +311,12 @@ static i64 builtin_proc(int id, u64 h, u32 m, u64 wp, i64 lp){
 static void kill_window(int i){                         /* silent removal (owner process is gone) */
   u64 h=HW(i); if(g_focus==h) g_focus=0; if(g_capture==h) g_capture=0; if(g_drag==h) g_drag=0;
   for(int k=0;k<nz;k++) if(Z[k]==h){ for(int j=k;j<nz-1;j++) Z[j]=Z[j+1]; nz--; break; }
-  if(W[i].ownpix && W[i].pix){ heap_free(W[i].pix); W[i].pix=0; }
+  if(W[i].ownpix && W[i].pix){ heap_free(W[i].pix); W[i].pix=0; } heap_free(W[i].badge); W[i].badge=0;
   W[i].used=0; dirty=1;
 }
 static void gdi_cleanup(int pid);
 void wm_cleanup(int pid){
-  gdi_cleanup(pid);
+  extern void shellapi_cleanup(int pid); gdi_cleanup(pid); icon_cleanup(pid); shellapi_cleanup(pid);
   for(int i=0;i<MAXW;i++) if(W[i].used && W[i].owner==pid) kill_window(i);
   for(int i=0;i<MAXCLS;i++) if(classes[i].used && classes[i].owner==pid) classes[i].used=0;   /* its window classes go with it */
   if(!get(g_track_leave)) g_track_leave=0;
@@ -323,7 +329,7 @@ static void destroy(u64 h){
   send(h,WM_DESTROY,0,0);
   if(g_focus==h) g_focus=0; if(g_capture==h) g_capture=0; if(g_drag==h) g_drag=0; if(g_track_leave==h) g_track_leave=0;
   for(int i=0;i<nz;i++) if(Z[i]==h){ for(int j=i;j<nz-1;j++) Z[j]=Z[j+1]; nz--; break; }
-  if(w->ownpix && w->pix){ heap_free(w->pix); w->pix=0; }
+  if(w->ownpix && w->pix){ heap_free(w->pix); w->pix=0; } heap_free(w->badge); w->badge=0;
   w->used=0; dirty=1;
   if(!g_focus && nz) set_focus(top_visible());
 }
@@ -526,10 +532,10 @@ static void app_display(const char *n, char *out, int max){
 /* Small icons are drawn four times as large and averaged down, which gives every edge 16 steps whatever it is made of; drawing them at their
    size put lines and corners on whole pixels. Drawn once over black and once over white, the difference is how much shows through. The
    results are kept. draw: paints the icon at 0,0, w4 x h4 pixels. */
-static void smooth(int x,int y,int w,int h,const char *key,u32 c1,u32 c2,int v,void (*draw)(int w4,int h4,const char *key,u32 c1,u32 c2,int v)){
+typedef void (*draw4_t)(int w4,int h4,const char *key,u32 c1,u32 c2,int v);
+static const u32 *smooth_px(int w,int h,const char *key,u32 c1,u32 c2,int v,draw4_t draw){
   static struct { char key[32]; void *fn; int w,h,v; u32 c1,c2; u32 *px; } keep[128]; static int next;
-  for(unsigned i=0;i<sizeof keep/sizeof *keep;i++) if(keep[i].px && keep[i].fn==(void*)draw && keep[i].w==w && keep[i].h==h && keep[i].v==v && keep[i].c1==c1 && keep[i].c2==c2 && !strcmp(keep[i].key,key)){
-    gfx_blit_alpha(x,y,w,h,keep[i].px,w); return; }
+  for(unsigned i=0;i<sizeof keep/sizeof *keep;i++) if(keep[i].px && keep[i].fn==(void*)draw && keep[i].w==w && keep[i].h==h && keep[i].v==v && keep[i].c1==c1 && keep[i].c2==c2 && !strcmp(keep[i].key,key)) return keep[i].px;
   u64 n=(u64)w*h*16; u32 *px=heap_alloc((u64)w*h*4), *a=heap_alloc(n*4), *b=heap_alloc(n*4);
   if(px && a && b){
     memset(a,0,n*4); for(u64 i=0;i<n;i++) b[i]=0xFFFFFF;
@@ -539,12 +545,12 @@ static void smooth(int x,int y,int w,int h,const char *key,u32 c1,u32 c2,int v,v
       for(int q=0;q<16;q++){ u64 at=(u64)(j*4+q/4)*(u32)w*4+(u32)(i*4+q%4); u32 p=a[at], s=b[at];
         r+=(p>>16)&255; g+=(p>>8)&255; l+=p&255; t+=((s>>16)&255)-((p>>16)&255)+((s>>8)&255)-((p>>8)&255)+(s&255)-(p&255); }
       px[j*w+i]=((255-(t+24)/48)<<24)|(((r+8)/16)<<16)|(((g+8)/16)<<8)|((l+8)/16); }
-    gfx_blit_alpha(x,y,w,h,px,w);
     if(keep[next].px) heap_free(keep[next].px);
     keep[next].fn=(void*)draw; keep[next].w=w; keep[next].h=h; keep[next].v=v; keep[next].c1=c1; keep[next].c2=c2; keep[next].px=px; cpy(keep[next].key,key,32); next=(next+1)%(int)(sizeof keep/sizeof *keep);
-  } else heap_free(px);
-  heap_free(a); heap_free(b);
+  } else { heap_free(px); px=0; }
+  heap_free(a); heap_free(b); return px;
 }
+static void smooth(int x,int y,int w,int h,const char *key,u32 c1,u32 c2,int v,draw4_t draw){ const u32 *px=smooth_px(w,h,key,c1,c2,v,draw); if(px) gfx_blit_alpha(x,y,w,h,px,w); }
 static void pill_draw(int w,int h,const char *k,u32 c,u32 c2,int v){ (void)k;(void)c2;(void)v; gfx_round_rect(0,0,w,h,(w<h? w : h)/2,c); }
 static void pill(int x,int y,int w,int h,u32 c){ smooth(x,y,w,h,"",c,0,0,pill_draw); }      /* small dots and bars with round ends */
 #define L16(x0,y0,x1,y1,t,c) gfx_line_aa(x+(x0)*sz/64,y+(y0)*sz/64,x+(x1)*sz/64,y+(y1)*sz/64,(t)*sz/24,c)
@@ -595,6 +601,7 @@ static void icon_draw(int sz,int h4,const char *k,u32 c1,u32 c2,int v){
 }
 static void app_icon(int x,int y,int sz,const char *name,int selected){
   char k[32]; app_key(name,k,32); (void)selected;
+  const u32 *px=file_icon(name,0,sz); if(px){ gfx_blit_alpha(x,y,sz,sz,px,sz); return; }        /* the one in the program itself */
   smooth(x,y,sz,sz,k,0,0,0,icon_draw);
   static const char *const drawn[]={"terminal","console","cmd","powershell","files","explorer","browser","notes","notepad","settings","control","winstall","snake","paint","putty","fastfetch","syslog","getlibrewolf"};
   for(unsigned i=0;i<sizeof drawn/sizeof *drawn;i++) if(!strcmp(k,drawn[i])) return;
@@ -604,8 +611,13 @@ static void app_icon(int x,int y,int sz,const char *name,int selected){
 #undef L16
 /* the program that owns a window, for its taskbar icon */
 static const char *owner_name(struct wnd *w){
-  for(int i=1;i<MAXPROC;i++) if(procs[i].used && procs[i].pid==(int)w->owner) return procs[i].exe[0]? procs[i].exe : procs[i].name;
+  static char p[sizeof procs[0].exe+2];                                    /* (a path without a drive is one from the top of C:) */
+  for(int i=1;i<MAXPROC;i++) if(procs[i].used && procs[i].pid==(int)w->owner){ const char *e=procs[i].exe; if(!e[0]) return procs[i].name;
+    if(e[1]==':' || e[0]=='/') return e; p[0]='/'; cpy(p+1,e,sizeof p-1); return p; }
   return w->text? w->text : "";
+}
+static void wnd_icon(struct wnd *w,int x,int y,int sz,const char *name){      /* the one the program gave its window, or its file's */
+  const u32 *px=window_icon(w,sz); if(px) gfx_blit_alpha(x,y,sz,sz,px,sz); else app_icon(x,y,sz,name,0);
 }
 
 static int hover_part, hover_tb=-1; static u64 hover_win;
@@ -692,7 +704,7 @@ static void draw_wnd_inner(struct wnd *w, int ox, int oy){
     if(!dk) gfx_rect(ox+1,oy+TITLE_H,w->w-2,1,active? 0xE6E8EC : 0xECEEF1);          /* a faint line under a light title bar */
     const struct font *tf=ui(active? FS_BOLD : FS_REGULAR,13);
     const char *on=w->kind==K_CONSOLE? "Console" : owner_name(w); int tx=ox+14;
-    if(on && on[0]){ app_icon(ox+12,oy+1+(TITLE_H-16)/2,16,on,0); tx=ox+36; }
+    if(on && on[0]){ wnd_icon(w,ox+12,oy+1+(TITLE_H-16)/2,16,on); tx=ox+36; }
     if(w->text){ int avail=w->w-(tx-ox)-dots_width(w)-12, k=fit(tf,w->text,w->tlen,avail); ui_text(tf,tx,oy+1+(TITLE_H-ui_lineh(tf))/2,w->text,k,dk? (active? 0xF3F4F6 : 0x9CA3AF) : (active? TXT_DARK : TXT_MUTED)); }
     caption_buttons(w,ox,oy);
   }
@@ -733,49 +745,30 @@ static void draw_children(u64 parent, int cx, int cy){
 static int tb_y(void){ return (int)gfx_h-TB_H; }
 /* Start menu: real programs on the main panel; demos/tests live behind "Demos & tests" in a side panel.
    Item codes: 0.. main program, 100 demos toggle, 101 restart, 102 shut down, 200.. demo program. */
-static int main_idx[40], nmain, demo_idx[40], ndemo, demo_open;
-/* Installed programs: C:\System\shortcuts.cfg, one "Name|C:\path\program.exe" per line (written by installers such as the terminal's
-   getlibrewolf). In main_idx they are 1000 + their index; SC_GET_LW is the "Get LibreWolf" entry shown while none is installed. */
-#define MAXSC 16
+#define MAXMAIN 53                                                /* (nine rows with the demos' tile: what fits a screen of 768) */
+static int main_idx[MAXMAIN], nmain, demo_idx[40], ndemo, demo_open;
+/* Installed programs (launch.inc) are 1000 + their index in main_idx; SC_GET_LW is the "Get LibreWolf" entry shown while none is installed. */
 #define SC_BASE 1000
 #define SC_GET_LW 1999
 #define SC_LOG 1998                                               /* "System log": dmesg without a keyboard, when that is what does not work */
-static struct { char name[32], path[160]; } sc[MAXSC]; static int nsc;
-static void shortcuts_load(void){
-  nsc=0; struct ramfile *f=fs_find("/System/shortcuts.cfg"); if(!f || f->isdir || !fs_load(f) || !f->data) return;
-  const char *p=(const char *)f->data, *end=p+f->size;
-  while(p<end && nsc<MAXSC){
-    const char *e=p; while(e<end && *e!='\n') e++;
-    const char *bar=p; while(bar<e && *bar!='|') bar++;
-    if(bar<e && bar>p){ int n=0; for(const char *q=p;q<bar && n<31;q++) sc[nsc].name[n++]=*q; sc[nsc].name[n]=0;
-      n=0; for(const char *q=bar+1;q<e && *q!='\r' && n<159;q++) sc[nsc].path[n++]=*q; sc[nsc].path[n]=0; if(sc[nsc].path[0]) nsc++; }
-    p=e+1;
-  }
-}
-static int has_librewolf(void){ for(int i=0;i<nsc;i++){ int l=strlen(sc[i].path); if(l>=13 && !stricmp(sc[i].path+l-13,"librewolf.exe")) return 1; } return 0; }
+static int tb_windows(u64 *out); static int tb_button_at(int mx,int my);
+#include "launch.inc"
 static void menu_build(void){
-  nmain=ndemo=0; shortcuts_load();
+  nmain=ndemo=0; links_refresh();
   for(int i=0;i<app_count();i++){ if(!stricmp(app_name(i),"wificon") || !stricmp(app_name(i),"wificon.exe")) continue;          /* (only of use from the Terminal's "wifi connect") */
-    if(app_is_demo(i)){ if(ndemo<40) demo_idx[ndemo++]=i; } else if(nmain<40) main_idx[nmain++]=i; }
-  for(int i=0;i<nsc && nmain<40;i++) main_idx[nmain++]=SC_BASE+i;
-  if(!has_librewolf() && nmain<40) main_idx[nmain++]=SC_GET_LW;
-  if(nmain<40) main_idx[nmain++]=SC_LOG;
+    if(app_is_demo(i)){ if(ndemo<40) demo_idx[ndemo++]=i; } else if(nmain<MAXMAIN-2) main_idx[nmain++]=i; }
+  int first=nmain;
+  for(int i=0;i<nsc && nmain<MAXMAIN-2;i++){ int j=nmain++; for(;j>first && stricmp(sc[i].name,sc[main_idx[j-1]-SC_BASE].name)<0;j--) main_idx[j]=main_idx[j-1]; main_idx[j]=SC_BASE+i; }     /* by name */
+  if(!has_librewolf()) main_idx[nmain++]=SC_GET_LW;
+  main_idx[nmain++]=SC_LOG;
 }
 /* a Start menu entry: the key that picks its icon, and the name shown */
-static const char *item_key(int idx){ return idx==SC_GET_LW? "getlibrewolf" : idx==SC_LOG? "syslog" : idx>=SC_BASE? sc[idx-SC_BASE].path : app_name(idx); }
-static void app_display(const char *n, char *out, int max);
+static const char *item_key(int idx){ return idx==SC_GET_LW? "getlibrewolf" : idx==SC_LOG? "syslog" : idx>=SC_BASE? sc[idx-SC_BASE].target : app_name(idx); }
 static void item_display(int idx, char *out, int max){
   if(idx==SC_GET_LW){ cpy(out,"Get LibreWolf",max); return; }
   if(idx==SC_LOG){ cpy(out,"System log",max); return; }
   if(idx>=SC_BASE){ cpy(out,sc[idx-SC_BASE].name,max); return; }
   app_display(app_name(idx),out,max);
-}
-static void shortcut_launch(int i){
-  char cmd[200], dir[160]; int l=0; cmd[l++]='"'; for(const char *q=sc[i].path;*q && l<196;q++) cmd[l++]=*q; cmd[l++]='"'; cmd[l]=0;
-  cpy(dir,sc[i].path,160); int n=strlen(dir); while(n>0 && dir[n-1]!='\\' && dir[n-1]!='/') n--; if(n>0) n--; dir[n]=0;
-  int (WINAPI *cp)(const char*,char*,void*,void*,int,u32,void*,const char*,void*,u8*)=win32_resolve("kernel32","CreateProcessA");
-  u8 si[104]; memset(si,0,sizeof si); *(u32 *)si=104; u8 pi[24];
-  if(!cp || !cp(0,cmd,0,0,0,0,0,dir[0]? dir : 0,si,pi)) kprintf("\nStart menu: cannot start %s\n",sc[i].path);
 }
 /* The Start menu: a glass panel centred above the dock, a grid of program tiles (or the demos, behind a "Demos & tests" tile with a
    way back), and a footer with the user and the power buttons. Codes: 0.. program, 100 demos/back toggle, 101 restart, 102 shut
@@ -789,7 +782,7 @@ static void shortcut_launch(int i){
 static int sm_count(void){ return demo_open? 1+ndemo : nmain+(ndemo? 1 : 0); }
 static int sm_rows(void){ int n=sm_count(); return n? (n+SM_COLS-1)/SM_COLS : 1; }
 static int sm_th(void){                                            /* tile height: shrink so the menu always fits on screen */
-  int avail=tb_y()-16-SM_HEAD-SM_FOOT-2*SM_PAD, h=avail/sm_rows(); return h>92? 92 : h<62? 62 : h;
+  int avail=tb_y()-16-SM_HEAD-SM_FOOT-2*SM_PAD, h=avail/sm_rows(); return h>92? 92 : h<52? 52 : h;
 }
 static int sm_code(int g){ if(demo_open) return g==0? 100 : 200+g-1; return g<nmain? g : 100; }   /* grid position -> item code */
 static int menu_h(void){ return SM_PAD+SM_HEAD+sm_rows()*sm_th()+SM_FOOT; }
@@ -810,7 +803,7 @@ static int start_item_at(int mx,int my){
 static int tb_windows(u64 *out){                                  /* top-level visible windows in creation order */
   int n=0; for(int i=0;i<MAXW;i++) if(W[i].used && W[i].visible && !(W[i].style&WS_CHILD) && n<16){
     int appwin=(W[i].exstyle&0x40000)!=0;                                    /* as on Windows: tool windows and owned popups (menus) get no button */
-    if(!appwin && ((W[i].exstyle&0x80) || get(W[i].ownerw))) continue;
+    if(W[i].notab || (!appwin && ((W[i].exstyle&0x80) || get(W[i].ownerw)))) continue;            /* (notab: ITaskbarList::DeleteTab) */
     out[n++]=HW(i); }
   return n;
 }
@@ -823,10 +816,10 @@ static int dock_tile(int n){ int room=(int)gfx_w-2*(tray_w()+28)-16-10; int t=ro
 static int dock_w(int n){ int t=dock_tile(n); return 8+t+(n? 10+n*t : 0)+8; }
 static int dock_x(int n){ return ((int)gfx_w-dock_w(n))/2; }
 static int dock_y(void){ return (int)gfx_h-DOCK_H-8; }
-static int in_start_btn(int mx,int my){ u64 ws[16]; int n=tb_windows(ws), x=dock_x(n)+8; return my>=tb_y() && mx>=x && mx<x+dock_tile(n); }
+static int in_start_btn(int mx,int my){ struct dk d[MAXDK]; int n=dock_items(d), x=dock_x(n)+8; return my>=tb_y() && mx>=x && mx<x+dock_tile(n); }
 static int tb_button_at(int mx,int my){
   if(my<tb_y()) return -1;
-  u64 ws[16]; int n=tb_windows(ws); if(!n) return -1;
+  struct dk d[MAXDK]; int n=dock_items(d); if(!n) return -1;
   int t=dock_tile(n), x=dock_x(n)+8+t+10; for(int i=0;i<n;i++,x+=t) if(mx>=x&&mx<x+t) return i;
   return -1;
 }
@@ -864,7 +857,7 @@ static void tooltip(int cx,int by,const char *s){                    /* a small 
 }
 #include "tray.inc"
 static void draw_taskbar(void){
-  u64 ws[16]; int n=tb_windows(ws);
+  struct dk d_[MAXDK]; int n=dock_items(d_);
   int t=dock_tile(n), H=DOCK_H, by=dock_y(), bx=dock_x(n), bw=dock_w(n);
   gfx_shadow(bx,by,bw,H,18,22,90,6); panel(bx,by,bw,H,18,140);
   /* Start: the willow on a tile that lights up */
@@ -875,15 +868,19 @@ static void draw_taskbar(void){
     gfx_rect_alpha(sx+t+4,by+14,1,H-28,0xFFFFFF,40);                              /* separator */
     int x=sx+t+10, is=t-18; const char *tip=0; int tipx=0;
     for(int i=0;i<n;i++,x+=t){
-      struct wnd *w=get(ws[i]); int act=(ws[i]==top_visible() && !w->minimized), hov=(hover_tb==i);
+      struct wnd *w=get(d_[i].win); int act=(w && d_[i].win==top_visible() && !w->minimized), hov=(hover_tb==i), ix=x+(t-is)/2, iy2=by+(H-is)/2-2; if(act) w->flash=0;
+      if(w && w->flash) gfx_round_rect_alpha(x+1,iy,t-2,t-6,12,0xF59E0B,120);                     /* the program wants to be looked at (FlashWindow) */
       if(act) gfx_round_rect_alpha(x+1,iy,t-2,t-6,12,0xFFFFFF,36); else if(hov) gfx_round_rect_alpha(x+1,iy,t-2,t-6,12,0xFFFFFF,24);
-      const char *on=w->kind==K_CONSOLE? "Console" : owner_name(w);
-      app_icon(x+(t-is)/2,by+(H-is)/2-2,is,on,0);
-      if(w->minimized) gfx_round_rect_alpha(x+(t-is)/2,by+(H-is)/2-2,is,is,is/4,0x0C101C,90);   /* minimized: dimmed */
+      if(!w){ const struct link *l=&pins[d_[i].pin]; link_icon(ix,iy2,is,l); if(hov){ tip=l->name; tipx=x+t/2; } continue; }      /* pinned, not running */
+      const char *on=w->kind==K_CONSOLE? "Console" : owner_name(w); wnd_icon(w,ix,iy2,is,on);
+      if(w->minimized) gfx_round_rect_alpha(ix,iy2,is,is,is/4,0x0C101C,90);   /* minimized: dimmed */
+      if(w->badge) gfx_blit_alpha(ix+is-13,iy2+is-13,16,16,w->badge,16);                          /* ITaskbarList3: SetOverlayIcon, SetProgressValue / State */
+      if(w->prog_state){ int pw=t-12, k= w->prog_state==1? pw : pw*w->prog/1000; u32 c= w->prog_state==4? 0xEF4444 : w->prog_state==8? 0xFBBF24 : 0x4ADE80;
+        gfx_round_rect(x+6,by+H-13,pw,4,2,0x1F2937); if(w->prog_state==1){ k=pw/3; gfx_round_rect(x+6+(int)((ticks/8)%(u32)(pw-k)),by+H-13,k,4,2,c); dirty=1; } else if(k>=4) gfx_round_rect(x+6,by+H-13,k,4,2,c); }
       if(act) pill(x+t/2-8,by+H-7,16,3,ACCENT); else pill(x+t/2-2,by+H-8,4,4,0x9CA3AF);
       if(hov){ static char dn[48]; app_display(on,dn,sizeof dn); tip= w->text&&w->text[0]? w->text : dn; tipx=x+t/2; }
     }
-    if(tip) tooltip(tipx,by-8,tip);
+    if(tip && !desktop_ctx_open()) tooltip(tipx,by-8,tip);
   } else if(hover_tb==-2 && !start_open) tooltip(sx+t/2,by-8,"Start");
   /* the tray pill: network and volume (tray.inc), battery, clock and date */
   int tw=tray_w(), tx=(int)gfx_w-12-tw; draw_tray(by,H);
@@ -944,7 +941,7 @@ static void draw_start_menu(void){
     if(code==100 && demo_open){ gfx_round_rect(ix,iy,is,is,is/4,0x334155); gfx_line_aa(ix+is*62/100,iy+is*28/100,ix+is*38/100,iy+is/2,36,0xFFFFFF); gfx_line_aa(ix+is*38/100,iy+is/2,ix+is*62/100,iy+is*72/100,36,0xFFFFFF); cpy(nm,"Back",sizeof nm); }
     else if(code==100){ grid_glyph(ix,iy,is,0x6366F1); cpy(nm,"Demos",sizeof nm); }
     else if(code>=200){ key=app_name(demo_idx[code-200]); app_display(key,nm,sizeof nm); }
-    else { key=item_key(main_idx[code]); item_display(main_idx[code],nm,sizeof nm); }
+    else { int idx=main_idx[code]; item_display(idx,nm,sizeof nm); if(idx>=SC_BASE && idx<SC_BASE+MAXSC) link_icon(ix,iy,is,&sc[idx-SC_BASE]); else key=item_key(idx); }
     if(key) app_icon(ix,iy,is,key,0);
     int l=strlen(nm), k=fit(nf,nm,l,SM_TW-10); ui_text(nf,tx+(SM_TW-ui_width(nf,nm,k))/2,iy+is+6,nm,k,0xE5E7EB);
   }
@@ -1071,7 +1068,7 @@ static void wallpaper_build(void){
   heap_free(tmp);
 }
 void wm_dirty(void){ dirty=1; }
-void wm_app_icon(int x,int y,int sz,const char *name){ app_icon(x,y,sz,name,0); }
+void wm_file_icon(int x,int y,int sz,const char *path,int index){ const u32 *px=file_icon(path,index,sz); if(px) gfx_blit_alpha(x,y,sz,sz,px,sz); else app_icon(x,y,sz,path,0); }
 void wm_shadow(int x,int y,int w,int h){ shadow(x,y,w,h); }
 static void wm_paint(void){
   int off=gfx_offscreen_begin();
@@ -1079,10 +1076,10 @@ static void wm_paint(void){
   if(wallpaper) gfx_blit_stride(0,0,gfx_w,gfx_h,wallpaper,gfx_w); else gfx_gradient(0,0,gfx_w,tb_y(),0x0E1B38,0x3E6FB0,0);
   desktop_draw();
   for(int i=0;i<nz;i++){ struct wnd *w=get(Z[i]); if(w && !w->minimized){ int ox,oy; outer_origin(w,&ox,&oy); draw_wnd(w,ox,oy); } }
-  desktop_ctx_draw();
+  desktop_ctx_draw(0);
   { int p=(int)(ticks-start_t0)*256/200; if(p>256) p=256; if(p<0) p=0; int q=256-p; int ease=256-(int)((long)q*q*q>>16);   /* ease-out cubic */
     menu_dy= start_open && look_anim?(256-ease)*(menu_h()+16)/256 : 0; }
-  draw_start_menu(); draw_taskbar(); draw_tray_popups();
+  draw_start_menu(); draw_taskbar(); ti_popups(); draw_tray_popups(); desktop_ctx_draw(1);
   if(off) gfx_present();
 }
 
@@ -1245,7 +1242,7 @@ static void start_action(int code){
     int idx=main_idx[code];
     if(idx==SC_GET_LW) proc_spawn_cmd("terminal","terminal -c getlibrewolf");      /* the terminal downloads and installs it */
     else if(idx==SC_LOG) proc_spawn_cmd("terminal","terminal -c dmesg -s usb");
-    else if(idx>=SC_BASE) shortcut_launch(idx-SC_BASE);
+    else if(idx>=SC_BASE) link_open(&sc[idx-SC_BASE]);
     else proc_spawn(app_name(idx));
   }
 }
@@ -1274,7 +1271,7 @@ static void pump_input(void){
       post(t,sys? 0x104 : WM_KEYDOWN,vk,(i64)(1|((sc&0xFF)<<16)|((sc&0xE000)? 1u<<24 : 0))|((i64)(u16)ch<<32)); }   /* the character rides along; TranslateMessage turns it into WM_CHAR like on Windows */
   }
   int mx=mouse_x, my=mouse_y, b=mouse_buttons&1;
-  static int lb;
+  static int lb; int ti_clicked=ti_over(mx,my); ti_mouse(mx,my);
   if(start_open){ menu_build(); int it=start_item_at(mx,my); if(it!=start_hover){ start_hover=it; dirty=1; } }
   int over_tray= tray_open? tray_ui(0,mx,my) : T_NONE;                    /* the tray's panel lies over everything */
   if(tray_open && over_tray!=tray_hover){ tray_hover=over_tray; dirty=1; }
@@ -1282,7 +1279,11 @@ static void pump_input(void){
   if(mouse_wheel && (over_tray!=T_NONE || in_tray(mx,my))){ int d=mouse_wheel; mouse_wheel=0; tray_wheel(over_tray,d); }
   desktop_hover(mx,my);
   { static int lrb; static u64 rtarget; int rb=(mouse_buttons>>1)&1;      /* right button: the desktop's context menu, or the program's window */
-    if(rb && !lrb && my<tb_y() && !start_open && !tray_open){ int part=0,ax=0,ay=0; u64 h=hit(mx,my,&part,&ax,&ay);
+    if((rb && !lrb) || (b && !lb)){ struct wnd *m=get(g_menu_win); if(m && (mx<m->x || mx>=m->x+m->w || my<m->y || my>=m->y+m->h)) set_focus(0); }      /* a program's open menu goes away when the click is anywhere else */
+    if(rb && !lrb && desktop_ctx_open() && (start_open || my>=tb_y())) desktop_ctx_click(-1,-1);
+    if(rb && !lrb && start_open){ menu_build(); start_rclick(mx,my,start_item_at(mx,my)); }
+    else if(rb && !lrb && my>=tb_y() && !tray_open){ if(!ti_over(mx,my)) dock_rclick(mx,my); }
+    else if(rb && !lrb && my<tb_y() && !tray_open && !ti_over(mx,my)){ int part=0,ax=0,ay=0; u64 h=hit(mx,my,&part,&ax,&ay);
       if(!h){ if(g_focus) set_focus(0); desktop_rclick(mx,my); }
       else { struct wnd *w=get(h); rtarget=0; if(w && part==0 && w->owner!=0){ int cx,cy; client_origin(w,&cx,&cy); rtarget=h; post(h,0x204,2,((i64)((my-cy)&0xFFFF)<<16)|((mx-cx)&0xFFFF)); } } }   /* WM_RBUTTONDOWN */
     if(!rb && lrb && get(rtarget)){ struct wnd *w=get(rtarget); int cx,cy; client_origin(w,&cx,&cy);
@@ -1312,6 +1313,7 @@ static void pump_input(void){
   if(b && !was){                                                      /* button down */
     int handled=0;
     if(desktop_ctx_open()){ handled=desktop_ctx_click(mx,my); }
+    else if(ti_clicked){ if(start_open){ start_open=demo_open=0; dirty=1; } if(tray_open) tray_close(); handled=1; }      /* a program's icon in the tray, or its message: it has been told */
     else if(tray_open) handled=tray_click(mx,my);
     else if(start_open){
       menu_build(); int it=start_item_at(mx,my); dirty=1;
@@ -1321,7 +1323,7 @@ static void pump_input(void){
     else if(in_tray(mx,my)){ tray_toggle(); handled=1; }
     else if(my>=tb_y()){
       int bi=tb_button_at(mx,my);
-      if(bi>=0){ u64 ws[16]; int n=tb_windows(ws); if(bi<n){ struct wnd *tw=get(ws[bi]); if(tw->minimized) restore_and_focus(ws[bi]); else if(ws[bi]==top_visible()) minimize(tw); else restore_and_focus(ws[bi]); } }
+      if(bi>=0){ struct dk d[MAXDK]; int n=dock_items(d); if(bi<n){ u64 h=d[bi].win; struct wnd *tw=get(h); if(!tw) link_open(&pins[d[bi].pin]); else if(tw->minimized) restore_and_focus(h); else if(h==top_visible()) minimize(tw); else restore_and_focus(h); } }
       handled=1;
     }
     if(!handled){
@@ -1443,7 +1445,11 @@ static i64 WINAPI w_DispatchMessageA(const u8 *msg){
 #include "boxes.inc"
 #include "gdi.inc"
 #include "gdi2.inc"
+#include "icons.inc"
+#include "notify.inc"
 const struct export wm_exports[]={
+  ICON_EXPORTS
+  NOTIFY_EXPORTS
   GDI_EXPORTS
   GDI2_EXPORTS
   DLG_EXPORTS
@@ -1454,7 +1460,7 @@ const struct export wm_exports[]={
   U(PostThreadMessageA), {"user32","PostThreadMessageW",w_PostThreadMessageA},
   {"user32","GetWindowLongPtrW",w_GetWindowLongPtrA}, {"user32","SetWindowLongPtrW",w_SetWindowLongPtrA}, U(GetWindowLongA), U(SetWindowLongA),
   {"user32","GetWindowLongW",w_GetWindowLongA}, {"user32","SetWindowLongW",w_SetWindowLongA}, U(GetAncestor),
-  U(SendMessageA), U(PostMessageA), U(PostQuitMessage), U(LoadCursorA), {"user32","LoadIconA",w_LoadCursorA}, {"user32","LoadCursorW",w_LoadCursorA},
+  U(SendMessageA), U(PostMessageA), U(PostQuitMessage), U(LoadCursorA), {"user32","LoadCursorW",w_LoadCursorA},
   U(SetFocus), U(GetFocus), U(InvalidateRect), U(UpdateWindow), U(BeginPaint), U(EndPaint), U(SetCursor), U(GetMessageA), U(PeekMessageA), U(TranslateMessage), U(DispatchMessageA),
   {"comdlg32","GetOpenFileNameA",cd_GetOpenFileNameA}, {"comdlg32","GetSaveFileNameA",cd_GetSaveFileNameA},
 };

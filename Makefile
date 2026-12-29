@@ -39,9 +39,9 @@ SOUND   ?= -audiodev pa,id=snd -device intel-hda -device hda-output,audiodev=snd
 ACCEL   := $(shell test -w /dev/kvm && echo "-enable-kvm -cpu host" || echo "-cpu max")
 DLLS    = apps/wdep.dll apps/wlib.dll apps/wdyn.dll
 APPS    = apps/hello32.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe apps/dlltest.exe $(DLLS) apps/dlgtest.exe apps/hello.exe apps/exit42.exe apps/echo.exe apps/gfx.exe apps/crt.exe apps/paint.exe apps/ping.exe apps/nettest.exe apps/httpd.exe apps/fetch.exe apps/browser.exe apps/terminal.exe apps/notes.exe apps/files.exe apps/settings.exe apps/jstest.exe apps/fstest.exe apps/ssh.exe apps/sshd.exe apps/soundtest.exe apps/latencytest.exe apps/smptest.exe apps/usbtest.exe apps/wificon.exe apps/winstall.exe
-# cxxtest: C++ exceptions through Windows SEH, built with MinGW-w64 when it is installed (a real compiler-built Windows program)
+# cxxtest: C++ exceptions through Windows SEH, built with MinGW-w64 when it is installed (a real compiler-built Windows program); shelltest: Start menu, taskbar, tray and icons
 ifneq ($(shell command -v x86_64-w64-mingw32-g++ 2>/dev/null),)
-APPS   += apps/cxxtest.exe
+APPS   += apps/cxxtest.exe apps/shelltest.exe
 endif
 
 all: kernel.elf files/System/kernel.sym $(APPS)
@@ -53,7 +53,7 @@ files/System/kernel.sym: kernel.elf
 	mkdir -p files/System && nm -n -C --defined-only kernel64.elf | awk '$$2 ~ /^[tT]$$/ { a=$$1; sub(/^[^ ]+ [^ ]+ /, ""); print a, $$0 }' > $@   # (-C: readable C++ and Rust names, which may contain spaces)
 src/%.o: src/%.c src/kernel.h
 	$(CC) $(CFLAGS) -c $< -o $@
-src/%.o: src/%.cpp src/kernel.h src/cxx.h
+src/%.o: src/%.cpp src/kernel.h src/cxx.h src/com.h
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 build/rust/x86_64-unknown-none/release/libwillows_rs.a: $(RUSTSRC)
 	cd src/rust && CARGO_TARGET_DIR=../../build/rust RUSTFLAGS="-C code-model=small -C relocation-model=static" cargo build -q --release --target x86_64-unknown-none
@@ -90,6 +90,9 @@ apps/ssh.exe apps/sshd.exe: apps/%.exe: apps/%.c apps/sshlib.h apps/winui.h apps
 
 apps/cxxtest.exe: apps/cxxtest.cpp
 	x86_64-w64-mingw32-g++ -O2 -static -s -o $@ $<
+apps/shelltest.exe: apps/shelltest.cpp apps/shelltest.rc apps/shelltest.ico
+	mkdir -p build && x86_64-w64-mingw32-windres -I apps apps/shelltest.rc build/shelltest-res.o
+	x86_64-w64-mingw32-g++ -O2 -static -s -o $@ $< build/shelltest-res.o -lole32 -lshell32 -luuid -lgdi32 -lpropsys
 
 # 32-bit (PE32) programs, run by Willows in compatibility mode
 apps/hello32.exe: apps/hello32.c tools/build32.sh tools/mkpe32.py

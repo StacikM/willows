@@ -233,7 +233,8 @@ static BOOL WINAPI k_GlobalMemoryStatusEx(u8 *ms){
 static BOOL WINAPI k_GetComputerNameA(char *b, DWORD *n){ const char *h="WILLOWS"; if(!b||!n||*n<8){ if(n) *n=8; return 0; } memcpy(b,h,8); *n=7; return 1; }
 static BOOL WINAPI k_GetUserNameA(char *b, DWORD *n){ const char *h="user"; if(!b||!n||*n<5){ if(n) *n=5; return 0; } memcpy(b,h,5); *n=5; return 1; }
 static u64 WINAPI sh_ShellExecuteA(u64 hwnd, const char *verb, const char *file, const char *params, const char *dir, i32 show){
-  (void)hwnd;(void)verb;(void)show; if(!file) return 2;
+  (void)hwnd;(void)show; if(!file) return 2;
+  if(verb && (!stricmp(verb,"taskbarpin") || !stricmp(verb,"taskbarunpin"))) return wm_pin(file,!stricmp(verb,"taskbarpin"))? 33 : 5;       /* what installers used to pin themselves with */
   char cmd[600]; unsigned n=0; for(const char *p=file;*p&&n<290;) cmd[n++]=*p++;                    /* the command line is "file params" */
   if(params&&*params){ cmd[n++]=' '; for(const char *p=params;*p&&n<598;) cmd[n++]=*p++; } cmd[n]=0;
   if(!(params&&*params) && shell_open(file)>=0) return 33;
@@ -267,7 +268,9 @@ static void WINAPI k_OutputDebugStringA(const char *s){ kdbg("%s",s); }   /* (fo
 static DWORD WINAPI k_GetModuleFileNameA(HANDLE m, char *b, DWORD n){
   const char *fake=win32_fake_name(m);
   if(fake){ char t[80]; int l=ksnprintf(t,sizeof t,"C:\\Windows\\System32\\%s.dll",fake); u32 i=0; for(;i<(u32)l && i+1<n;i++) b[i]=t[i]; if(n) b[i]=0; return i; }
-  const char *mp=dll_modpath(m); char t[2100]; fs_winpath(mp? mp : (cur->exe[0]? cur->exe : g_cmdline),t,sizeof t); u32 i=0; for(;t[i]&&i+1<n;i++) b[i]=t[i]; if(n) b[i]=0; return i; }
+  const char *mp=dll_modpath(m); char t[2100]; int nl=(int)strlen(cur->name);
+  if(mp || cur->exe[0]) fs_winpath(mp? mp : cur->exe,t,sizeof t); else ksnprintf(t,sizeof t,"C:\\Windows\\System32\\%s%s",cur->name,nl>4 && !stricmp(cur->name+nl-4,".exe")? "" : ".exe");      /* a built-in program: where Windows has its own (shell_run starts it from there) */
+  u32 i=0; for(;t[i]&&i+1<n;i++) b[i]=t[i]; if(n) b[i]=0; return i; }
 static BOOL WINAPI k_SetConsoleCtrlHandler(LPVOID h, BOOL a){ (void)h;(void)a; return 1; }
 static BOOL WINAPI k_GetConsoleMode(HANDLE h, DWORD *m){ (void)h; if(m) *m=7; return 1; }
 static BOOL WINAPI k_SetConsoleMode(HANDLE h, DWORD m){ (void)h;(void)m; return 1; }
@@ -554,6 +557,7 @@ static const struct export *tab(int t, unsigned *n){
     case 25: { extern const struct export wasapi_exports[]; extern const unsigned wasapi_nexports; *n=wasapi_nexports; return wasapi_exports; }   /* avrt (wasapi.cpp) */                   /* musl math (crtfloat.c) before the simple versions in crtmath.c */
     case 26: *n=wifi_nexports; return wifi_exports;                     /* WillowsWifiScan (wifi.c) */
     case 27: *n=install_nexports; return install_exports;               /* WillowsInstallStart (install.c) */
+    case 28: { extern const struct export shellapi_exports[]; extern const unsigned shellapi_nexports; *n=shellapi_nexports; return shellapi_exports; }   /* (shellapi.cpp) */
     case 1: *n=sizeof exports/sizeof *exports; return exports;
     case 2: *n=fs_nexports; return fs_exports;
     case 3: *n=net_nexports; return net_exports;
@@ -571,8 +575,8 @@ static const struct export *tab(int t, unsigned *n){
     default: *n=inet_nexports; return inet_exports;
   }
 }
-static const signed char tab_order[28]={0,24,25,22,16,17,19,20,18,21,23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,26,27};   /* lookup order: first match wins */
-#define FOR_ALL(e) for(int _o=0,_t;_o<28 &&(_t=tab_order[_o],1);_o++) for(unsigned _n, _i=(tab(_t,&_n),0); _i<_n; _i++) for(const struct export *e=tab(_t,&_n)+_i; e; e=0)
+static const signed char tab_order[29]={0,24,25,22,16,17,19,20,18,21,23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,26,27,28};   /* lookup order: first match wins */
+#define FOR_ALL(e) for(int _o=0,_t;_o<29 &&(_t=tab_order[_o],1);_o++) for(unsigned _n, _i=(tab(_t,&_n),0); _i<_n; _i++) for(const struct export *e=tab(_t,&_n)+_i; e; e=0)
 static void *resolve_exact(const char *dll, const char *name){
   FOR_ALL(e) if(dll_eq(dll,e->dll) && strcmp(name,e->name)==0) return e->fn;
   return NULL;

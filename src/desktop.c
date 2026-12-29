@@ -7,13 +7,13 @@ static int WINAPI fmt_(char *b, u32 n, const char *f, ...){ margs ap; __builtin_
 #define ICON_W 96
 #define ICON_H 104
 #define MAXI 120
-struct dicon { char name[64]; char path[FS_PATH+1]; u8 isdir; };
+struct dicon { char name[64]; char path[FS_PATH+1]; u8 isdir; char icon[FS_PATH+4]; int icon_index; };      /* icon: the file its picture comes from (programs and shortcuts) */
 static struct dicon ic[MAXI]; static int nic, dsel=-1, dhov=-1, scan_gen=-1;
 static int desk_focus, ren, ren_idx, renlen, ren_fresh; static char renbuf[64];
-static int ctx, ctx_x, ctx_y, ctx_hover=-1, ctx_icon=-1, ctx_n; static const char *ctx_lab[6]; static int ctx_act[6];
+static int ctx, ctx_x, ctx_y, ctx_hover=-1, ctx_icon=-1, ctx_n; static const char *ctx_lab[8]; static int ctx_act[8]; static void (*ctx_cb)(int);      /* ctx_cb: the menu is not the desktop's own (desktop_menu) */
 static u32 click_t; static int click_i=-1;
-enum { A_NEWDIR=1, A_NEWTXT, A_TERM, A_REFRESH, A_OPEN, A_RENAME, A_DELETE };
-extern void wm_dirty(void); extern void wm_app_icon(int x,int y,int sz,const char *name); extern void wm_shadow(int x,int y,int w,int h);
+enum { A_NEWDIR=1, A_NEWTXT, A_TERM, A_REFRESH, A_OPEN, A_RENAME, A_DELETE, A_PIN };
+extern void wm_dirty(void); extern void wm_file_icon(int x,int y,int sz,const char *path,int index); extern void wm_shadow(int x,int y,int w,int h);
 extern void wm_panel(int x,int y,int w,int h,int r);
 /* "Delete ...?": a panel of the desktop's own. It cannot be a MessageBox: input is handled by whichever thread runs the window
    manager at that moment, and that must not wait for an answer. */
@@ -43,6 +43,9 @@ static void scan(void){
     struct ramfile *f=l[ord[i]]; struct dicon *d=&ic[nic]; const char *lf=fs_leaf(f); unsigned k=0;
     for(;lf[k]&&k<63;k++) d->name[k]=lf[k]; d->name[k]=0; d->isdir=f->isdir;
     k=0; const char *pre="/Desktop/"; for(;pre[k];k++) d->path[k]=pre[k]; for(unsigned j=0;lf[j]&&k<FS_PATH;j++) d->path[k++]=lf[j]; d->path[k]=0;
+    d->icon[0]=0; d->icon_index=0; static struct link sl;
+    if(!d->isdir && ends(d->name,".exe")) memcpy(d->icon,d->path,strlen(d->path)+1);
+    else if(!d->isdir && shell_is_link(d->name) && shell_link(d->path,&sl)){ memcpy(d->icon,sl.icon,sizeof d->icon); d->icon_index=sl.icon_index; }
     if(keep[0] && !stricmp(keep,d->name)) dsel=nic;
     nic++;
   }
@@ -53,9 +56,8 @@ static void icon_graphic(int x,int y,const struct dicon *d){
   if(d->isdir){
     gfx_round_rect(x+2,y+12,52,38,7,0xD9922A); gfx_round_rect(x+2,y+5,24,16,5,0xD9922A);
     gfx_round_rect(x+2,y+18,52,32,7,0xFFC857); gfx_rect_alpha(x+8,y+21,40,1,0xFFFFFF,90);
-  } else if(ends(d->name,".exe")){
-    wm_app_icon(x+4,y+4,48,d->name);
-  } else {
+  } else if(d->icon[0]){ wm_file_icon(x+4,y+4,48,d->icon,d->icon_index); }
+  else {
     gfx_round_rect(x+9,y+3,38,50,5,0xC9CED6); gfx_round_rect(x+10,y+4,36,48,4,0xF8F9FB);
     for(int k=0;k<4;k++) gfx_rect(x+16,y+11+k*6,24-(k==3?10:0),2,0xC3C9D2);
     const char *e=d->name; for(const char *p=d->name;*p;p++) if(*p=='.') e=p+1; char tag[6]; int n=0; for(;e[n]&&n<4&&e!=d->name;n++) tag[n]=(e[n]>='a'&&e[n]<='z')? e[n]-32 : e[n]; tag[n]=0;
@@ -77,7 +79,7 @@ void desktop_draw(void){
       ui_text(f,x+9,y+69+(20-ui_lineh(f))/2,renbuf+(renlen-shown),shown,0x111827); int cw=ui_width(f,renbuf+(renlen-shown),shown); gfx_rect(x+9+cw,y+72,1,14,0x2563EB);
       continue;
     }
-    char lab[70]; int n=(int)strlen(d->name); memcpy(lab,d->name,n+1);
+    char lab[70]; int n=(int)strlen(d->name); memcpy(lab,d->name,n+1); if(!d->isdir && shell_is_link(d->name)) lab[n-=4]=0;       /* (as on Windows, a shortcut's name has no .lnk) */
     int maxw=ICON_W-10; if(ui_width(f,lab,n)>maxw){ while(n>0 && ui_width(f,lab,n)+ui_width(f,"..",2)>maxw) n--; lab[n++]='.'; lab[n++]='.'; lab[n]=0; }
     int tw=ui_width(f,lab,n), tx=x+(ICON_W-tw)/2, ty=y+70;
     ui_text(f,tx+1,ty+1,lab,n,0x0A1226); ui_text(f,tx,ty,lab,n,0xFFFFFF);
@@ -103,6 +105,7 @@ static void do_action(int act){
     case A_NEWTXT: unique_name("New Text Document",".txt",p); if(p[0]){ struct ramfile *f=fs_create(p); if(f){ fs_flush(); scan(); for(int i=0;i<nic;i++){ char q[128]; snprintf_(q,sizeof q,"/Desktop/%s",ic[i].name); if(!stricmp(q,p)){ start_rename(i); break; } } } } break;
     case A_TERM: proc_spawn_cwd("terminal","terminal /Desktop","/Desktop"); break;
     case A_REFRESH: scan(); break;
+    case A_PIN: if(ctx_icon>=0 && ctx_icon<nic && !wm_pin(ic[ctx_icon].path,1)) tray_note("The dock has no room for more"); break;
     case A_OPEN: open_icon(ctx_icon>=0? ctx_icon : dsel); break;
     case A_RENAME: start_rename(ctx_icon>=0? ctx_icon : dsel); break;
     case A_DELETE: { int i=ctx_icon>=0? ctx_icon : dsel; if(i<0||i>=nic) break;
@@ -111,8 +114,8 @@ static void do_action(int act){
   wm_dirty();
 }
 static void ctx_setup(int icon){
-  ctx_icon=icon; ctx_n=0;
-  if(icon>=0){ ctx_lab[ctx_n]="Open"; ctx_act[ctx_n++]=A_OPEN; ctx_lab[ctx_n]="Rename"; ctx_act[ctx_n++]=A_RENAME; ctx_lab[ctx_n]=0; ctx_act[ctx_n++]=0; ctx_lab[ctx_n]="Delete"; ctx_act[ctx_n++]=A_DELETE; }
+  ctx_icon=icon; ctx_n=0; ctx_cb=0;
+  if(icon>=0){ ctx_lab[ctx_n]="Open"; ctx_act[ctx_n++]=A_OPEN; if(ends(ic[icon].name,".exe") || shell_is_link(ic[icon].name)){ ctx_lab[ctx_n]="Pin to the dock"; ctx_act[ctx_n++]=A_PIN; } ctx_lab[ctx_n]="Rename"; ctx_act[ctx_n++]=A_RENAME; ctx_lab[ctx_n]=0; ctx_act[ctx_n++]=0; ctx_lab[ctx_n]="Delete"; ctx_act[ctx_n++]=A_DELETE; }
   else { ctx_lab[ctx_n]="New folder"; ctx_act[ctx_n++]=A_NEWDIR; ctx_lab[ctx_n]="New text document"; ctx_act[ctx_n++]=A_NEWTXT; ctx_lab[ctx_n]=0; ctx_act[ctx_n++]=0;
          ctx_lab[ctx_n]="Open terminal here"; ctx_act[ctx_n++]=A_TERM; ctx_lab[ctx_n]="Refresh"; ctx_act[ctx_n++]=A_REFRESH; }
 }
@@ -139,9 +142,9 @@ static void ask_draw(void){
     if(i==0) gfx_round_rect(bx,by,96,34,8,ask_hover==0? 0xEF4444 : 0xDC2626); else gfx_round_rect_alpha(bx,by,96,34,8,0xFFFFFF,ask_hover==1? 60 : 36);
     ui_text(f,bx+48-ui_width(f,lab[i],l)/2,by+(34-ui_lineh(f))/2,lab[i],l,0xFFFFFF); }
 }
-void desktop_ctx_draw(void){
-  if(ask) ask_draw();
-  if(!ctx) return; int h=ctx_h(); wm_shadow(ctx_x,ctx_y,CW_,h);
+void desktop_ctx_draw(int over_dock){
+  if(ask && !over_dock) ask_draw();
+  if(!ctx || over_dock!=(ctx_cb!=0)) return; int h=ctx_h(); wm_shadow(ctx_x,ctx_y,CW_,h);
   wm_panel(ctx_x,ctx_y,CW_,h,12);                                     /* frosted glass, like the Start menu */
   const struct font *f=ui(FS_REGULAR,14); int y=ctx_y+6;
   for(int i=0;i<ctx_n;i++){
@@ -153,8 +156,12 @@ void desktop_ctx_draw(void){
 int desktop_ctx_click(int mx,int my){                               /* returns 1 if the click was consumed */
   if(ask){ int b=ask_btn(mx,my); if(b>=0) ask_answer(b==0); return 1; }
   if(!ctx) return 0; int it=ctx_item_at(mx,my); ctx=0; wm_dirty();
-  if(it>=0) do_action(ctx_act[it]);
+  if(it>=0){ if(ctx_cb) ctx_cb(ctx_act[it]); else do_action(ctx_act[it]); }
   return 1;
+}
+void desktop_menu(int x,int y,const char *const *lab,const int *act,int n,void (*cb)(int)){
+  if(ask) return; if(n>8) n=8; for(int i=0;i<n;i++){ ctx_lab[i]=lab[i]; ctx_act[i]=act[i]; } ctx_n=n; ctx_cb=cb; ctx_icon=-1;
+  int h=ctx_h(); ctx_x= x+CW_>(int)gfx_w-8? (int)gfx_w-CW_-8 : x; ctx_y= y+h>tb_top()? y-h : y; if(ctx_y<4) ctx_y=4; ctx=1; ctx_hover=-1; wm_dirty();
 }
 int desktop_ctx_open(void){ return ctx || ask; }
 void desktop_hover(int mx,int my){

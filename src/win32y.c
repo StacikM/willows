@@ -107,6 +107,13 @@ static const struct kf KF[] = {
   {"905E63B6-C1BF-494E-B29C-65B732D3D21A","C:\\Program Files",0x26}, {"7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E","C:\\Program Files (x86)",0x2A}, {"DFDF76A2-C82A-4D63-906A-5644AC457385","C:\\Public",-1},
   {"4BD8D571-6D19-48D3-BE97-422220080E43","C:\\Documents\\Music",0x0D}, {"33E28130-4E1E-4676-835A-98395C3BC3BB","C:\\Documents\\Pictures",0x27}, {"18989B1D-99B5-455B-841C-AB7C74E4DDFC","C:\\Documents\\Videos",0x0E},
   {"ED4824AF-DCE4-45A8-81E2-FC7965083634","C:\\Public\\Documents",0x2E},
+  /* the Start menu (launch.inc shows what is in the Programs folders) and the desktop; there is one user, so everybody's desktop is the user's */
+  {"A77F5D77-2E2B-44C3-A6A2-ABA601054A51",DIR_PROGRAMS,2}, {"0139D44E-6AFE-49F2-8690-3DAFCAE6FFB8",DIR_PROGRAMS_ALL,0x17}, {"C4AA340D-F20F-4863-AFEF-F87EF2E6BA25","C:\\Desktop",0x19},
+  {"625B53C3-AB48-4EC1-BA1F-A1EF4146FC19","C:\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu",0x0B}, {"A4115719-D62E-491D-AA7C-E74B8BE3B067","C:\\ProgramData\\Microsoft\\Windows\\Start Menu",0x16},
+  {"B97D20BB-F46A-4C97-BA10-5E3608430854",DIR_PROGRAMS "\\Startup",7}, {"82A5EA35-D9CD-47C5-9629-E15D2F714E6E",DIR_PROGRAMS_ALL "\\Startup",0x18},
+  {"8983036C-27C0-404B-8F08-102D10DCFD74","C:\\AppData\\Roaming\\Microsoft\\Windows\\SendTo",9}, {"52A4F021-7B75-48A9-9F6B-4B87A210BC8F","C:\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch",-1},
+  {"9E3995AB-1F9C-4F13-B827-48B24B6C7174","C:\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned",-1},
+  {"BCB5256F-79F6-4CEE-B725-DC34E402FD46","C:\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\ImplicitAppShortcuts",-1},
 };
 static const char *kf_by_guid(const u8 *g){ u8 b[16]; for(unsigned i=0;i<sizeof KF/sizeof *KF;i++) if(guid_parse(KF[i].guid,b) && !memcmp(b,g,16)) return KF[i].path; return 0; }
 static const char *kf_by_csidl(int csidl){ csidl&=0xFF; if(csidl==0x00) csidl=0x10; if(csidl==0x1B||csidl==0x2B) return "C:\\Windows"; for(unsigned i=0;i<sizeof KF/sizeof *KF;i++) if(KF[i].csidl==csidl) return KF[i].path; return 0; }
@@ -510,6 +517,7 @@ static long WINAPI fd_ApplyProperties(struct fdlg *d, void *a, void *b, HANDLE c
 long com_create_builtin(const u8 *clsid, const u8 *iid, void **out){
   if(!out) return E_POINTER_; *out=0;
   int save=IS_CLSID_FILESAVE(clsid);
+  if(!save && !IS_CLSID_FILEOPEN(clsid)){ extern long shellapi_create(const u8*, const u8*, void**); long r=shellapi_create(clsid,iid,out); if(r!=(long)0x80040154) return r; }      /* shortcuts, the taskbar (shellapi.cpp) */
   if(!save && !IS_CLSID_FILEOPEN(clsid)){ extern long wasapi_create(const u8*, const u8*, void**); return wasapi_create(clsid,iid,out); }   /* MMDeviceEnumerator (wasapi.cpp), or REGDB_E_CLASSNOTREG */
   if(!fdlg_vt[0]){
     void *v[32]={(void*)fd_QueryInterface,(void*)fd_AddRef,(void*)fd_Release,(void*)fd_Show,(void*)fd_SetFileTypes,(void*)fd_SetFileTypeIndex,(void*)fd_GetFileTypeIndex,

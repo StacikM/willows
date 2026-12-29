@@ -241,7 +241,24 @@ int vol_list(u32 id, const struct vnode *dir, void *ctx, void (*each)(void *ctx,
 void *fat_open(int disk, u64 base, u64 total, struct vnode *root); void fat_close(void *v); void fat_label(void *v, char *out, u64 max); int fat_read(void *v, const struct vnode *f, u64 pos, void *buf, u64 n);
 int fat_list(void *v, const struct vnode *dir, void *ctx, void (*each)(void *ctx, const char *name, int dir, u64 size, u64 filetime, const struct vnode *node));
 void tray_note(const char *text);                                         /* a short message above the dock */
-u32 *png_file(const char *path, int *w, int *h);                          /* png.c: icons */
+u32 *png_file(const char *path, int *w, int *h); u32 *png_mem(const u8 *p, u32 n, int *w, int *h);       /* png.c: icons */
+/* shell.rs: shortcuts (.lnk) and the icons in programs and .ico files. struct lnk is a shortcut as it is in the file (keep it like Lnk there).
+   lnk_read: 1 ok; lnk_write: the size, 0 does not fit; icon_in_file: a picture inside data (index as ExtractIcon counts, want: its size
+   in pixels), 0 none; icon_group_best: the RT_ICON for an RT_GROUP_ICON; icon_decode: 0xAARRGGBB, returns width | height<<16, 0 for PNGs */
+struct lnk { u16 target[260], args[1040], dir[260], icon[260], note[260]; i32 icon_index; u32 show, hotkey; };
+int lnk_read(const u8 *data, u64 n, struct lnk *out); u64 lnk_write(const struct lnk *l, u8 *out, u64 cap);
+const u8 *icon_in_file(const u8 *data, u64 n, i32 index, u32 want, u32 *size); u32 icon_count(const u8 *data, u64 n);
+u32 icon_group_best(const u8 *data, u64 n, u32 want); u32 icon_decode(const u8 *data, u64 n, u32 *out, u32 cap);
+/* shell.c: a shortcut file as the desktop, the Start menu and the dock use it. icon: the file its icon comes from (never empty) */
+struct link { char file[FS_PATH+4], name[64], target[FS_PATH+4], args[512], dir[FS_PATH+4], icon[FS_PATH+4]; int icon_index; };
+int shell_link(const char *path, struct link *l); int shell_link_write(const char *path, const struct link *l); int shell_is_link(const char *name);
+int shell_run(const char *target, const char *args, const char *dir); const void *app_data(const char *name, u64 *size);
+#define DIR_PROGRAMS "C:\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs"
+#define DIR_PROGRAMS_ALL "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs"
+#define DIR_PINS "C:\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"
+/* wm.c for shellapi.cpp (ITaskbarList) and the shell: 0 when hwnd is not a window */
+int wm_tab(u64 hwnd, int show); int wm_progress(u64 hwnd, int state, u64 done, u64 total); int wm_overlay(u64 hwnd, u64 icon); int wm_activate(u64 hwnd);
+int wm_pin(const char *path, int on);                                     /* a program or shortcut stays in the dock (on=0: no longer) */
 /* data is 0 while the contents are only on the disk (sector "disk", fs.c): never use it without fs_load, or fs_data for a pointer that is kept */
 int fs_load(struct ramfile *f); u8 *fs_data(struct ramfile *f); void fs_prepare(struct ramfile *f, int whole); void fs_hprepare(u64 h, int whole); const void *fs_owner(const void *data); void fs_proc_exit(int pid);   /* part, pshift, parts: which pieces of the copy on the disk are out of date (fs.c) */   /* mtime: FILETIME of the last change (0 = unchanged since boot) */
 u64 fs_mtime(const struct ramfile *f);           /* the time programs see as the file's creation/access/write time */   /* heapd: data came from heap_alloc (can be freed/replaced) */   /* name = full path below C:\ */
@@ -327,7 +344,9 @@ void random_bytes(void *buf, u32 n); extern const char *tls_last_error;
 extern const struct export inet_exports[]; extern const unsigned inet_nexports;
 struct ramfile *fs_open_write(const char *name); int fs_append(struct ramfile *f, const void *d, u64 n); void fs_commit(struct ramfile *f);
 /* desktop.c: icons, selection, context menus on the desktop */
-void desktop_draw(void); void desktop_ctx_draw(void); int desktop_ctx_click(int mx,int my); int desktop_ctx_open(void);
+/* desktop_menu: the same menu for the dock and the Start menu, opening upwards where there is no room; cb gets the act of the line chosen (lab 0: a separator) */
+void desktop_menu(int x, int y, const char *const *lab, const int *act, int n, void (*cb)(int));
+void desktop_draw(void); void desktop_ctx_draw(int over_dock); int desktop_ctx_click(int mx,int my); int desktop_ctx_open(void);
 void desktop_hover(int mx,int my); void desktop_click(int mx,int my); void desktop_rclick(int mx,int my);
 void desktop_defocus(void); int desktop_has_focus(void); int desktop_key(int vk,int ch);
 void fs_flush(void); void fs_service(void);   /* fs_service: deferred save, called by the main loop */

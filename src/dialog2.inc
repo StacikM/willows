@@ -290,10 +290,6 @@ static u32 WINAPI w_GetDialogBaseUnits(void){ return (15u << 16) | 7u; }
 static u64 WINAPI w_GetNextDlgTabItem(u64 dlg, u64 from, i32 prev){ struct wnd *f = get(from); struct wnd *n = dlg_next_tab(dlg, f && f->kind == K_CTRL ? f : 0, prev ? -1 : 1); return n ? hof(n) : 0; }
 static u64 WINAPI w_GetNextDlgGroupItem(u64 dlg, u64 from, i32 prev){ return w_GetNextDlgTabItem(dlg, from, prev); }
 static i32 WINAPI w_MessageBeep(u32 t){ (void)t; return 1; }
-static u64 WINAPI w_LoadIconA(u64 inst, const char *name){ (void)inst; (void)name; return 0x7777; }
-static u64 WINAPI w_LoadImageA(u64 inst, const char *name, u32 type, i32 cx, i32 cy, u32 fl){ (void)inst; (void)name; (void)type; (void)cx; (void)cy; (void)fl; return 0x7778; }
-static i32 WINAPI w_DestroyIcon(u64 h){ (void)h; return 1; }
-static i32 WINAPI w_DrawIconEx(u64 dc, i32 x, i32 y, u64 icon, i32 cx, i32 cy, u32 step, u64 br, u32 fl){ (void)dc; (void)x; (void)y; (void)icon; (void)cx; (void)cy; (void)step; (void)br; (void)fl; return 1; }
 
 /* ---- wide-string window functions (strings are narrowed; windows are ASCII internally) ---- */
 static u64 WINAPI w_RegisterClassW(const u8 *wcw){
@@ -332,7 +328,7 @@ static i64 WINAPI w_DispatchMessageW(const u8 *msg){ return w_DispatchMessageA(m
   U(DialogBoxParamA), U(DialogBoxParamW), U(DialogBoxIndirectParamA), U(DialogBoxIndirectParamW), U(CreateDialogParamA), U(CreateDialogParamW), U(CreateDialogIndirectParamA), U(CreateDialogIndirectParamW), \
   U(EndDialog), U(GetDlgItem), U(GetDlgCtrlID), U(SetDlgItemTextA), U(SetDlgItemTextW), U(GetDlgItemTextA), U(GetDlgItemTextW), U(SetDlgItemInt), U(GetDlgItemInt), U(SendDlgItemMessageA), \
   {"user32","SendDlgItemMessageW",w_SendDlgItemMessageA}, U(CheckDlgButton), U(IsDlgButtonChecked), U(CheckRadioButton), U(EnableWindow), U(IsWindowEnabled), U(IsDialogMessageA), {"user32","IsDialogMessageW",w_IsDialogMessageA}, \
-  U(DefDlgProcA), {"user32","DefDlgProcW",w_DefDlgProcA}, U(MapDialogRect), U(GetDialogBaseUnits), U(GetNextDlgTabItem), U(GetNextDlgGroupItem), U(MessageBeep), U(LoadIconA), {"user32","LoadIconW",w_LoadIconA}, \
-  U(LoadImageA), {"user32","LoadImageW",w_LoadImageA}, U(DestroyIcon), U(DrawIconEx), U(LoadStringA), U(LoadStringW), \
+  U(DefDlgProcA), {"user32","DefDlgProcW",w_DefDlgProcA}, U(MapDialogRect), U(GetDialogBaseUnits), U(GetNextDlgTabItem), U(GetNextDlgGroupItem), U(MessageBeep), \
+  U(LoadStringA), U(LoadStringW), \
   {"kernel32","FindResourceA",k_FindResourceA}, {"kernel32","FindResourceW",k_FindResourceW}, {"kernel32","FindResourceExA",k_FindResourceExA}, {"kernel32","FindResourceExW",k_FindResourceExW}, {"kernel32","LoadResource",k_LoadResource}, {"kernel32","LockResource",k_LockResource}, {"kernel32","SizeofResource",k_SizeofResource}, \
   U(RegisterClassW), {"user32","RegisterClassExW",w_RegisterClassW}, U(GetClassInfoW), U(GetClassInfoExW), U(UnregisterClassW), U(GetClassInfoA), U(GetClassInfoExA), U(UnregisterClassA),U(CreateWindowExW), U(SetWindowTextW), U(GetWindowTextW), U(GetWindowTextLengthW), U(SendMessageW), U(PostMessageW), U(DefWindowProcW), U(PeekMessageW), U(GetMessageW), U(DispatchMessageW),

@@ -9,6 +9,7 @@
 //! - [`log`]: `kprint!`, `kprintln!` and `kdbg!`.
 //! - [`panic`]: the kernel's panic path (`kernel_panic` from C, CPU faults in the kernel, Rust's `panic!`).
 //! - [`parts`]: what is on a drive (partition tables, file systems), for the installer.
+//! - [`shell`]: reads shortcuts (`.lnk`) and the icons in programs and `.ico` files (untrusted files).
 //! - [`symbols`]: kernel function names for addresses (`C:\System\kernel.sym`).
 //! - [`wifi`]: reads the beacons Wi-Fi networks send (untrusted data from the air).
 //!
@@ -24,6 +25,7 @@ pub mod kernel;
 pub mod log;
 pub mod panic;
 pub mod parts;
+pub mod shell;
 pub mod symbols;
 pub mod wifi;
 

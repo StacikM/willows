@@ -12,8 +12,8 @@ enum { T_NONE=-1, T_PANEL=0, T_MUTE, T_VOL, T_BRIGHT, T_RESCAN, T_JOIN, T_FORGET
 static int tray_open, tray_drag, tray_hover, tray_scroll, tray_sel=-1, tray_save; static u32 tray_save_t, osd_t; static int osd_kind;
 static char tray_pw[64]; static int tray_pwn; static u32 tray_seq;
 static void pic_icon(int cx,int cy,int s,int i,u32 c); static int isin(int t); static void arc(int cx,int cy,int r,int a0,int a1,int thick16,u32 c);
-static int tray_w(void){ return 104+TRAY_ICONS+(battery.present? TRAY_BAT : 0); }
-static int in_tray(int mx,int my){ return my>=tb_y() && mx>=(int)gfx_w-12-tray_w(); }
+static int tray_w(void){ return 104+TRAY_ICONS+(battery.present? TRAY_BAT : 0)+ti_width(); }
+static int in_tray(int mx,int my){ return my>=tb_y() && mx>=(int)gfx_w-12-tray_w()+ti_width(); }     /* (programs' own icons, at the left, are notify.inc's) */
 
 /* the icons are drawn four times as large as they are shown (smooth, in wm.c): all sizes here in quarter pixels, 96 x 96 */
 static void wifi_draw(int w,int h,const char *k,u32 c,u32 off,int bars){  /* a fan of arcs; bars 0..3 are lit */
@@ -172,7 +172,7 @@ static void tray_service(void){
 }
 static void draw_tray(int by,int H){                                 /* the pill, then whatever is open above it */
   int tw=tray_w(), tx=(int)gfx_w-12-tw, cy=by+H/2;
-  gfx_shadow(tx,by,tw,H,18,22,90,6); panel(tx,by,tw,H,18,140); if(tray_open) gfx_round_rect_alpha(tx+5,by+5,tw-10,H-10,13,0xFFFFFF,26);
+  gfx_shadow(tx,by,tw,H,18,22,90,6); panel(tx,by,tw,H,18,140); if(tray_open) gfx_round_rect_alpha(tx+5,by+5,tw-10,H-10,13,0xFFFFFF,26); ti_draw(by,H); tx+=ti_width();
   int up=net_up();
   if(wifi_present() && (wifi_link() || wifi_ui.linked_len || !up)){ int s=-90, c; u8 nm[32]; if(wifi_status(nm,&c,&s)<=0) s= wifi_ui.linked_len? -50 : -90; wifi_icon(tx+24,cy-4,wifi_link() || wifi_ui.linked_len? wifi_bars(s) : 0,0xE5E7EB,0x64748B); }
   else smooth(tx+13,cy-12,24,24,"",up? 0xE5E7EB : 0x64748B,0,up,cable_draw);

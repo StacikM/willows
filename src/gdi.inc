@@ -61,7 +61,12 @@ static u64 WINAPI w_CreatePalette(const void *p){ (void)p; return go_new(GT_PALE
 static u64 WINAPI w_CreateBitmap(i32 w, i32 h, u32 planes, u32 bpp, const void *bits){
   (void)planes; (void)bpp; if(w <= 0 || h <= 0 || (u64)w * h > 16000000) return 0; u64 hh = go_new(GT_BITMAP); struct gobj *o = go_get(hh); if(!o) return 0;
   o->w = w; o->h = h; o->pix = heap_alloc((u64)w * h * 4); if(!o->pix){ o->used = 0; return 0; }
-  if(bits && bpp == 32) memcpy(o->pix, bits, (u64)w * h * 4); return hh;
+  if(!bits) memset(o->pix, 0, (u64)w * h * 4);
+  else if(bpp == 32) memcpy(o->pix, bits, (u64)w * h * 4);
+  else { int st = (int)((w * (i64)bpp + 15) / 16 * 2);                       /* top row first, rows of whole 16-bit words (the masks of icons: 1 bit, 1 = white) */
+    for(int y = 0; y < h; y++){ const u8 *r = (const u8 *)bits + (i64)y * st; u32 *d = o->pix + (u64)y * w;
+      for(int x = 0; x < w; x++) d[x] = bpp == 1 ? (r[x >> 3] >> (7 - (x & 7)) & 1 ? 0xFFFFFF : 0) : bpp == 24 ? ((u32)r[x * 3 + 2] << 16) | ((u32)r[x * 3 + 1] << 8) | r[x * 3] : 0; } }
+  return hh;
 }
 static u64 WINAPI w_CreateCompatibleBitmap(u64 dc, i32 w, i32 h){
   struct wnd *s = 0; if(dc >= DCBASE && dc < DCBASE + MAXW) s = &W[dc - DCBASE];
@@ -325,7 +330,6 @@ static u64 WINAPI w_GetKeyboardLayout(u32 t){ (void)t; return 0x04090409; }
 static u64 WINAPI w_GetForegroundWindow(void){ return top_visible(); }
 static i32 WINAPI w_SetForegroundWindow(u64 h){ if(get(h)){ restore_and_focus(h); } return 1; }
 static u64 WINAPI w_SetActiveWindow(u64 h){ u64 o = top_visible(); if(get(h)) restore_and_focus(h); return o; }
-static i32 WINAPI w_FlashWindow(u64 h, i32 inv){ (void)h; (void)inv; return 0; }
 static u64 WINAPI w_FindWindowA(const char *c, const char *t){ (void)c; (void)t; return 0; }
 static i32 WINAPI w_IsIconic(u64 h){ struct wnd *w = get(h); return w && w->minimized; }
 static i32 WINAPI w_IsZoomed(u64 h){ struct wnd *w = get(h); return w && w->maximized; }
@@ -459,7 +463,6 @@ static i32 WINAPI w_SystemParametersInfoW(u32 act, u32 p, void *pv, u32 fl){ (vo
 static i32 WINAPI w_SystemParametersInfoForDpi(u32 act, u32 p, void *pv, u32 fl, u32 dpi){ (void)fl; (void)dpi; return spi(act, p, pv, 1); }
 static i32 WINAPI w_SetScrollInfo(u64 h, i32 bar, const u32 *si, i32 redraw){ (void)h; (void)bar; (void)si; (void)redraw; return 0; }
 static i32 WINAPI w_GetScrollInfo(u64 h, i32 bar, u32 *si){ (void)h; (void)bar; (void)si; return 0; }
-static u64 WINAPI w_SetClassLongPtrA(u64 h, i32 i, u64 v){ (void)h; (void)i; (void)v; return 0; }
 extern int kobj_signaled(u64 h);
 int wm_has_msg(void);                                                   /* a message is queued for the calling thread (wm.c) */
 static u32 WINAPI w_MsgWaitForMultipleObjects(u32 n, const u64 *hs, i32 all, u32 ms, u32 mask){
@@ -508,19 +511,28 @@ static u64 WINAPI w_GetSystemMenu(u64 h, i32 revert){
 static i32 WINAPI w_SetMenuDefaultItem(u64 h, u32 k, u32 f){ (void)h; (void)k; (void)f; return 1; }
 static i32 WINAPI w_Menu0(void){ return 1; }
 static i32 WINAPI w_TrackPopupMenu(u64 mh_, u32 fl, i32 x, i32 y, i32 r, u64 hwnd, const void *rc){
-  (void)r; (void)rc; struct menu *m = menu_get(mh_); struct wnd *par = get(hwnd); if(!m || !par || m->n == 0) return 0;
+  (void)r; (void)rc; struct menu *m = menu_get(mh_); struct wnd *par = get(hwnd); if(!m || !par) return 0;
+  send(hwnd, 0x117, mh_, 0); if(!menu_get(mh_) || !get(hwnd) || m->n == 0) return 0;          /* WM_INITMENUPOPUP: programs fill the menu in now */
   int idx = -1; for(int i = 0; i < MAXW; i++) if(!W[i].used){ idx = i; break; } if(idx < 0) return 0;
-  int rh = ui_lineh(ui(FS_REGULAR, 13)) + 6; int wd = 120; const struct font *f = ui(FS_REGULAR, 13);
-  for(int i = 0; i < m->n; i++){ int tw = ui_width(f, m->it[i].text, (int)strlen(m->it[i].text)) + 40; if(tw > wd) wd = tw; }
-  int cx, cy; client_origin(par, &cx, &cy);
-  struct wnd *p = &W[idx]; memset(p, 0, sizeof *p); p->used = 1; p->owner = cur->pid; p->kind = K_CTRL; p->ctype = CT_LIST; p->proc = B_CTRL; p->style = WS_CHILD | WS_VISIBLE | 0x80000000u; p->parent = hwnd;
-  p->x = x - cx; p->y = y - cy; p->w = wd; p->h = m->n * rh + 4; p->id = 0xC0DD; p->visible = 1; p->seq = ++g_seq; p->check = (int)(m - menus);
-  struct lst *pl = lst_of(p); pl->sel = -1; for(int i = 0; i < m->n; i++){ char b[80]; int k = 0; if(m->it[i].flags & MF_CHECKED){ b[k++] = '*'; b[k++] = ' '; } const char *src = (m->it[i].flags & MF_SEPARATOR) ? "-------" : m->it[i].text; for(int q = 0; src[q] && k < 78; q++) b[k++] = src[q]; b[k] = 0; lst_insert(pl, -1, b); }
-  g_menu_result = 0; g_menu_done = 0; u64 ph = hof(p); set_focus(ph); dirty = 1;
-  while(!g_menu_done && get(ph)){ u8 msg[48]; if(!w_GetMessageA(msg, 0, 0, 0)){ cur->quit = 1; break; } w_TranslateMessage(msg); w_DispatchMessageA(msg); }
-  if(get(ph)) destroy(ph);
-  int id = (int)g_menu_result; if(id && !(fl & 0x100)) post(hwnd, WM_COMMAND, (u64)id, 0); return (fl & 0x100) ? id : (id != 0);
+  int rh = row_h(); int wd = 120; const struct font *f = ui(FS_REGULAR, 13);
+  for(int i = 0; i < m->n; i++){ int tw = ui_width(f, m->it[i].text, (int)strlen(m->it[i].text)) + 52; if(tw > wd) wd = tw; }
+  int hh = m->n * rh + 4, bottom = tb_y();
+  x -= fl & 8 ? wd : fl & 4 ? wd / 2 : 0; if(fl & 0x20) y -= hh; else if(fl & 0x10) y -= hh / 2; else if(y + hh > bottom) y = y - hh >= 0 ? y - hh : bottom - hh;      /* TPM_RIGHTALIGN, CENTERALIGN, BOTTOMALIGN, VCENTERALIGN; above the point when there is no room below */
+  if(y + hh > bottom) y = bottom - hh; if(x + wd > (int)gfx_w) x = (int)gfx_w - wd; if(x < 0) x = 0; if(y < 0) y = 0;
+  /* a window of its own, not a part of hwnd: a program with only an icon in the tray opens its menu from a window that is not shown */
+  struct wnd *p = &W[idx]; memset(p, 0, sizeof *p); p->used = 1; p->owner = cur->pid; p->tid = thread_cur_tid(); p->kind = K_CTRL; p->ctype = CT_LIST; p->proc = B_CTRL; p->style = WS_VISIBLE | 0x80000000u; p->exstyle = 0x80; p->ownerw = hwnd;
+  p->x = x; p->y = y; p->w = wd; p->h = hh; p->id = 0xC0DD; p->visible = 1; p->seq = ++g_seq; p->check = (int)(m - menus);
+  struct lst *pl = lst_of(p); pl->sel = -1; for(int i = 0; i < m->n; i++){ char b[80]; strip_amp(m->it[i].text, b, sizeof b); lst_insert(pl, -1, b); }
+  u64 ph = hof(p), before = g_focus; Z[nz++] = ph; g_menu_result = 0; g_menu_done = 0; g_menu_win = ph; set_focus(ph); dirty = 1;
+  while(get(ph)){ u8 msg[48]; if(!w_GetMessageA(msg, 0, 0, 0)){ cur->quit = 1; break; } w_TranslateMessage(msg); w_DispatchMessageA(msg); }
+  int left = get(ph) != 0 || g_focus == ph || !g_focus; if(get(ph)) destroy(ph);
+  if(g_menu_win != ph) return 0;                                             /* another menu was opened meanwhile: this one was closed without an answer */
+  g_menu_win = 0; int id = (int)g_menu_result, row = g_menu_row;
+  if(id && row < m->n && (m->it[row].flags & MF_POPUP)) return w_TrackPopupMenu(m->it[row].id, fl & 0x100, x + wd - 6, y + row * rh, 0, hwnd, 0);
+  if(left && get(before)) set_focus(before);
+  if(id && !(fl & 0x100)) post(hwnd, WM_COMMAND, (u64)id, 0); return (fl & 0x100) ? id : (id != 0);
 }
+static i32 WINAPI w_TrackPopupMenuEx(u64 m, u32 fl, i32 x, i32 y, u64 hwnd, const void *tp){ (void)tp; return w_TrackPopupMenu(m, fl, x, y, 0, hwnd, 0); }
 
 /* ---- monitors and system metrics ---- */
 static u64 WINAPI w_MonitorFromWindow(u64 h, u32 fl){ (void)h; (void)fl; return 0x1234; }
@@ -593,13 +605,13 @@ static i32 WINAPI w_GetUserObjectInformationW(u64 h, i32 idx, u32 *info, u32 len
   {"user32","GetClipboardFormatNameA",w_GetClipboardFormatNameA}, {"user32","GetClipboardFormatNameW",w_GetClipboardFormatNameW},{"user32","CreateCaret",w_CreateCaret}, \
   {"user32","DestroyCaret",w_Caret0}, {"user32","HideCaret",w_Caret0}, {"user32","ShowCaret",w_Caret0}, {"user32","SetCaretPos",w_Caret0}, {"user32","GetCaretBlinkTime",w_GetCaretBlinkTime}, {"user32","GetDoubleClickTime",w_GetDoubleClickTime}, \
   {"user32","GetMessageTime",w_GetMessageTime}, {"user32","GetKeyboardLayout",w_GetKeyboardLayout}, {"user32","GetForegroundWindow",w_GetForegroundWindow}, {"user32","SetForegroundWindow",w_SetForegroundWindow}, {"user32","SetActiveWindow",w_SetActiveWindow}, \
-  {"user32","FlashWindow",w_FlashWindow}, {"user32","FindWindowA",w_FindWindowA}, {"user32","IsIconic",w_IsIconic}, {"user32","IsZoomed",w_IsZoomed}, {"user32","GetKeyboardState",w_GetKeyboardState}, {"user32","SetKeyboardState",w_SetKeyboardState}, \
+  {"user32","FindWindowA",w_FindWindowA}, {"user32","IsIconic",w_IsIconic}, {"user32","IsZoomed",w_IsZoomed}, {"user32","GetKeyboardState",w_GetKeyboardState}, {"user32","SetKeyboardState",w_SetKeyboardState}, \
   {"user32","ToAsciiEx",w_ToAsciiEx}, {"user32","ToUnicodeEx",w_ToUnicodeEx}, \
   {"user32","MapVirtualKeyExW",w_MapVirtualKeyExW}, {"user32","MapVirtualKeyExA",w_MapVirtualKeyExW}, {"user32","MapVirtualKeyW",w_MapVirtualKeyW}, {"user32","MapVirtualKeyA",w_MapVirtualKeyW}, \
   {"user32","GetKeyboardLayoutList",w_GetKeyboardLayoutList}, {"user32","ToUnicode",w_ToUnicode}, {"user32","ScreenToClient",w_ScreenToClient}, {"user32","ClientToScreen",w_ClientToScreen}, {"user32","MapWindowPoints",w_MapWindowPoints}, {"user32","GetMessagePos",w_GetMessagePos},{"user32","GetMessageExtraInfo",w_GetMessageExtraInfo}, \
   {"user32","WindowFromPoint",w_WindowFromPoint}, {"user32","TrackMouseEvent",w_TrackMouseEvent}, {"user32","_TrackMouseEvent",w_TrackMouseEvent}, {"user32","GetWindowDC",w_GetWindowDC}, {"user32","GetWindow",w_GetWindow}, {"user32","RedrawWindow",w_RedrawWindow}, {"user32","SetWindowPos",w_SetWindowPos}, {"user32","GetWindowPlacement",w_GetWindowPlacement}, \
-  {"user32","SetWindowPlacement",w_SetWindowPlacement}, {"user32","SystemParametersInfoA",w_SystemParametersInfoA}, {"user32","SystemParametersInfoW",w_SystemParametersInfoW}, {"user32","SystemParametersInfoForDpi",w_SystemParametersInfoForDpi},{"user32","SetScrollInfo",w_SetScrollInfo}, {"user32","GetScrollInfo",w_GetScrollInfo}, {"user32","SetClassLongPtrA",w_SetClassLongPtrA}, \
+  {"user32","SetWindowPlacement",w_SetWindowPlacement}, {"user32","SystemParametersInfoA",w_SystemParametersInfoA}, {"user32","SystemParametersInfoW",w_SystemParametersInfoW}, {"user32","SystemParametersInfoForDpi",w_SystemParametersInfoForDpi},{"user32","SetScrollInfo",w_SetScrollInfo}, {"user32","GetScrollInfo",w_GetScrollInfo}, \
   {"user32","MsgWaitForMultipleObjects",w_MsgWaitForMultipleObjects}, {"user32","MsgWaitForMultipleObjectsEx",w_MsgWaitForMultipleObjectsEx}, {"user32","GetQueueStatus",w_GetQueueStatus}, {"comctl32","InitCommonControls",w_InitCommonControls}, {"comctl32","InitCommonControlsEx",w_InitCommonControls}, \
   {"user32","MessageBoxIndirectW",w_MessageBoxIndirectW}, {"user32","CreateMenu",w_CreateMenu}, {"user32","CreatePopupMenu",w_CreateMenu}, {"user32","DestroyMenu",w_DestroyMenu}, {"user32","AppendMenuA",w_AppendMenuA}, {"user32","AppendMenuW",w_AppendMenuW}, {"user32","InsertMenuA",w_InsertMenuA}, \
   {"user32","DeleteMenu",w_DeleteMenu}, {"user32","RemoveMenu",w_DeleteMenu}, {"user32","GetMenuItemCount",w_GetMenuItemCount}, {"user32","GetMenuItemID",w_GetMenuItemID}, {"user32","CheckMenuItem",w_CheckMenuItem}, \
-  {"user32","EnableMenuItem",w_EnableMenuItem}, {"user32","GetSubMenu",w_GetSubMenu}, {"user32","SetMenuDefaultItem",w_SetMenuDefaultItem}, {"user32","GetSystemMenu",w_GetSystemMenu}, {"user32","TrackPopupMenu",w_TrackPopupMenu},
+  {"user32","EnableMenuItem",w_EnableMenuItem}, {"user32","GetSubMenu",w_GetSubMenu}, {"user32","SetMenuDefaultItem",w_SetMenuDefaultItem}, {"user32","GetSystemMenu",w_GetSystemMenu}, {"user32","TrackPopupMenu",w_TrackPopupMenu}, {"user32","TrackPopupMenuEx",w_TrackPopupMenuEx},

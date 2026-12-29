@@ -15,6 +15,8 @@ void app_register(const char *name, const void *data, u64 size, int demo){
 int app_count(void){ return napps; }
 const char *app_name(int i){ return apps[i].name; }
 int app_is_demo(int i){ return apps[i].demo; }
+static int name_matches(const char *app, const char *want);
+const void *app_data(const char *name, u64 *size){ for(int i=0;i<napps;i++) if(name_matches(apps[i].name,name)){ *size=apps[i].size; return apps[i].data; } return 0; }     /* a built-in program's file */
 
 int procs_alive(void){ int n=0; for(int i=1;i<MAXPROC;i++) if(procs[i].used) n++; return n; }
 

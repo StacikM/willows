@@ -6,20 +6,8 @@
    The objects are C++ classes whose virtual functions (ms_abi) line up with the COM interfaces' vtables; they live in the program's
    heap, so they go when it exits. Methods with float arguments (volumes) ignore them: kernel code has no floating point; Firefox
    applies its volume to the samples itself. */
-#include "cxx.h"
+#include "com.h"
 
-#define COMCALL __attribute__((ms_abi))
-typedef long HRESULT;
-struct GUID { u32 a; u16 b, c; u8 d[8]; };
-static bool eq(const void *x, const GUID &g){ return x && !memcmp(x,&g,16); }
-#define S_OK 0
-#define S_FALSE 1
-#define E_NOINTERFACE ((HRESULT)0x80004002)
-#define E_POINTER ((HRESULT)0x80004003)
-#define E_NOTIMPL ((HRESULT)0x80004001)
-#define E_INVALIDARG ((HRESULT)0x80070057)
-#define E_OUTOFMEMORY ((HRESULT)0x8007000E)
-#define E_NOTFOUND ((HRESULT)0x80070490)
 #define AUDCLNT_E_NOT_INITIALIZED ((HRESULT)0x88890001)
 #define AUDCLNT_E_ALREADY_INITIALIZED ((HRESULT)0x88890002)
 #define AUDCLNT_E_NOT_STOPPED ((HRESULT)0x88890005)
@@ -29,12 +17,10 @@ static bool eq(const void *x, const GUID &g){ return x && !memcmp(x,&g,16); }
 #define AUDCLNT_E_EVENTHANDLE_NOT_SET ((HRESULT)0x88890014)
 
 static const GUID CLSID_MMDeviceEnumerator={0xBCDE0395,0xE52F,0x467C,{0x8E,0x3D,0xC4,0x57,0x92,0x91,0x69,0x2E}};
-static const GUID IID_IUnknown={0x00000000,0x0000,0x0000,{0xC0,0,0,0,0,0,0,0x46}};
 static const GUID IID_IMMDeviceEnumerator={0xA95664D2,0x9614,0x4F35,{0xA7,0x46,0xDE,0x8D,0xB6,0x36,0x17,0xE6}};
 static const GUID IID_IMMDevice={0xD666063F,0x1587,0x4E43,{0x81,0xF1,0xB9,0x48,0xE8,0x07,0x36,0x3F}};
 static const GUID IID_IMMDeviceCollection={0x0BD7A1BE,0x7A1A,0x44DB,{0x83,0x97,0xCC,0x53,0x92,0x38,0x7B,0x5E}};
 static const GUID IID_IMMEndpoint={0x1BE09788,0x6894,0x4089,{0x85,0x86,0x9A,0x2A,0x6C,0x26,0x5A,0xC5}};
-static const GUID IID_IPropertyStore={0x886D8EEB,0x8CF2,0x4446,{0x8D,0x02,0xCD,0xBA,0x1D,0xBD,0xCF,0x99}};
 static const GUID IID_IAudioClient={0x1CB9AD4C,0xDBFA,0x4C32,{0xB1,0x78,0xC2,0xF5,0x68,0xA7,0x03,0xB2}};
 static const GUID IID_IAudioClient2={0x726778CD,0xF60A,0x4EDA,{0x82,0xDE,0xE4,0x76,0x10,0xCD,0x78,0xAA}};
 static const GUID IID_IAudioClient3={0x7ED4EE07,0x8E67,0x4CD4,{0x8C,0x1A,0x2B,0x7A,0x59,0x87,0xAD,0x42}};
@@ -49,23 +35,9 @@ static const GUID PKEY_AudioEndpoint={0x1DA5D803,0xD492,0x4EDD,{0x8C,0x23,0xE0,0
 static const GUID KSDATAFORMAT_SUBTYPE_IEEE_FLOAT={0x00000003,0x0000,0x0010,{0x80,0x00,0x00,0xAA,0x00,0x38,0x9B,0x71}};
 
 static void *K(const char *dll, const char *fn){ return win32_resolve(dll,fn); }
-static void *task_alloc(u64 n){ return ((void *(COMCALL *)(u64))K("ole32","CoTaskMemAlloc"))(n); }
 static u16 *task_wstr(const char *s){ u64 n=strlen(s); u16 *w=(u16*)task_alloc((n+1)*2); if(w){ for(u64 i=0;i<=n;i++) w[i]=(u8)s[i]; } return w; }
 static const char *dev_name(void){ return hda_present()? "Speakers (High Definition Audio Device)" : "Speakers (Willows, no sound card)"; }
 #define DEVICE_ID "{0.0.0.00000000}.{57494c4c-4f57-5353-0000-000000000001}"
-
-/* objects in the program's heap: freed by Release, or with the program */
-template<class T> static T *make(){ void *p=heap_alloc_prog(sizeof(T)); if(!p) return nullptr; memset(p,0,sizeof(T)); return new(p) T(); }
-#define REFCOUNT(T) u32 refs=1; \
-  u32 COMCALL AddRef() override { return ++refs; } \
-  u32 COMCALL Release() override { u32 r=--refs; if(!r){ gone(); heap_free(this); } return r; }
-
-struct IUnk { virtual HRESULT COMCALL QueryInterface(const GUID *iid, void **out)=0; virtual u32 COMCALL AddRef()=0; virtual u32 COMCALL Release()=0; };
-template<class I> static HRESULT answer(I *self, const GUID *iid, void **out, const GUID &mine, const GUID *also=nullptr, const GUID *also2=nullptr){
-  if(!out) return E_POINTER;
-  if(eq(iid,IID_IUnknown) || eq(iid,mine) || (also && eq(iid,*also)) || (also2 && eq(iid,*also2))){ self->AddRef(); *out=self; return S_OK; }
-  *out=nullptr; return E_NOINTERFACE;
-}
 
 /* ---- the audio client and its services ---- */
 struct Stream {                                                      /* shared by the client and its helper thread; the thread frees it */

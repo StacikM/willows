@@ -220,9 +220,19 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
 
 ## Desktop and apps
 - The desktop is 1280x720 by default; the GRUB menu (Esc during the first 2 seconds) has one entry per resolution (`tools/patchres.py` patches the Multiboot header).
-- The taskbar is a floating dock: Start button, one button per window (with the program's icon), network and clock. The Start menu
-  lists the built-in programs, installed programs from `C:\System\shortcuts.cfg` (`Name|C:\path\program.exe` per line), "Get
-  LibreWolf" while it is not installed, and Restart / Shut down.
+- The taskbar is a floating dock: Start button, the pinned programs, one button per window, programs' tray icons, network and clock.
+  The Start menu lists the built-in programs, the installed ones, "Get LibreWolf" while it is not installed, and Restart / Shut down.
+- Programs get into them as on Windows (`src/launch.inc`, `src/notify.inc`, `src/shellapi.cpp`):
+  - Start menu: the shortcuts (`.lnk`, `.url`) in `AppData\Roaming\Microsoft\Windows\Start Menu\Programs`, the same folder in `ProgramData`, and the
+    folders in them, except `Startup`; also `C:\System\shortcuts.cfg` (`Name|C:\path\program.exe` per line, `getlibrewolf`). Installers save
+    shortcuts with `IShellLink` / `IPersistFile`.
+  - Dock: pinned programs are shortcuts in `...\Quick Launch\User Pinned\TaskBar`, made by a right click (dock, Start menu, desktop) or
+    `ShellExecute` with the verb `taskbarpin`. `ITaskbarList` 1 to 4: progress bar, a small picture on the button, hidden buttons; `FlashWindow`.
+    Not there: thumbnail buttons, a button per document, jump lists.
+  - Tray: `Shell_NotifyIcon` with tooltips, mouse messages and balloons, which appear above the clock.
+- Icons (`src/icons.inc`): `HICON`s are 0x70000 + 4 x their number. `file_icon` finds and keeps the icon of a program or `.ico` file; a window shows
+  what it was given (`WM_SETICON`, its class), then its program's icon, then one Willows draws. `src/rust/src/shell.rs` reads `.lnk` files and icon
+  resources, as both come from strangers.
 - The desktop shows the `Desktop` folder as icons, with a right-click menu (new folder, new text document, open terminal, rename,
   delete).
 - Built-in apps (all ordinary Windows programs in `apps/`): **Files** (file manager: path bar, search, list/grid views, sorting,
@@ -315,7 +325,8 @@ ES modules, Web Workers, canvas, media, iframes.
 
 ## Test programs
 `apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 46
-checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `nettest` checks HTTP, `dlltest`
+checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `shelltest` (MinGW-w64 too) checks shortcuts, icons, the
+tray and the taskbar: 23 checks; `shelltest gui` shows them all, to click on. `nettest` checks HTTP, `dlltest`
 the DLL loader, `jstest "1+2"` QuickJS.
 
 ## Languages in the kernel
