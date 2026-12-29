@@ -13,7 +13,9 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
   wait is over, so after every turn, and whenever something is woken, each waiting thread gets one look (a "sweep"). A sweep ends after
   10 ms, because threads that keep waking each other would make it endless, and the desktop (slot 0) gets the CPU at least
   every 20 ms, or twice as long as it last needed. `latencytest load` checks this.
-- Faults go through an IDT with a TSS; page faults and double faults use their own stack (IST1). CR0.WP is on.
+- Faults go through an IDT with a TSS; page faults and double faults use their own stack (IST1), and so do the
+  timer, keyboard and mouse interrupts (IST2): a page fault while the CPU pushes an interrupt's frame on a stack that has yet to grow
+  loses the interrupt, and the 8259 waits for its end forever. CR0.WP is on.
 - Stacks are reserved and committed lazily (`vmem_alloc_stack` / `vmem_grow_stack`). Read-only pages of a DLL are shared between the
   processes that load it, with copy-on-write (`pe_cow_fault`).
 - Most tables have a fixed size and are shared by all programs: 63 programs (`MAXPROC`), 2560 threads, 4096 file mappings, 1024 open
@@ -106,7 +108,7 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
 - Two Willows disks in one PC (an installed one and a stick): each has a number, 0 on a stick and a random one on an installed drive,
   in sector 2046 (`disk_info` in `src/disk.c`, with the build time and version) and in `/boot/grub/disk.cfg`, which GRUB passes to the
   kernel as `disk=...`. The kernel loads and saves files only on the disk with that number, so never on the one it was not started from.
-- The area is a header ("WLFS", format 3) and records in a row: a 512-byte record header (path, kind, size, sectors reserved), then
+- The area is a header ("WLFS", format 4; paths have up to 256 characters below `C:\`, as on Windows, and longer ones are refused) and records in a row: a 512-byte record header (path, kind, size, sectors reserved), then
   the data. A changed file is rewritten in place when it fits (records keep a quarter more room to grow), otherwise it gets a new record, and
   the old one becomes free space once the new one is complete; if the power goes in between, both are there and the higher sequence number
   (in the record header) wins. When the area is full to its end, records from the end move into gaps, then the spare room behind files
@@ -263,7 +265,7 @@ ES modules, Web Workers, canvas, media, iframes.
 - **System queries** (`src/nt.c`): `NtQuerySystemInformation`, `NtQueryInformationProcess/Token`, `NtQueryObject`, version queries.
 
 ## Test programs
-`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 35
+`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 39
 checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `nettest` checks HTTP, `dlltest`
 the DLL loader, `jstest "1+2"` QuickJS.
 

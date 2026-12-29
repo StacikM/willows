@@ -86,19 +86,19 @@ static DWORD WINAPI x_GetModuleFileNameW(HANDLE m, u16 *b, DWORD n){ char t[260]
 typedef DWORD (WINAPI *f_gcd)(DWORD,char*);
 static DWORD WINAPI x_GetCurrentDirectoryW(DWORD n, u16 *b){ char t[260]; f_gcd f=K32("GetCurrentDirectoryA"); if(!f) return 0; DWORD r=f(260,t); if(!r) return 0; if(r+1>n) return r+1; a2w(t,b,(int)n); return r; }
 typedef BOOL (WINAPI *f_pa)(const char*);
-static BOOL WINAPI x_SetCurrentDirectoryW(const u16 *p){ char t[260]; w2a(p,t,260); f_pa f=K32("SetCurrentDirectoryA"); return f? f(t):0; }
-static BOOL WINAPI x_DeleteFileW(const u16 *p){ char t[260]; w2a(p,t,260); f_pa f=K32("DeleteFileA"); return f? f(t):0; }
+static BOOL WINAPI x_SetCurrentDirectoryW(const u16 *p){ char t[520]; w2a(p,t,520); f_pa f=K32("SetCurrentDirectoryA"); return f? f(t):0; }
+static BOOL WINAPI x_DeleteFileW(const u16 *p){ char t[520]; w2a(p,t,520); f_pa f=K32("DeleteFileA"); return f? f(t):0; }
 static int file_trace(void){ struct ramfile *f=fs_find("/System/apitrace.cfg"); return f && !f->isdir; }      /* log file calls while tracing */
-static DWORD WINAPI x_GetFileAttributesW(const u16 *p){ char t[260]; w2a(p,t,260); DWORD (WINAPI *f)(const char*)=K32("GetFileAttributesA"); DWORD r= f? f(t):(DWORD)-1;
+static DWORD WINAPI x_GetFileAttributesW(const u16 *p){ char t[520]; w2a(p,t,520); DWORD (WINAPI *f)(const char*)=K32("GetFileAttributesA"); DWORD r= f? f(t):(DWORD)-1;
   if(file_trace()) kdbg("  [file] GetFileAttributes(%s) = %x\n",t,r); return r; }
-static BOOL WINAPI x_CreateDirectoryW(const u16 *p, void *sa){ char t[260]; w2a(p,t,260); BOOL (WINAPI *f)(const char*,void*)=K32("CreateDirectoryA"); BOOL r= f? f(t,sa):0;
+static BOOL WINAPI x_CreateDirectoryW(const u16 *p, void *sa){ char t[520]; w2a(p,t,520); BOOL (WINAPI *f)(const char*,void*)=K32("CreateDirectoryA"); BOOL r= f? f(t,sa):0;
   if(file_trace()) kdbg("  [file] CreateDirectory(%s) = %d (error %u)\n",t,r,last_error); return r; }
 static HANDLE WINAPI x_CreateFileW(const u16 *p, DWORD a, DWORD sh, void *sa, DWORD cd, DWORD fl, HANDLE tm){
-  char t[260]; w2a(p,t,260); HANDLE (WINAPI *f)(const char*,DWORD,DWORD,void*,DWORD,DWORD,HANDLE)=K32("CreateFileA"); HANDLE r= f? f(t,a,sh,sa,cd,fl,tm) : (HANDLE)(i64)-1;
+  char t[520]; w2a(p,t,520); HANDLE (WINAPI *f)(const char*,DWORD,DWORD,void*,DWORD,DWORD,HANDLE)=K32("CreateFileA"); HANDLE r= f? f(t,a,sh,sa,cd,fl,tm) : (HANDLE)(i64)-1;
   if(file_trace()) kdbg("  [file] CreateFile(%s, access %x, share %x, disp %u, flags %x) = %p (error %u)\n",t,a,sh,cd,fl,(void*)r,last_error); return r;
 }
 static DWORD WINAPI x_GetFullPathNameW(const u16 *p, DWORD n, u16 *b, u16 **fp){
-  char t[260],o[300]; w2a(p,t,260); DWORD (WINAPI *f)(const char*,DWORD,char*,char**)=K32("GetFullPathNameA"); if(!f) return 0; char *leaf=0; DWORD r=f(t,300,o,&leaf);
+  char t[520],o[300]; w2a(p,t,520); DWORD (WINAPI *f)(const char*,DWORD,char*,char**)=K32("GetFullPathNameA"); if(!f) return 0; char *leaf=0; DWORD r=f(t,300,o,&leaf);
   if(!r||r+1>n) return r? r+1 : 0; a2w(o,b,(int)n); if(fp) *fp= leaf? b+(leaf-o) : 0; return r;
 }
 static void ensure_temp(void){ if(!fs_isdir("C:\\Temp")) fs_mkdir("C:\\Temp"); }
@@ -387,8 +387,8 @@ static BOOL WINAPI x_SetFileAttributesA(const char *p, DWORD a){ (void)p;(void)a
 static BOOL WINAPI x_SetFileAttributesW(const u16 *p, DWORD a){ (void)p;(void)a; return 1; }
 static BOOL WINAPI x_SetFileTime(HANDLE h, const u64 *c, const u64 *a, const u64 *w){ (void)c;(void)a; struct ramfile *f=fs_handle_file(h); if(f && w && *w) f->mtime=*w; return 1; }   /* the write time is kept */
 static BOOL WINAPI x_GetFileTime(HANDLE h, u64 *c, u64 *a, u64 *w){ struct ramfile *f=fs_handle_file(h); if(!f){ last_error=6; return 0; } u64 t=fs_mtime(f); if(c) *c=t; if(a) *a=t; if(w) *w=t; return 1; }
-static BOOL WINAPI x_MoveFileW(const u16 *a, const u16 *b){ char x[260],y[260]; w2a(a,x,260); w2a(b,y,260); BOOL (WINAPI *f)(const char*,const char*)=K32("MoveFileA"); return f? f(x,y):0; }
-static BOOL WINAPI x_MoveFileExW(const u16 *a, const u16 *b, DWORD fl){ char x[260],y[260]; w2a(a,x,260); if(b) w2a(b,y,260); BOOL (WINAPI *f)(const char*,const char*,DWORD)=K32("MoveFileExA"); return f? f(x,b? y : 0,fl) : 0; }
+static BOOL WINAPI x_MoveFileW(const u16 *a, const u16 *b){ char x[520],y[520]; w2a(a,x,520); w2a(b,y,520); BOOL (WINAPI *f)(const char*,const char*)=K32("MoveFileA"); return f? f(x,y):0; }
+static BOOL WINAPI x_MoveFileExW(const u16 *a, const u16 *b, DWORD fl){ char x[520],y[520]; w2a(a,x,520); if(b) w2a(b,y,520); BOOL (WINAPI *f)(const char*,const char*,DWORD)=K32("MoveFileExA"); return f? f(x,b? y : 0,fl) : 0; }
 static BOOL WINAPI x_ReplaceFileW(const u16 *dst, const u16 *src, const u16 *backup, DWORD fl, void *e, void *r){ (void)backup;(void)fl;(void)e;(void)r; return x_MoveFileExW(src,dst,1); }
 /* NtReadFile / NtWriteFile: Rust's standard library does all synchronous file I/O through these (std::fs::File::read/write), so every
    Rust component in a program (Firefox's key-value stores, ...) failed to write a file without them. IO_STATUS_BLOCK = {status, bytes}.
@@ -419,17 +419,17 @@ static u32 WINAPI x_NtWriteFile(HANDLE h, HANDLE ev, void *apc, void *actx, u64 
    from C:\Temp into place with CopyFileExW. Flag 1 = COPY_FILE_FAIL_IF_EXISTS. */
 static BOOL WINAPI x_CopyFileExA(const char *a, const char *b, void *prog, void *data, BOOL *cancel, DWORD fl){ (void)prog;(void)data;(void)cancel;
   BOOL (WINAPI *f)(const char*,const char*,BOOL)=K32("CopyFileA"); return f? f(a,b,(fl&1)!=0) : 0; }
-static BOOL WINAPI x_CopyFileExW(const u16 *a, const u16 *b, void *prog, void *data, BOOL *cancel, DWORD fl){ char x[260],y[260]; w2a(a,x,260); w2a(b,y,260); return x_CopyFileExA(x,y,prog,data,cancel,fl); }
+static BOOL WINAPI x_CopyFileExW(const u16 *a, const u16 *b, void *prog, void *data, BOOL *cancel, DWORD fl){ char x[520],y[520]; w2a(a,x,520); w2a(b,y,520); return x_CopyFileExA(x,y,prog,data,cancel,fl); }
 static BOOL WINAPI x_MoveFileWithProgressA(const char *a, const char *b, void *prog, void *data, DWORD fl){ (void)prog;(void)data;
   BOOL (WINAPI *f)(const char*,const char*,DWORD)=K32("MoveFileExA"); return f? f(a,b,fl) : 0; }
-static BOOL WINAPI x_MoveFileWithProgressW(const u16 *a, const u16 *b, void *prog, void *data, DWORD fl){ char x[260],y[260]; w2a(a,x,260); if(b) w2a(b,y,260); return x_MoveFileWithProgressA(x,b? y : 0,prog,data,fl); }
+static BOOL WINAPI x_MoveFileWithProgressW(const u16 *a, const u16 *b, void *prog, void *data, DWORD fl){ char x[520],y[520]; w2a(a,x,520); if(b) w2a(b,y,520); return x_MoveFileWithProgressA(x,b? y : 0,prog,data,fl); }
 /* GetLongPathName: there are no 8.3 short names, so the long name is the name itself - if the file exists */
 static DWORD WINAPI x_GetLongPathNameA(const char *s, char *o, DWORD n){
   if(!s){ last_error=87; return 0; } if(!fs_find(s) && !fs_isdir(s)){ last_error=2; return 0; }
   DWORD l=(DWORD)strlen(s); if(!o || n<=l) return l+1; if(o!=s) memmove(o,s,l+1); return l;
 }
 static DWORD WINAPI x_GetLongPathNameW(const u16 *s, u16 *o, DWORD n){
-  if(!s){ last_error=87; return 0; } char t[260]; w2a(s,t,260); if(!fs_find(t) && !fs_isdir(t)){ last_error=2; return 0; }
+  if(!s){ last_error=87; return 0; } char t[520]; w2a(s,t,520); if(!fs_find(t) && !fs_isdir(t)){ last_error=2; return 0; }
   DWORD l=0; while(s[l]) l++; if(!o || n<=l) return l+1; if(o!=s) memmove(o,s,(l+1)*2); return l;
 }
 /* RegisterWaitForSingleObject: a waiter thread calls back when the object is signaled (or the timeout passes), once with
@@ -462,7 +462,7 @@ static BOOL WINAPI x_UnregisterWaitEx(HANDLE h, HANDLE ev){
   return 1;
 }
 static BOOL WINAPI x_UnregisterWait(HANDLE h){ return x_UnregisterWaitEx(h,0); }
-static BOOL WINAPI x_CopyFileW(const u16 *a, const u16 *b, BOOL fail){ char x[260],y[260]; w2a(a,x,260); w2a(b,y,260); BOOL (WINAPI *f)(const char*,const char*,BOOL)=K32("CopyFileA"); return f? f(x,y,fail):0; }
+static BOOL WINAPI x_CopyFileW(const u16 *a, const u16 *b, BOOL fail){ char x[520],y[520]; w2a(a,x,520); w2a(b,y,520); BOOL (WINAPI *f)(const char*,const char*,BOOL)=K32("CopyFileA"); return f? f(x,y,fail):0; }
 /* file times: one stored time per file (its last change, see fs_mtime), reported as creation, access and write time */
 static void fill_times(u8 *p, const struct ramfile *f){ u64 t=fs_mtime(f); memcpy(p,&t,8); memcpy(p+8,&t,8); memcpy(p+16,&t,8); }
 /* WIN32_FILE_ATTRIBUTE_DATA: attributes, 3 FILETIMEs, size high, size low */
@@ -471,7 +471,7 @@ static BOOL WINAPI x_GetFileAttributesExA(const char *p, u32 lvl, u8 *out){
   if(!f){ last_error=2; return 0; }
   memset(out,0,36); *(DWORD*)out= f->isdir? 0x10 : 0x80; fill_times(out+4,f); if(!f->isdir){ *(DWORD*)(out+28)=(DWORD)(f->size>>32); *(DWORD*)(out+32)=(DWORD)f->size; } return 1;
 }
-static BOOL WINAPI x_GetFileAttributesExW(const u16 *p, u32 lvl, void *out){ char t[260]; w2a(p,t,260); return x_GetFileAttributesExA(t,lvl,out); }
+static BOOL WINAPI x_GetFileAttributesExW(const u16 *p, u32 lvl, void *out){ char t[520]; w2a(p,t,520); return x_GetFileAttributesExA(t,lvl,out); }
 /* BY_HANDLE_FILE_INFORMATION: attributes, 3 FILETIMEs, volume serial, size high/low, links, index high/low */
 static BOOL WINAPI x_GetFileInformationByHandle(HANDLE h, u8 *i){
   memset(i,0,52); struct ramfile *f=fs_handle_file(h);
@@ -486,8 +486,8 @@ static BOOL WINAPI x_GetVolumeInformationW(const u16 *r, u16 *vn, DWORD vl, DWOR
 static DWORD WINAPI x_GetLogicalDriveStringsA(DWORD n, char *b){ if(n<5) return 5; memcpy(b,"C:\\\0\0",5); return 4; }
 static BOOL WINAPI x_GetVolumePathNameA(const char *p, char *b, DWORD n){ (void)p; if(n<4) return 0; strcpy_(b,"C:\\"); return 1; }
 static BOOL WINAPI x_GetVolumePathNameW(const u16 *p, u16 *b, DWORD n){ (void)p; if(n<4) return 0; a2w("C:\\",b,(int)n); return 1; }
-static BOOL WINAPI x_RemoveDirectoryW(const u16 *p){ char t[260]; w2a(p,t,260); BOOL (WINAPI *f)(const char*)=K32("RemoveDirectoryA"); return f? f(t) : 0; }
-static DWORD WINAPI x_GetTempFileNameW(const u16 *dir, const u16 *pre, u32 u, u16 *out){ static u32 seq=1; char d[200],p[8],t[260]; w2a(dir,d,200); w2a(pre,p,8); int l=(int)strlen(d); if(l&&d[l-1]=='\\') d[--l]=0; char *q=t; for(const char *z=d;*z;) *q++=*z++; *q++='\\'; for(const char *z=p;*z;) *q++=*z++; DWORD v=u? u : seq++; const char *hx="0123456789ABCDEF"; for(int i=12;i>=0;i-=4) *q++=hx[(v>>i)&15]; *q++='.'; *q++='t'; *q++='m'; *q++='p'; *q=0; a2w(t,out,260); return v; }
+static BOOL WINAPI x_RemoveDirectoryW(const u16 *p){ char t[520]; w2a(p,t,520); BOOL (WINAPI *f)(const char*)=K32("RemoveDirectoryA"); return f? f(t) : 0; }
+static DWORD WINAPI x_GetTempFileNameW(const u16 *dir, const u16 *pre, u32 u, u16 *out){ static u32 seq=1; char d[260],p[4],t[300]; w2a(dir,d,260); w2a(pre,p,4); int l=(int)strlen(d); if(l>246){ last_error=111; return 0; } if(l&&d[l-1]=='\\') d[--l]=0; char *q=t; for(const char *z=d;*z;) *q++=*z++; *q++='\\'; for(const char *z=p;*z;) *q++=*z++; DWORD v=u? u : seq++; const char *hx="0123456789ABCDEF"; for(int i=12;i>=0;i-=4) *q++=hx[(v>>i)&15]; *q++='.'; *q++='t'; *q++='m'; *q++='p'; *q=0; a2w(t,out,260); return v; }
 /* condition variables: cooperative scheduling, so a sleep is a yield */
 static BOOL WINAPI x_SetDefaultDllDirectories(DWORD f){ (void)f; return 1; }
 static u64 WINAPI x_SetThreadAffinityMask(HANDLE h, u64 m){ (void)h; return m; }
@@ -540,7 +540,7 @@ static HANDLE WINAPI x_failh(void){ last_error = 5; return 0; }
 struct __attribute__((packed)) fdw { DWORD attr; u64 ct, at, wt; DWORD hi, lo, r0, r1; u16 name[260]; u16 alt[14]; };
 _Static_assert(sizeof(struct fdw) == 592, "WIN32_FIND_DATAW is 592 bytes");
 static void fda_to_w(const u8 *a, struct fdw *w){ memset(w, 0, sizeof *w); w->attr = *(const DWORD *)a; w->ct = *(const u64 *)(a + 4); w->at = *(const u64 *)(a + 12); w->wt = *(const u64 *)(a + 20); w->hi = *(const DWORD *)(a + 28); w->lo = *(const DWORD *)(a + 32); a2w((const char *)(a + 44), w->name, 260); }
-static HANDLE WINAPI x_FindFirstFileW(const u16 *p, struct fdw *out){ char t[260]; w2a(p, t, 260); u8 a[320]; HANDLE (WINAPI *f)(const char *, void *) = K32("FindFirstFileA"); if(!f) return (HANDLE)(i64)-1; HANDLE h = f(t, a); if(h != (HANDLE)(i64)-1 && h) fda_to_w(a, out); return h; }
+static HANDLE WINAPI x_FindFirstFileW(const u16 *p, struct fdw *out){ char t[520]; w2a(p, t, 520); u8 a[320]; HANDLE (WINAPI *f)(const char *, void *) = K32("FindFirstFileA"); if(!f) return (HANDLE)(i64)-1; HANDLE h = f(t, a); if(h != (HANDLE)(i64)-1 && h) fda_to_w(a, out); return h; }
 static BOOL WINAPI x_FindNextFileW(HANDLE h, struct fdw *out){ u8 a[320]; BOOL (WINAPI *f)(HANDLE, void *) = K32("FindNextFileA"); if(!f) return 0; BOOL r = f(h, a); if(r) fda_to_w(a, out); return r; }
 static HANDLE WINAPI x_FindFirstFileExW(const u16 *p, u32 lvl, struct fdw *out, u32 op, void *flt, DWORD fl){ (void)lvl;(void)op;(void)flt;(void)fl; return x_FindFirstFileW(p, out); }
 static int WINAPI x_GetDateFormatW(u32 loc, DWORD fl, const struct systime *st, const u16 *fmt, u16 *out, int n){ (void)loc;(void)fl;(void)fmt; struct systime t; if(st) t = *st; else x_GetLocalTime(&t); char b[32]; int k = kvsnprintf_s(b, sizeof b, t.d); (void)k; char o[40]; int l = 0; { char x[12]; int m = t.d, q = 0; do x[q++] = (char)('0' + m % 10); while((m /= 10)); while(q) o[l++] = x[--q]; o[l++] = '/'; m = t.mo; q = 0; do x[q++] = (char)('0' + m % 10); while((m /= 10)); while(q) o[l++] = x[--q]; o[l++] = '/'; m = t.y; q = 0; do x[q++] = (char)('0' + m % 10); while((m /= 10)); while(q) o[l++] = x[--q]; } o[l] = 0; if(!n) return l + 1; a2w(o, out, n); return l + 1; }

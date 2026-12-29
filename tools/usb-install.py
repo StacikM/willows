@@ -33,7 +33,7 @@ def image_info(path):
         f.seek(DATA_LBA * 512); hdr = f.read(512)
     size = os.path.getsize(path)
     used = 0
-    if hdr[:4] == b"WLFS" and struct.unpack_from("<I", hdr, 4)[0] in (1, 2, 3):
+    if hdr[:4] == b"WLFS" and struct.unpack_from("<I", hdr, 4)[0] in (1, 2, 3, 4):
         used = struct.unpack_from("<I", hdr, 12)[0] * 512     # sectors in use, header included
     end = DATA_LBA * 512 + max(used, 512)                        # (an image with no saved files: still write the empty header sector)
     return min(end, size), used
@@ -48,7 +48,7 @@ def stick_files(img, target, to_file):
         return r.stdout
     mbr, hdr = sector(target, 0, sudo), sector(target, DATA_LBA, sudo)
     if len(mbr) < 512 or len(hdr) < 512 or mbr[0x1B8:] != sector(img, 0, [])[0x1B8:]: return None    # the disk ID and the partition table
-    if hdr[:4] != b"WLFS" or struct.unpack_from("<I", hdr, 4)[0] not in (1, 2, 3): return None
+    if hdr[:4] != b"WLFS" or struct.unpack_from("<I", hdr, 4)[0] not in (1, 2, 3, 4): return None
     return struct.unpack_from("<I", hdr, 12)[0] * 512
 
 # Test mode: USB_INSTALL_FAKE=file.json (lsblk -J output) replaces the real drive list, and nothing is ever written to a drive.

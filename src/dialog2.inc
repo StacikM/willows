@@ -62,7 +62,7 @@ static const u8 *res_walk(const struct resimg *ri, u32 rva, u32 rlen, u64 name, 
 static struct ramfile *mui_file(u64 hmod){
   const char *path = hmod && hmod < 0x7FF000000000ull && hmod != cur->imagebase ? dll_modpath(hmod) : cur->exe;
   if(!path || !*path) return 0;
-  static struct { char path[128]; int gen; struct ramfile *f; } cache[16]; static int next;
+  static struct { char path[FS_PATH]; int gen; struct ramfile *f; } cache[16]; static int next;
   for(int i = 0; i < 16; i++) if(cache[i].gen == fs_gen && !strcmp(cache[i].path, path)) return cache[i].f;
   char dir[128], leaf[96]; int n = (int)strlen(path), s = n; while(s > 0 && path[s - 1] != '/' && path[s - 1] != '\\') s--;
   if(s > 120 || n - s > 90) return 0;

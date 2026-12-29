@@ -194,7 +194,7 @@ static void tree_select(struct wnd *w, struct tree *t, int i, int notify){
   for(int p = i >= 0 ? t->it[i].parent : -1; p >= 0; p = t->it[p].parent) t->it[p].expanded = 1;
   dirty = 1;
   if(notify && w->parent){                                              /* WM_NOTIFY(TVN_SELCHANGED) with an NMTREEVIEW in kernel memory */
-    static u64 nm[16]; memset(nm, 0, sizeof nm); nm[0] = hof(w); nm[1] = w->id & 0xFFFF; ((i32*)nm)[4] = TVN_SELCHANGEDA; ((u32*)nm)[6] = 0;
+    static u64 nm[24]; memset(nm, 0, sizeof nm); nm[0] = hof(w); nm[1] = w->id & 0xFFFF; ((i32*)nm)[4] = TVN_SELCHANGEDA; ((u32*)nm)[6] = 0;
     /* NMTREEVIEWA: NMHDR(24) action(u32) itemOld{mask,hItem,...} itemNew{...} ptDrag */
     u8 *b = (u8*)nm; *(u32*)(b + 24) = 1; *(u32*)(b + 28 + 0) = 0;
     u8 *itn = b + 24 + 8 + 56;                                         /* itemNew starts after action(4+pad) and itemOld(56) */

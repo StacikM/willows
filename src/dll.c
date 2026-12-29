@@ -2,7 +2,7 @@
    Built-in DLLs (kernel32, user32, ...) stay built in; a DLL file is used for names the built-ins do not provide (msvcp140, app libraries, ...).
    Each process gets its own copy of a DLL (all processes share one address space, so every copy has its own base). */
 #include "kernel.h"
-struct mod { int used, owner, refs, inited; char key[40], path[128]; u64 base, entry; u32 exp_rva, exp_size, size;
+struct mod { int used, owner, refs, inited; char key[40], path[FS_PATH]; u64 base, entry; u32 exp_rva, exp_size, size;
   int tls_idx; u64 tls_start, tls_end, tls_cb; u32 tls_zero; };                   /* tls_idx: slot in ThreadLocalStoragePointer (0 = no TLS) */
 #define MAXMOD 1024                                              /* LibreWolf: 10 in each process */
 static struct mod mods[MAXMOD]; static int depth;
@@ -19,9 +19,9 @@ static struct ramfile *find_file(const char *name, int owner){
   int has_dir=0; for(const char *p=name;*p;p++) if(*p=='\\'||*p=='/') has_dir=1;
   if(has_dir){ struct ramfile *f=fs_find(name); if(f && !f->isdir && f->size>64) return f; }       /* LoadLibrary("C:\\full\\path\\x.dll") */
   if(owner>0 && owner<MAXPROC && procs[owner].exe[0]){                                              /* the program's own folder comes first, as on Windows */
-    char path[200]; unsigned k=1; path[0]='/'; for(const char *s=procs[owner].exe;*s&&k<150;) path[k++]=*s++; while(k>1 && path[k-1]!='/') k--;
+    char path[400]; unsigned k=1; path[0]='/'; for(const char *s=procs[owner].exe;*s&&k<FS_PATH;) path[k++]=*s++; while(k>1 && path[k-1]!='/') k--;
     const char *b=name; for(const char *p=name;*p;p++) if(*p=='\\'||*p=='/') b=p+1;
-    int ext=0; for(const char *s=b;*s&&k<190;s++){ path[k++]=*s; if(*s=='.') ext=1; } path[k]=0; if(!ext && k<190){ memcpy(path+k,".dll",5); }
+    int ext=0; for(const char *s=b;*s&&k<390;s++){ path[k++]=*s; if(*s=='.') ext=1; } path[k]=0; if(!ext && k<390){ memcpy(path+k,".dll",5); }
     struct ramfile *f=fs_find(path); if(f && !f->isdir && f->size>64) return f;
   }
   char base[100]; for(const char *p=name;*p;p++) if(*p=='\\'||*p=='/') name=p+1;
@@ -79,7 +79,7 @@ static struct mod *dll_load(const char *name, int owner){
   if(bad){ kdbg("  [dll] %s: load failed\n",f->name); return 0; }
   int slot=-1; for(int i=0;i<MAXMOD;i++) if(!mods[i].used){ slot=i; break; } if(slot<0) return 0;   /* only now: loading its imports may have used slots */
   m=&mods[slot]; memset(m,0,sizeof *m); m->used=1; m->owner=owner; m->refs=1; memcpy(m->key,key,sizeof m->key);
-  unsigned k=0; for(;f->name[k]&&k<127;k++) m->path[k]=f->name[k]; m->path[k]=0;
+  unsigned k=0; for(;f->name[k]&&k<FS_PATH-1;k++) m->path[k]=f->name[k]; m->path[k]=0;
   m->base=img.base; m->entry=img.entry; m->exp_rva=img.exp_rva; m->exp_size=img.exp_size; m->size=img.size;
   if(img.tls_end>img.tls_start || img.tls_index){                                  /* implicit TLS: give the DLL the next free slot of this process */
     int idx=1; for(int i=0;i<MAXMOD;i++) if(mods[i].used && mods[i].owner==owner && mods[i].tls_idx>=idx) idx=mods[i].tls_idx+1;

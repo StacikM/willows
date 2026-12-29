@@ -145,6 +145,47 @@ static void exception_checks(void){
   API(kernel32, RaiseException)(0xE0001234, 0, 0, 0); check("RaiseException reaches the handler and continues", raised == 1);
   check("RemoveVectoredExceptionHandler", API(kernel32, RemoveVectoredExceptionHandler)(h) != 0);
 }
+/* long paths: up to Windows' 259 characters, never cut short (LibreWolf's x.sqlite, x.sqlite-wal and x.sqlite-shm became one file when they were) */
+IMP(kernel32, HANDLE, CreateFileW, (const WCHAR*, DWORD, DWORD, void*, DWORD, DWORD, HANDLE))
+static int put_long(const char *p, const char *text){
+  WCHAR w[600]; int k = 0; for(const char *q = "\\\\?\\"; *q; q++) w[k++] = *q; for(; *p; p++) w[k++] = *p; w[k] = 0; DWORD n = 0;
+  HANDLE h = API(kernel32, CreateFileW)(w, 0x40000000, 0, 0, 2, 0, 0); if(h == (HANDLE)~0ull) return 0; int ok = API(kernel32, WriteFile)(h, text, (DWORD)strlen(text), &n, 0); API(kernel32, CloseHandle)(h); return ok; }
+static int has_text(const char *p, const char *text){
+  char b[32] = ""; DWORD n = 0; HANDLE h = API(kernel32, CreateFileA)(p, 0x80000000u, 0, 0, 3, 0, 0); if(h == (HANDLE)~0ull) return 0;
+  API(kernel32, ReadFile)(h, b, sizeof b - 1, &n, 0); API(kernel32, CloseHandle)(h); return n == strlen(text) && !strcmp(b, text); }
+static void path_checks(void){
+  char d[300] = "C:\\Temp", a[300], b[300], c[300]; API(kernel32, CreateDirectoryA)(d, 0); int made = 1;
+  static char part[81]; memset(part, 'p', 80);
+  for(int i = 0; i < 2; i++){ strcat(d, "\\"); strcat(d, part); made &= API(kernel32, CreateDirectoryA)(d, 0) || API(kernel32, GetLastError)() == 183; }
+  snprintf(a, sizeof a, "%s\\x.sqlite", d); snprintf(b, sizeof b, "%s\\x.sqlite-wal", d); snprintf(c, sizeof c, "%s\\x.sqlite-shm", d);
+  check("files with long paths that differ at the end stay apart", made && put_long(a, "database") && put_long(b, "journal") && put_long(c, "shared") && has_text(a, "database") && has_text(b, "journal") && has_text(c, "shared"));
+  WIN32_FIND_DATAA fd; char pat[300]; snprintf(pat, sizeof pat, "%s\\*-wal", d); HANDLE f = API(kernel32, FindFirstFileA)(pat, &fd); check("a folder with a long path can be listed", f != (HANDLE)~0ull && !strcmp(fd.name, "x.sqlite-wal"));
+  API(kernel32, DeleteFileA)(a); API(kernel32, DeleteFileA)(b); API(kernel32, DeleteFileA)(c);
+  int l = (int)strlen(d); d[l++] = '\\'; while(l < 259) d[l++] = 'z'; d[l] = 0; int most = put_long(d, "most") && has_text(d, "most"); API(kernel32, DeleteFileA)(d);
+  strcat(d, "z"); check("259 characters are accepted, 260 are refused", most && !put_long(d, "too long") && API(kernel32, GetFileAttributesA)(d) == 0xFFFFFFFF);
+  for(int i = 0; i < 2; i++){ *strrchr(d, '\\') = 0; API(kernel32, RemoveDirectoryA)(d); }
+}
+/* Stacks grow when they are touched, and an interrupt can come while the stack pointer is already in a part that has not been: it must
+   not get lost (the clock stopped for good, and everything with it). Compute there for 200 ms, in a thread of its own; the time
+   comes from the CPU's counter, as the clock may be what breaks. */
+IMP(kernel32, HANDLE, CreateThread, (void*, U64, DWORD (WINAPI *)(void*), void*, DWORD, DWORD*))
+IMP(kernel32, DWORD, GetTickCount, (void))
+IMP(kernel32, DWORD, WaitForSingleObject, (HANDLE, DWORD))
+static volatile int deep_done;
+static DWORD WINAPI deep(void *cycles){
+  __asm__ volatile("mov %%rsp, %%r12\n\t"
+                   "sub $0x60000, %%rsp\n\t"
+                   "rdtsc\n\t shl $32, %%rdx\n\t or %%rdx, %%rax\n\t lea (%%rax,%[n]), %%r13\n\t"
+                   "1: rdtsc\n\t shl $32, %%rdx\n\t or %%rdx, %%rax\n\t cmp %%r13, %%rax\n\t jb 1b\n\t"
+                   "mov %%r12, %%rsp" : : [n]"r"(cycles) : "rax", "rdx", "r12", "r13", "memory", "cc");
+  deep_done = 1; return 0; }
+static U64 tsc(void){ U32 a, d; __asm__ volatile("rdtsc" : "=a"(a), "=d"(d)); return (U64)d << 32 | a; }
+static void stack_checks(void){
+  U64 c0 = tsc(); DWORD t0 = API(kernel32, GetTickCount)(); API(kernel32, Sleep)(100); U64 per_ms = (tsc() - c0) / (API(kernel32, GetTickCount)() - t0);
+  HANDLE h = API(kernel32, CreateThread)(0, 0x100000, deep, (void*)(per_ms * 200), 0x10000, 0); t0 = API(kernel32, GetTickCount)();      /* (0x10000: the size is what to reserve) */
+  API(kernel32, WaitForSingleObject)(h, 5000); DWORD t1 = API(kernel32, GetTickCount)(); API(kernel32, CloseHandle)(h);
+  check("the clock goes on while a thread is in a new part of its stack", deep_done && t1 - t0 >= 100 && t1 - t0 < 5000);
+}
 static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
   if(m == WM_PAINT){ PAINTSTRUCT ps; HANDLE dc = API(user32, BeginPaint)(h, &ps); if(dc) showcase(dc); API(user32, EndPaint)(h, &ps); return 0; }
   if(m == WM_DESTROY){ API(user32, PostQuitMessage)(0); return 0; }
@@ -156,5 +197,5 @@ int main(int argc, char **argv){
     wnd = API(user32, CreateWindowExA)(0, "WGDITEST", "GDI showcase", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 660, 470, 0, 0, hi, 0);
     MSG msg; while(API(user32, GetMessageA)(&msg, 0, 0, 0)){ API(user32, TranslateMessage)(&msg); API(user32, DispatchMessageA)(&msg); } return 0;
   }
-  verbose = argc > 1; run_checks(); exception_checks(); printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
+  verbose = argc > 1; run_checks(); exception_checks(); path_checks(); stack_checks(); printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
 }

@@ -205,7 +205,7 @@ static void *vt_strings_[]={ls_qi,com_addref,com_release,ls_count,ls_find,ls_loc
 static struct strings *strings_of(const wc *s){ struct strings *o=obj_new(vt_strings,sizeof *o); if(!o) return 0; int k=0; for(;s[k]&&k<127;k++) o->s[k]=s[k]; o->s[k]=0; return o; }
 
 /* ---- font files and loaders ---- */
-struct dwfile { struct com c; char path[128]; struct com *loader; u8 *key; u32 keysize; };
+struct dwfile { struct com c; char path[FS_PATH+1]; struct com *loader; u8 *key; u32 keysize; };
 struct stream { struct com c; u8 *data; u64 size; };
 static void **vt_file, **vt_loader, **vt_stream;
 static struct com local_loader;
@@ -468,7 +468,7 @@ static HRESULT M fc_syscoll(struct com *o, void **out, BOOL check){ (void)o;(voi
 static HRESULT M fc_filereference(struct com *o, const wc *path, const u64 *time, void **out){
   (void)o;(void)time; char p[300]; int k=0; for(;path[k]&&k<299;k++) p[k]= path[k]<0x80? (char)path[k] : '?'; p[k]=0;
   struct ramfile *f=fs_find(p); if(!f||f->isdir) return DWRITE_E_FILENOTFOUND;
-  char canon[128]; unsigned c=0; canon[c++]='/'; for(const char *s=f->name;*s&&c<127;) canon[c++]=*s++; canon[c]=0;
+  char canon[FS_PATH+1]; unsigned c=0; canon[c++]='/'; for(const char *s=f->name;*s;) canon[c++]=*s++; canon[c]=0;
   *out=file_for_path(canon); return *out? S_OK : E_OUTOFMEMORY;
 }
 static HRESULT M fc_customfile(struct com *o, const void *key, u32 size, struct com *loader, void **out){

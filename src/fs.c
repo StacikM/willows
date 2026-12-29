@@ -13,29 +13,36 @@
 static struct ramfile files[MAXFILES]; static int top;               /* top: entries from here on were never used */
 static int strncmp_ci(const char *a,const char *b,int n){ for(;n;n--,a++,b++){ if((*a|32)!=(*b|32)) return 1; if(!*a) return 0; } return 0; }
 int fs_gen;                                             /* bumped on every change; the desktop re-reads when it changes */
-static char tombs[MAXTOMB][128]; static int ntomb;      /* boot files the user deleted/renamed away: must stay gone after reboot */
+static char tombs[MAXTOMB][FS_PATH]; static int ntomb;      /* boot files the user deleted/renamed away: must stay gone after reboot */
 
+/* The full path below C:\, with single '/' between the parts and "." and ".." worked out. A path that does not fit in max is never cut
+   short, because then different files would become one: YouTube's databases in LibreWolf's profile (146 characters, telling themselves
+   apart only at the end: x.sqlite, x.sqlite-wal) were all the same file while names were cut at 127. It becomes BAD_PATH instead: no
+   file is ever called that ('?' is not allowed in names), so opening it finds nothing, and making it is refused. */
+#define BAD_PATH "?"
+static int bad_path(const char *c){ return c[0]=='?' && !c[1]; }
 static void canon_from(const char *cwd, const char *in, char *out, int max){
-  char tmp[512]; int n=0; const char *p=in; int absolute=0;
+  char tmp[1024]; int n=0; const char *p=in; int absolute=0;
   if((p[0]=='\\'||p[0]=='/') && (p[1]=='\\'||p[1]=='/') && (p[2]=='?'||p[2]=='.') && (p[3]=='\\'||p[3]=='/')) p+=4;   /* \\?\C:\x and \\.\C:\x (long-path forms) */
   if(p[0]=='\\' && p[1]=='?' && p[2]=='?' && p[3]=='\\') p+=4;                                                       /* \??\C:\x (native paths) */
   if(p[0] && p[1]==':'){ p+=2; absolute=1; }
   if(*p=='/'||*p=='\\') absolute=1;
-  if(!absolute && cwd && *cwd){ while(*cwd && n<250) tmp[n++]=*cwd++; tmp[n++]='/'; }
-  while(*p && n<510) tmp[n++]=*p++; tmp[n]=0;
-  char comp[24][64]; int nc=0; char *t=tmp;
+  if(!absolute && cwd && *cwd){ while(*cwd && n<FS_PATH) tmp[n++]=*cwd++; tmp[n++]='/'; }
+  while(*p && n<(int)sizeof tmp-1) tmp[n++]=*p++; tmp[n]=0;
+  int o=0, bad= *p!=0; char *t=tmp;                                       /* tmp is worked out in place (o never passes t), so that "long/.." only has to fit at the end */
   while(*t){
     char *e=t; while(*e && *e!='/' && *e!='\\') e++;
-    int l=(int)(e-t);
+    int l=(int)(e-t); char *next=e; while(*next=='/'||*next=='\\') next++;
     if(l==0 || (l==1&&t[0]=='.')){}
-    else if(l==2 && t[0]=='.' && t[1]=='.'){ if(nc) nc--; }
-    else if(nc<24){ if(l>63) l=63; memcpy(comp[nc],t,l); comp[nc][l]=0; nc++; }
-    t=e; while(*t=='/'||*t=='\\') t++;
+    else if(l==2 && t[0]=='.' && t[1]=='.'){ while(o>0 && tmp[o-1]!='/') o--; if(o>0) o--; }
+    else { if(o) tmp[o++]='/'; for(int k=0;k<l;k++) tmp[o++]=t[k]; }
+    t=next;
   }
-  int o=0; for(int i=0;i<nc;i++){ if(i && o<max-1) out[o++]='/'; for(int k=0;comp[i][k] && o<max-1;k++) out[o++]=comp[i][k]; }
-  out[o]=0;
+  if(bad || o>=max){ out[0]=BAD_PATH[0]; out[1]=0; return; }
+  memcpy(out,tmp,(u64)o); out[o]=0;
 }
 void fs_canon(const char *in, char *out, int max){ canon_from(cur? cur->cwd : "", in, out, max); }
+void fs_canon_root(const char *in, char *out, int max){ canon_from("",in,out,max); if(bad_path(out)) out[0]=0; }      /* relative to C:\, for a program's first current folder */
 static void parent_of(const char *c, char *out){ int n=(int)strlen(c); while(n>0 && c[n-1]!='/') n--; if(n>0) n--; memcpy(out,c,n); out[n]=0; }
 static const char *leaf_of(const char *c){ const char *b=c; for(;*c;c++) if(*c=='/') b=c+1; return b; }
 const char *fs_leaf(const struct ramfile *f){ return leaf_of(f->name); }
@@ -46,17 +53,17 @@ static struct ramfile *find_canon(const char *c){
   for(int i=0;i<top;i++) if(files[i].used && stricmp(files[i].name,c)==0) return &files[i];
   return NULL;
 }
-struct ramfile *fs_find(const char *path){ char c[128]; fs_canon(path,c,sizeof c); return find_canon(c); }
-int fs_isdir(const char *path){ char c[128]; fs_canon(path,c,sizeof c); if(!*c) return 1; struct ramfile *f=find_canon(c); return f && f->isdir; }
+struct ramfile *fs_find(const char *path){ char c[FS_PATH]; fs_canon(path,c,sizeof c); return find_canon(c); }
+int fs_isdir(const char *path){ char c[FS_PATH]; fs_canon(path,c,sizeof c); if(!*c) return 1; struct ramfile *f=find_canon(c); return f && f->isdir; }
 static int dir_canon_ok(const char *c){ if(!*c) return 1; struct ramfile *f=find_canon(c); return f && f->isdir; }
 static struct ramfile *alloc_entry(const char *c){
-  for(int i=0;i<MAXFILES;i++) if(!files[i].used){ struct ramfile *f=&files[i]; if(i>=top) top=i+1; memset(f,0,sizeof *f); f->used=1; unsigned k=0; for(;c[k]&&k<127;k++) f->name[k]=c[k]; f->name[k]=0; return f; }
+  for(int i=0;i<MAXFILES;i++) if(!files[i].used){ struct ramfile *f=&files[i]; if(i>=top) top=i+1; memset(f,0,sizeof *f); f->used=1; unsigned k=0; for(;c[k]&&k<FS_PATH-1;k++) f->name[k]=c[k]; f->name[k]=0; return f; }
   return NULL;
 }
 static int tomb_gen;                                                      /* bumped when the tombstones change (the save rewrites them) */
-static void untomb(const char *c){ for(int i=0;i<ntomb;i++) if(!stricmp(tombs[i],c)){ memcpy(tombs[i],tombs[--ntomb],128); tomb_gen++; return; } }
+static void untomb(const char *c){ for(int i=0;i<ntomb;i++) if(!stricmp(tombs[i],c)){ ntomb--; if(i<ntomb) memcpy(tombs[i],tombs[ntomb],FS_PATH); tomb_gen++; return; } }
 static int is_temp(const struct ramfile *f);
-static void tomb_add(const char *c){ for(int i=0;i<ntomb;i++) if(!stricmp(tombs[i],c)) return; if(ntomb<MAXTOMB){ unsigned k=0; for(;c[k]&&k<127;k++) tombs[ntomb][k]=c[k]; tombs[ntomb][k]=0; ntomb++; tomb_gen++; } }
+static void tomb_add(const char *c){ for(int i=0;i<ntomb;i++) if(!stricmp(tombs[i],c)) return; if(ntomb<MAXTOMB){ unsigned k=0; for(;c[k]&&k<FS_PATH-1;k++) tombs[ntomb][k]=c[k]; tombs[ntomb][k]=0; ntomb++; tomb_gen++; } }
 static int fs_sync(void); static int fs_sync_soon(void);
 /* modification times: a FILETIME taken when a file changes; files unchanged since boot report the boot time. Each change gets a
    distinct value (programs such as Firefox compare times to notice that a file changed under them, or did not). */
@@ -65,19 +72,19 @@ static u64 now_ft(void){ u64 t=(time_now()+11644473600ull)*10000000ull+(u64)(tic
 static void touch(struct ramfile *f){ f->mtime=now_ft(); }
 u64 fs_mtime(const struct ramfile *f){ if(f->mtime) return f->mtime; if(!boot_ft) boot_ft=now_ft(); return boot_ft; }
 struct ramfile *fs_create(const char *path){
-  char c[128]; fs_canon(path,c,sizeof c); if(!*c) return NULL;
+  char c[FS_PATH]; fs_canon(path,c,sizeof c); if(!*c||bad_path(c)) return NULL;
   struct ramfile *f=find_canon(c);
   if(f){ if(f->isdir) return NULL; f->size=0; f->persist=1; f->dirty=1; touch(f); fs_gen++; return f; }
-  char par[128]; parent_of(c,par); if(!dir_canon_ok(par)) return NULL;
+  char par[FS_PATH]; parent_of(c,par); if(!dir_canon_ok(par)) return NULL;
   f=alloc_entry(c); if(!f) return NULL; f->persist=1; f->dirty=1; touch(f); untomb(c); fs_gen++; return f;
 }
 int fs_mkdir(const char *path){
-  char c[128]; fs_canon(path,c,sizeof c); if(!*c||find_canon(c)) return -1;
-  char par[128]; parent_of(c,par); if(!dir_canon_ok(par)) return -1;
+  char c[FS_PATH]; fs_canon(path,c,sizeof c); if(!*c||bad_path(c)||find_canon(c)) return -1;
+  char par[FS_PATH]; parent_of(c,par); if(!dir_canon_ok(par)) return -1;
   struct ramfile *f=alloc_entry(c); if(!f) return -1; f->isdir=1; f->persist=1; f->dirty=1; touch(f); untomb(c); fs_gen++; if(!is_temp(f)) fs_sync_soon(); return 0;
 }
 static void ensure_dirs(const char *c){                 /* mkdir -p for the parents of c (boot files) */
-  char par[128]; parent_of(c,par); if(!*par||find_canon(par)) return;
+  char par[FS_PATH]; parent_of(c,par); if(!*par||find_canon(par)) return;
   ensure_dirs(par); struct ramfile *f=alloc_entry(par); if(f){ f->isdir=1; f->boot=1; }
 }
 void fs_init(void){
@@ -85,13 +92,13 @@ void fs_init(void){
   for(int i=0;i<3;i++) if(!find_canon(dirs[i])){ struct ramfile *f=alloc_entry(dirs[i]); if(f){ f->isdir=1; f->boot=1; } }
 }
 void fs_add(const char *name, const void *data, u64 size){
-  char c[128]; canon_from("",name,c,sizeof c); if(!*c) return; ensure_dirs(c);
+  char c[FS_PATH]; canon_from("",name,c,sizeof c); if(!*c||bad_path(c)) return; ensure_dirs(c);
   struct ramfile *f=find_canon(c); if(!f) f=alloc_entry(c); if(!f) return;
   f->isdir=0; f->boot=1; f->persist=0; f->dirty=0; f->part=0; f->data=(u8*)data; f->size=size; f->cap=size; fs_gen++;
 }
 int fs_list(const char *dir, struct ramfile **out, int max){
-  char d[128]; fs_canon(dir,d,sizeof d); int n=0;
-  for(int i=0;i<top && n<max;i++) if(files[i].used){ char par[128]; parent_of(files[i].name,par); if(!stricmp(par,d)) out[n++]=&files[i]; }
+  char d[FS_PATH]; fs_canon(dir,d,sizeof d); int n=0;
+  for(int i=0;i<top && n<max;i++) if(files[i].used){ char par[FS_PATH]; parent_of(files[i].name,par); if(!stricmp(par,d)) out[n++]=&files[i]; }
   return n;
 }
 static int has_children(const char *c){ int n=(int)strlen(c); for(int i=0;i<top;i++) if(files[i].used && !strncmp_ci(files[i].name,c,n) && files[i].name[n]=='/') return 1; return 0; }
@@ -102,7 +109,7 @@ int fmap_borrows(const void *data); int fmap_adopt(const void *data);
    pinned ones have been given away for good (fs_data: fonts, resources) and stay. Boot files are in module memory, never freed. */
 static void drop_data(struct ramfile *f){ if(f->heapd && !f->pin && !fmap_adopt(f->data)) heap_free(f->data); f->data=0; f->cap=0; f->heapd=0; f->pin=0; }
 int fs_remove(const char *path){
-  char c[128]; fs_canon(path,c,sizeof c); struct ramfile *f=find_canon(c); if(!f) return -1;
+  char c[FS_PATH]; fs_canon(path,c,sizeof c); struct ramfile *f=find_canon(c); if(!f) return -1;
   if(f->isdir && (has_children(c) || is_default_dir(c))) return -1;
   if(f->boot) tomb_add(c);
   if(!f->isdir) orphan_if_open(f);                                              /* still open: the handles keep the data (Windows' delete-pending) */
@@ -111,27 +118,29 @@ int fs_remove(const char *path){
 }
 static void remove_entry(struct ramfile *f){ if(f->boot) tomb_add(f->name); if(!f->isdir) orphan_if_open(f); drop_data(f); f->used=0; }
 int fs_remove_tree(const char *path){
-  char c[128]; fs_canon(path,c,sizeof c); struct ramfile *f=find_canon(c); if(!f) return -1;
+  char c[FS_PATH]; fs_canon(path,c,sizeof c); struct ramfile *f=find_canon(c); if(!f) return -1;
   int n=(int)strlen(c); for(int i=0;i<top;i++) if(files[i].used && !strncmp_ci(files[i].name,c,n) && files[i].name[n]=='/') remove_entry(&files[i]);
   if(is_default_dir(c) && f->isdir){ fs_gen++; fs_sync_soon(); return 0; }       /* (only emptied) */
   remove_entry(f); fs_gen++; if(!is_temp(f)) fs_sync_soon(); return 0;
 }
 int fs_rename(const char *from, const char *to){
-  char a[128], b[128]; fs_canon(from,a,sizeof a); fs_canon(to,b,sizeof b);
-  struct ramfile *f=find_canon(a); if(!f||!*b||find_canon(b)||is_default_dir(a)) return -1;
-  char par[128]; parent_of(b,par); if(!dir_canon_ok(par)) return -1;
+  char a[FS_PATH], b[FS_PATH]; fs_canon(from,a,sizeof a); fs_canon(to,b,sizeof b);
+  struct ramfile *f=find_canon(a); if(!f||!*b||bad_path(b)||find_canon(b)||is_default_dir(a)) return -1;
+  char par[FS_PATH]; parent_of(b,par); if(!dir_canon_ok(par)) return -1;
   int na=(int)strlen(a); if(f->isdir && !strncmp_ci(b,a,na) && b[na]=='/') return -1;       /* into itself */
+  int nb=(int)strlen(b); if(f->isdir && nb>na) for(int i=0;i<top;i++)             /* what is in the folder must still fit under its new name */
+    if(files[i].used && !strncmp_ci(files[i].name,a,na) && files[i].name[na]=='/' && strlen(files[i].name)-na+nb>=FS_PATH) return -1;
   for(int i=0;i<top;i++){
     struct ramfile *e=&files[i]; if(!e->used) continue;
     int self= e==f, kid= f->isdir && !strncmp_ci(e->name,a,na) && e->name[na]=='/';
     if(!self && !kid) continue;
-    char old[128]; memcpy(old,e->name,128); if(e->boot) tomb_add(old);
-    char nn[128]; int k=0; for(const char *q=b; *q && k<127;) nn[k++]=*q++; for(const char *q=old+na; *q && k<127;) nn[k++]=*q++; nn[k]=0;
-    memcpy(e->name,nn,128); e->boot=0; e->persist=1; e->dirty=1;
+    char old[FS_PATH]; memcpy(old,e->name,FS_PATH); if(e->boot) tomb_add(old);
+    char nn[FS_PATH]; int k=0; for(const char *q=b; *q && k<FS_PATH-1;) nn[k++]=*q++; for(const char *q=old+na; *q && k<FS_PATH-1;) nn[k++]=*q++; nn[k]=0;
+    memcpy(e->name,nn,(u64)k+1); e->boot=0; e->persist=1; e->dirty=1;
   }
   untomb(b); fs_gen++; fs_sync_soon(); return 0;
 }
-int fs_chdir(const char *path){ char c[128]; fs_canon(path,c,sizeof c); if(*c && !dir_canon_ok(c)) return -1; unsigned k=0; for(;c[k]&&k<127;k++) cur->cwd[k]=c[k]; cur->cwd[k]=0; return 0; }
+int fs_chdir(const char *path){ char c[FS_PATH]; fs_canon(path,c,sizeof c); if(*c && !dir_canon_ok(c)) return -1; unsigned k=0; for(;c[k]&&k<FS_PATH-1;k++) cur->cwd[k]=c[k]; cur->cwd[k]=0; return 0; }
 const char *fs_cwd(void){ return cur->cwd; }
 /* Which pieces of a file changed since it was last saved: 64 of them, one bit each in f->parts, of 1<<pshift bytes (bigger as the file
    grows). Only valid with f->part set, i.e. when the rest of the file is on the disk already; otherwise the whole file has to be
@@ -157,7 +166,7 @@ static int fs_write(struct ramfile *f, u64 pos, const void *buf, u64 n){
   return 0;
 }
 
-/* ---- persistence: records = [512B header: path[128], flags@128 (1=dir, 2=deleted), size@136][data padded to 512], format version 2 ---- */
+/* ---- persistence: records = [512B header: path[128], flags@128 (1=dir, 2=deleted), size@136, the rest of a long path@256][data padded to 512] ---- */
 static int disk_ok;
 int fs_persistence(void){ return disk_ok; }
 /* The disk the files are saved on (disk.c's number): an IDE, SATA or USB one, whichever is the Willows disk this PC was started from;
@@ -250,8 +259,8 @@ void fs_disk_usage(u64 *used, u64 *total){
 }
 static int fits_on_disk(const struct ramfile *f){ return !is_temp(f) && (f->isdir || f->size <= (u64)data_max*256); }
 static int fs_batch, fs_batch_pending;                      /* while > 0, saving is postponed (extracting an archive writes hundreds of files) */
-/* The data area (format 3): a header sector ("WLFS", version, number of records, sectors in use), then records in a row. A record
-   is a header sector (name, kind, size, sectors reserved for the data) and its data. Kinds: file, folder, tombstone (a boot file
+/* The data area (format 4; format 3 is the same without paths over 127 characters, and an older Willows must not cut those short): a
+   header sector ("WLFS", version, number of records, sectors in use), then records in a row. A record is a header sector (name, kind, size, sectors reserved for the data) and its data. Kinds: file, folder, tombstone (a boot file
    the user deleted), free space. A save writes only what changed: a changed file goes back into its own record when it still fits
    (new files get room to grow), a deleted file's record turns into free space, and new files take free space that fits or go at
    the end. Only when the end of the area is reached are records moved from there into the gaps (make_room).
@@ -271,7 +280,11 @@ static int tomb_saved=-1;
 static int saved_ok(const struct ramfile *f){ return f->used && f->persist && fits_on_disk(f); }
 static u32 put_sectors;                                                           /* (how much a save wrote, for the log) */
 static u32 save_seq;                                                              /* counts the headers written, across reboots */
-static void head_sector(u8 *sec, const char *name, int kind, u64 size, u32 alloc){ memset(sec,0,512); if(name) memcpy(sec,name,128); sec[128]=(u8)kind; *(u64*)(sec+136)=size; *(u64*)(sec+144)=alloc; *(u32*)(sec+152)=++save_seq; }
+#define NAME1 127                                                                 /* a path's first characters are at the start of the header, the others at NAME2 */
+#define NAME2 256
+static void head_sector(u8 *sec, const char *name, int kind, u64 size, u32 alloc){ memset(sec,0,512);
+  if(name){ u64 l=strlen(name); memcpy(sec,name,l<NAME1? l : NAME1); if(l>NAME1) memcpy(sec+NAME2,name+NAME1,l-NAME1); }
+  sec[128]=(u8)kind; *(u64*)(sec+136)=size; *(u64*)(sec+144)=alloc; *(u32*)(sec+152)=++save_seq; }
 static int put_head(u32 lba, const char *name, int kind, u64 size, u32 alloc){ static u8 sec[512]; head_sector(sec,name,kind,size,alloc); put_sectors++; return dk_write(lba,1,sec); }
 static int put_record(u32 lba, const char *name, int kind, u64 size, u32 alloc, const u8 *data){
   static u8 sec[512]; head_sector(sec,name,kind,size,alloc);
@@ -317,7 +330,7 @@ static int hdr_n=-1; static u32 hdr_end;                                        
 static int write_header(void){
   if(lay_ok && nlay==hdr_n && lay_end==hdr_end) return 0;
   static u8 sec[512]; memset(sec,0,512); hdr_n=nlay; hdr_end=lay_end;
-  *(u32*)sec=0x53464C57; *(u32*)(sec+4)=3; *(u32*)(sec+8)=(u32)nlay; *(u32*)(sec+12)=lay_end-DATA_LBA;   /* "WLFS", written last */
+  *(u32*)sec=0x53464C57; *(u32*)(sec+4)=4; *(u32*)(sec+8)=(u32)nlay; *(u32*)(sec+12)=lay_end-DATA_LBA;   /* "WLFS", written last */
   int r=dk_write(DATA_LBA,1,sec); if(r) hdr_n=-1; return r;                       /* (writes reach the disk in this order: the records first, then the header) */
 }
 /* The disk did not take a write, and which one is not known: every header again, and what is still in memory. What is not was on the
@@ -535,17 +548,17 @@ int fs_load_disk(const char *cmd){
   static u8 hdr[512]; if(dk_read(DATA_LBA,1,hdr)) return no_saving("the disk cannot be read");
   u32 ver=*(u32*)(hdr+4), n=*(u32*)(hdr+8), total=*(u32*)(hdr+12), t=ticks;
   if(*(u32*)hdr!=0x53464C57) return 1;                                       /* nothing saved yet */
-  if(ver<1 || ver>3) return no_saving("they were saved by a newer Willows");
+  if(ver<1 || ver>4) return no_saving("they were saved by a newer Willows");
   if(total<1 || total>data_max) return no_saving("their list is damaged");
   /* Only the records' headers are read, plus the small files that happen to be in the same piece of the disk: a program that starts reads
      hundreds of them, and one by one that takes long. The records become the layout the next save starts from. */
   u32 lba=DATA_LBA+1, end=DATA_LBA+total; u64 near=0, bytes=0; nlay=0; scan_n=0; lay_end=lba;
   for(u32 i=0;lba<end;i++){                                                     /* (up to the end, not n: a save that was cut off may have made one record into two) */
-    char name[128]; u64 size; int kind=R_FILE; u32 alloc;
+    char name[FS_PATH]; u64 size; int kind=R_FILE; u32 alloc;
     if(!(i&127)){ char s[64]; ksnprintf(s,sizeof s,"Looking for your files: %u of %u",i,n>i? n : i); splash_step(s,20+(int)((u64)i*75/(n>i? n : i+1))); }
     const u8 *h=scan(lba,end); if(!h) return no_saving("the disk cannot be read any further");       /* (what was found can still be opened) */
     if(ver==1){ char leaf[64]; memcpy(leaf,h,64); leaf[63]=0; name[0]=0; const char *pre="Documents/"; int k=0; for(;pre[k];k++) name[k]=pre[k]; for(int j=0;leaf[j]&&k<127;j++) name[k++]=leaf[j]; name[k]=0; size=*(u64*)(h+64); }
-    else { memcpy(name,h,128); name[127]=0; kind=h[128]; size=*(u64*)(h+136); }
+    else { memcpy(name,h,NAME1); name[NAME1]=0; if(name[NAME1-1]){ memcpy(name+NAME1,h+NAME2,FS_PATH-NAME1); name[FS_PATH-1]=0; } kind=h[128]; size=*(u64*)(h+136); }
     u64 want= ver>=3? *(u64*)(h+144) : 0;                                       /* (format 2 records hold exactly their data) */
     if(kind==R_FILE && want<(size+511)/512) want=(size+511)/512;
     if(kind!=R_FILE && kind!=R_DIR && kind!=R_TOMB && kind!=R_FREE){ kdbg("  [fs!] unknown record kind %d at sector %u: the rest is not loaded\n",kind,lba); break; }
@@ -569,7 +582,7 @@ int fs_load_disk(const char *cmd){
     lba+=1+alloc; lay_end=lba;
   }
   for(int k=0;k<nlay;k++) if(lay[k].kind==R_FREE && lay[k].stale){ lay[k].stale=0; put_head(lay[k].lba,0,R_FREE,0,lay[k].alloc); }      /* (on the disk too: else the old version is back once the file is deleted) */
-  lay_ok=1; tomb_saved=tomb_gen; hdr_n= ver>=3 && (u32)nlay==n && lay_end==end? nlay : -1; hdr_end=lay_end;
+  lay_ok=1; tomb_saved=tomb_gen; hdr_n= ver>=4 && (u32)nlay==n && lay_end==end? nlay : -1; hdr_end=lay_end;
   kdbg("  [boot] %d records, %u MB of files found in %u ms (%u KB read already)\n",nlay,(u32)(bytes>>20),ticks-t,(u32)(near>>10));
   if(ver==1){ for(int i=0;i<top;i++) if(files[i].disk){ if(!fs_load(&files[i])) return no_saving("the disk cannot be read"); files[i].disk=0; files[i].part=0; files[i].dirty=1; } lay_ok=0; }      /* (another layout: all of it is written anew) */
   fs_gen++; return 1;
@@ -662,7 +675,7 @@ static int WINAPI c_rename(const char *a, const char *b){ return fs_rename(a,b);
 static int WINAPI c__mkdir(const char *p){ return fs_mkdir(p); }
 static int WINAPI c__rmdir(const char *p){ struct ramfile *f=fs_find(p); if(!f||!f->isdir) return -1; return fs_remove(p); }
 static int WINAPI c__chdir(const char *p){ return fs_chdir(p); }
-static char *WINAPI c__getcwd(char *b, int n){ char t[140]; int k=0; t[k++]='C'; t[k++]=':'; t[k++]='\\'; for(const char *q=cur->cwd;*q&&k<138;q++) t[k++]=*q=='/'? '\\' : *q; t[k]=0; if(!b||n<=k) return 0; memcpy(b,t,k+1); return b; }
+static char *WINAPI c__getcwd(char *b, int n){ char t[FS_PATH+3]; int k=0; t[k++]='C'; t[k++]=':'; t[k++]='\\'; for(const char *q=cur->cwd;*q;q++) t[k++]=*q=='/'? '\\' : *q; t[k]=0; if(!b||n<=k) return 0; memcpy(b,t,k+1); return b; }
 
 /* ---- kernel32 file handles: 0x5000+i ---- */
 #define H_FILE 0x5000
@@ -693,7 +706,7 @@ struct ramfile *fs_handle_file(u64 h){ return fs_is_handle(h)? opens[h-H_FILE].f
    0 = done, else a Windows error code. A file deleted while open (an orphan) has no name to rename. */
 int fs_handle_rename(u64 h, const char *dst, int replace){
   struct ramfile *f=fs_handle_file(h); if(!f) return 6; if(is_orphan(f)) return 2;
-  char src[130]; src[0]='/'; unsigned k=0; for(;f->name[k] && k<127;k++) src[k+1]=f->name[k]; src[k+1]=0;
+  char src[FS_PATH+1]; src[0]='/'; unsigned k=0; for(;f->name[k];k++) src[k+1]=f->name[k]; src[k+1]=0;
   struct ramfile *b=fs_find(dst); if(b==f) return 0;
   if(b){ if(!replace) return 183; if(b->isdir) return 5; fs_remove(dst); }
   return fs_rename(src,dst)? 3 : 0;
@@ -703,7 +716,7 @@ int fs_handle_setsize(u64 h, u64 size){
 }
 int fs_handle_delete(u64 h){                                                  /* FileDispositionInfo: deleted now; the open handles keep the data until closed */
   struct ramfile *f=fs_handle_file(h); if(!f) return 6; if(is_orphan(f)) return 0;
-  char p[130]; p[0]='/'; unsigned k=0; for(;f->name[k] && k<127;k++) p[k+1]=f->name[k]; p[k+1]=0;
+  char p[FS_PATH+1]; p[0]='/'; unsigned k=0; for(;f->name[k];k++) p[k+1]=f->name[k]; p[k+1]=0;
   return fs_remove(p)? 5 : 0;
 }
 int fs_file_write_at(struct ramfile *f, u64 pos, const void *d, u64 n){ int r=fs_write(f,pos,d,n); if(!r){ f->persist=1; f->dirty=1; fs_gen++; } return r; }
@@ -718,7 +731,7 @@ static u64 WINAPI k_CreateFileA(const char *name, u32 access, u32 share, void *s
     struct kfile *k=alloc_open_any(f,0,0); if(!k) return (u64)-1; win32_set_last_error(0); return H_FILE+(k-opens);
   }
   int existed=f!=0;
-  if(!f){ char c[128], par[128]; fs_canon(name,c,sizeof c); parent_of(c,par); if(!dir_canon_ok(par)){ win32_set_last_error(3); return (u64)-1; } }   /* ERROR_PATH_NOT_FOUND */
+  if(!f){ char c[FS_PATH], par[128]; fs_canon(name,c,sizeof c); parent_of(c,par); if(!dir_canon_ok(par)){ win32_set_last_error(3); return (u64)-1; } }   /* ERROR_PATH_NOT_FOUND */
   switch(disp){
     case 1: if(f){ win32_set_last_error(80); return (u64)-1; } f=fs_create(name); break;       /* CREATE_NEW */
     case 2: f=fs_create(name); break;                                /* CREATE_ALWAYS */
@@ -746,7 +759,7 @@ static u32 WINAPI k_SetFilePointer(u64 h, i32 lo, i32 *hi, u32 how){
 static int WINAPI k_SetFilePointerEx(u64 h, i64 off, u64 *np, u32 how){ return seek64(h,off,how,np); }
 static int WINAPI k_GetFileSizeEx(u64 h, u64 *sz){ if(!fs_is_handle(h)){ win32_set_last_error(6); return 0; } *sz=opens[h-H_FILE].f->isdir? 0 : opens[h-H_FILE].f->size; return 1; }
 static u32 WINAPI k_GetFileAttributesA(const char *p){
-  char c[128]; fs_canon(p,c,sizeof c); if(!*c) return 0x10;
+  char c[FS_PATH]; fs_canon(p,c,sizeof c); if(!*c) return 0x10;
   struct ramfile *f=find_canon(c); if(!f){ win32_set_last_error(2); return 0xFFFFFFFF; } return f->isdir? 0x10 : 0x80;
 }
 static int WINAPI k_DeleteFileA(const char *p){ struct ramfile *f=fs_find(p); if(!f){ win32_set_last_error(2); return 0; } if(f->isdir){ win32_set_last_error(5); return 0; } return fs_remove(p)==0; }
@@ -780,13 +793,13 @@ static int find_fill(int h, u8 *fd){
 }
 static u64 WINAPI k_FindFirstFileA(const char *pat, u8 *fd){
   for(int i=0;i<MAXFIND;i++) if(!finds[i].used){
-    char dirp[260]; unsigned k=0; int cut=-1; for(;pat[k];k++) if(pat[k]=='/'||pat[k]=='\\') cut=(int)k;
+    char dirp[520]; unsigned k=0; int cut=-1; for(;pat[k];k++) if(pat[k]=='/'||pat[k]=='\\') cut=(int)k;
     if(cut>=(int)sizeof dirp){ win32_set_last_error(206); return (u64)-1; }                       /* ERROR_FILENAME_EXCED_RANGE */
     if(cut>=0){ memcpy(dirp,pat,cut); dirp[cut]=0; if(cut==0){ dirp[0]='/'; dirp[1]=0; } } else { dirp[0]='.'; dirp[1]=0; }
     if(!fs_isdir(dirp)){ win32_set_last_error(3); return (u64)-1; }                               /* ERROR_PATH_NOT_FOUND */
     const char *lp= cut>=0? pat+cut+1 : pat; char leaf[260]; unsigned n=0; while(lp[n] && n<259){ leaf[n]=lp[n]; n++; } leaf[n]=0;
     if(!n || !strcmp(leaf,"*.*")){ leaf[0]='*'; leaf[1]=0; }
-    char canon[128]; fs_canon(dirp,canon,sizeof canon);
+    char canon[FS_PATH]; fs_canon(dirp,canon,sizeof canon);
     finds[i].used=1; finds[i].n=0; finds[i].next=0; finds[i].dots= (canon[0] && glob_ci(leaf,"."))? 2 : 0;   /* the root has no "." and ".." */
     int cnt=fs_list(dirp, finds[i].list, FINDMAX), m=0;
     for(int j=0;j<cnt;j++) if(glob_ci(leaf,fs_leaf(finds[i].list[j]))) finds[i].list[m++]=finds[i].list[j];
@@ -821,12 +834,13 @@ static int WINAPI k_MoveFileExA(const char *src, const char *dst, u32 fl){      
   return r;
 }
 static u32 WINAPI k_GetCurrentDirectoryA(u32 n, char *b){
-  char t[140]; int k=0; t[k++]='C'; t[k++]=':'; t[k++]='\\'; for(const char *q=cur->cwd;*q&&k<138;q++) t[k++]=*q=='/'? '\\' : *q; t[k]=0;
+  char t[FS_PATH+3]; int k=0; t[k++]='C'; t[k++]=':'; t[k++]='\\'; for(const char *q=cur->cwd;*q;q++) t[k++]=*q=='/'? '\\' : *q; t[k]=0;
   if(n<=(u32)k) return k+1; memcpy(b,t,k+1); return k;
 }
 static int WINAPI k_SetCurrentDirectoryA(const char *p){ if(fs_chdir(p)){ win32_set_last_error(2); return 0; } return 1; }
 static u32 WINAPI k_GetFullPathNameA(const char *p, u32 n, char *b, char **filepart){
-  char c[128]; fs_canon(p,c,sizeof c); char t[140]; int k=0; t[k++]='C'; t[k++]=':'; t[k++]='\\'; int lp=k; for(const char *q=c;*q&&k<138;q++){ t[k]=*q=='/'? '\\' : *q; if(*q=='/') lp=k+1; k++; } t[k]=0;
+  char c[FS_PATH]; fs_canon(p,c,sizeof c); if(bad_path(c)){ win32_set_last_error(206); return 0; }                    /* ERROR_FILENAME_EXCED_RANGE */
+  char t[FS_PATH+3]; int k=0; t[k++]='C'; t[k++]=':'; t[k++]='\\'; int lp=k; for(const char *q=c;*q;q++){ t[k]=*q=='/'? '\\' : *q; if(*q=='/') lp=k+1; k++; } t[k]=0;
   if(n<=(u32)k) return k+1; memcpy(b,t,k+1); if(filepart) *filepart=b+lp; return k;
 }
 

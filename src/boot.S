@@ -353,7 +353,8 @@ seh_RtlUnwind:
     call seh_unwind_c                          /* (frame, ip, record, retval, ctx) - does not return */
     ud2
 
-/* ---- IRQs: save caller-saved registers, call C handler, EOI ---- */
+/* ---- IRQs: save caller-saved registers, call C handler, EOI ----
+   They all arrive on a stack of their own (IST2, idt.c), with interrupts off for as long as they are on it. */
 .macro IRQ name, handler, slave
 .global \name
 \name:
@@ -386,7 +387,9 @@ seh_RtlUnwind:
 .endm
 /* The timer: as the IRQ stubs above, plus preemption. When it interrupts a program's own code (not the kernel's) after the
    thread's time slice, timer_preempt switches to another thread (schedule); this thread continues here later. The interrupted
-   code may have anything live, so the whole FPU/SSE state is kept too (fxsave), on this thread's own stack. */
+   code may have anything live, so the whole FPU/SSE state is kept too (fxsave), on this thread's own stack.
+   The switch cannot happen on the interrupt stack (the next tick starts at its top again), so the saved registers move to the
+   thread's stack first. If a page of that is not there yet, an ordinary page fault brings it, after the end-of-interrupt. */
 .global irq0_stub
 irq0_stub:
     push %rax
@@ -401,19 +404,33 @@ irq0_stub:
     push %rbp
     mov %rsp, %rbp
     and $-16, %rsp
-    sub $512, %rsp
-    fxsave64 (%rsp)
     cld
     call timer_tick
     mov $0x20, %al
     out %al, $0x20                      /* EOI first: the next thread must get timer interrupts */
+    mov 80(%rbp), %rdi
+    mov 88(%rbp), %rsi
+    call timer_wants                    /* (kernel code uses no SSE: nothing to save for these two) */
+    test %eax, %eax
+    jz 1f
+    mov 104(%rbp), %rdi                 /* interrupted rsp: the ten registers and the CPU's five words go below it */
+    and $-16, %rdi
+    sub $120, %rdi
+    mov %rbp, %rsi
+    mov %rdi, %rbp
+    mov $15, %ecx
+    rep movsq
+    mov %rbp, %rsp
+    and $-16, %rsp
+    sub $512, %rsp
+    fxsave64 (%rsp)
     mov 80(%rbp), %rdi                  /* interrupted rip */
     mov 88(%rbp), %rsi                  /* interrupted cs */
     mov %rbp, %rdx                      /* the saved registers, for the freeze detector */
     call timer_preempt
     cli                                 /* resumed (or not switched): finish with interrupts off until iretq */
     fxrstor64 (%rsp)
-    mov %rbp, %rsp
+1:  mov %rbp, %rsp
     pop %rbp
     pop %r11
     pop %r10

@@ -35,7 +35,7 @@ with commands that run in a terminal at boot. `tools/dev/drive.py --reuse` boots
 saves screenshots to `build/dev/*.png`; the serial log goes to `build/dev/serial.txt`.
 
 **Run `./TESTS.sh` before calling a change done.** It builds, boots the test disk once and checks the API suites (apitest 43,
-apitest2 33, apitest3 35 and cxxtest 8 checks), the network, that saved files survive reboots (`fstest`, four boots), that `shutdown` turns the PC off, that registry changes survive a reboot (two boots), the kernel's C++/Rust self-tests (`Languages: C++ ok, Rust ok` in
+apitest2 33, apitest3 39 and cxxtest 8 checks), the network, that saved files survive reboots (`fstest`, four boots), that `shutdown` turns the PC off, that registry changes survive a reboot (two boots), the kernel's C++/Rust self-tests (`Languages: C++ ok, Rust ok` in
 the serial log), sound (Beep, waveOut and PlaySound recorded from an HD Audio card and checked for pitch and length), a UEFI PC
 with only USB input and a USB stick as the disk (`PC=modern`, two boots, one through a hub, and a third with a very slow stick), a laptop with a pretend battery (`tools/dev/battery.asl`) whose keyboard and mouse interrupts are cut off, the tray's panel (Wi-Fi list, brightness, volume), that the desktop goes on under load (`latencytest load`), that 40 programs can run at once (`latencytest programs`), that files can be read from a slow USB stick and a slow SATA drive while others are being written, that the desktop goes on while a message box and a Save window are open, installing on
 a pretend SATA drive and updating it (in VMs of their own beside the other tests), partition tables (`src/rust/src/parts.rs`), the USB input parser on the

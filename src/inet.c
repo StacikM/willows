@@ -151,7 +151,7 @@ static DWORD download(const char *url, const char *file){
   hc_close(c); fs_commit(f); return c->status>=200&&c->status<300? 0 : 0x80004005;
 }
 static DWORD WINAPI u_URLDownloadToFileA(void *caller, const char *url, const char *file, DWORD res, void *cb){ (void)caller;(void)res;(void)cb; return download(url,file); }
-static DWORD WINAPI u_URLDownloadToFileW(void *caller, const u16 *url, const u16 *file, DWORD res, void *cb){ (void)caller;(void)res;(void)cb; char u[640], f[128]; w2a(url,u,sizeof u); w2a(file,f,sizeof f); return download(u,f); }
+static DWORD WINAPI u_URLDownloadToFileW(void *caller, const u16 *url, const u16 *file, DWORD res, void *cb){ (void)caller;(void)res;(void)cb; char u[640], f[520]; w2a(url,u,sizeof u); w2a(file,f,sizeof f); return download(u,f); }
 
 /* ---- random numbers (BCrypt, CryptoAPI, RtlGenRandom) for programs that bring their own TLS ---- */
 static i32 WINAPI b_BCryptGenRandom(void *alg, u8 *buf, DWORD n, DWORD flags){ (void)alg;(void)flags; random_bytes(buf,n); return 0; }

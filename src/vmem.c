@@ -158,8 +158,8 @@ void vmem_kbig_free(void *p, u64 n){ u64 b=(u64)p; decommit(b,b+n); kspan_put(b,
 int vmem_is_kbig(const void *p){ return (u64)p>=KBIG_LO && (u64)p<KBIG_LO+KBIG_SZ && kbig_state>0; }
 u64 vmem_kbig_bytes(void){ return kbig_pages<<12; }
 /* Stacks grow on demand, as on Windows: the whole size is reserved, only the top is committed, and a page fault below it (handled on
-   its own stack, idt.c) commits more. Each fault commits one page beyond the one touched, so the CPU can always push an interrupt
-   frame without faulting while it delivers the interrupt. */
+   its own stack, idt.c) commits more: the page touched and the one below it. (Interrupts do not depend on it: they have a stack
+   of their own, idt.c.) */
 #define STACK_TOP_COMMIT 0x10000
 void *vmem_alloc_stack(u64 n){
   n=(n+4095)&~4095ull; u64 b=find_gap(n+GRAN,GRAN); if(!b) return 0;

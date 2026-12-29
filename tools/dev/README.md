@@ -36,7 +36,8 @@
   - `TRACE=1 mktest.sh ...` records every DLL's Windows calls (and functions found with GetProcAddress); crash reports list the program's last 40;
   - `Ctrl+F12` (drive.py step `ctrl-f12`) dumps every process and thread: what it waits for, where it was called from, its stack;
   - error exits, `RaiseException`, fail-fast and failed `VirtualAlloc` calls are logged with the caller; page 0 is unmapped, so NULL pointers fault.
-  - `Ctrl+F12` dumps also list kernel frames as `k:0x...`; `ksym.sh` names them.
+  - `Ctrl+F12` dumps also list kernel frames as `k:0x...`; `ksym.sh` names them;
+  - everything stands still, even the clock, and no `[freeze]` line comes: the timer interrupt is gone. The steps `stack`, `mon:info registers` and `mon:info pic` (appended to `regs.txt`) show why: an `isr` other than 0 while the CPU is in `hlt` is an interrupt whose end was never signalled. QEMU's own errors are in `qemu.txt`.
 - `strnear.py file.dll ADDR...` names a function in a stripped DLL by the strings it uses (assertions, log texts, pref names).
 - `gdbwatch.py`: hardware watchpoint on a running system ("who overwrites this?"); `WATCH_PTR` = a pointer variable whose target to watch, or `WATCH_ADDR`. Start QEMU with `QEMU_EXTRA=-s`.
 - LibreWolf: `mktest.sh "set MOZ_DISABLE_SOCKET_PROCESS=1 MOZ_DISABLE_CONTENT_SANDBOX=1" "/Downloads/librewolf/LibreWolf/librewolf.exe"`, then

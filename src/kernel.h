@@ -118,17 +118,18 @@ void *win32_resolve(const char *dll, const char *name);
 #define MAXPROC 64                                              /* LibreWolf alone has a process for every site that is open, and 5 or 6 more (process handles are 0x8000+pid, menus start at 0x8100) */
 struct msg { u64 hwnd; u32 msg; u64 wp; i64 lp; u32 tid; };     /* tid: the thread whose message loop receives it (Windows queues are per thread) */
 #define MSGQ 256
+#define FS_PATH 257                                             /* a path below C:\ (as fs_canon gives it) and its NUL: 256 characters, so that "C:\..." is at most Windows' MAX_PATH (260) */
 struct proc {
   int used, pid; char name[32];
   u64 rsp; struct pe_image img;                                   /* saved kernel rsp, loaded image */
-  u64 *teb, *peb; u64 imagebase; char cmdline[2048]; u16 cmdline_w[2048]; char argbuf[2048]; char *argvp[65]; int argc; char cwd[128];   /* command line: 2047 characters, 64 arguments */
+  u64 *teb, *peb; u64 imagebase; char cmdline[2048]; u16 cmdline_w[2048]; char argbuf[2048]; char *argvp[65]; int argc; char cwd[FS_PATH];   /* command line: 2047 characters, 64 arguments */
   u8 main_suspended;                                            /* CreateProcess with CREATE_SUSPENDED: the main thread waits for ResumeThread */
   u8 tls_used[64], fls_used[128]; u64 fls_slots[128];
   struct msg q[MSGQ]; u32 qh, qt; int quit, quit_code;
   char *cap; u32 cap_w, cap_r; u8 cap_on;                         /* console output captured for the parent (terminal) instead of the Console window */
   u64 out_h, in_h;                                                /* pipe handles standing in for stdout/stdin (CreateProcess with STARTF_USESTDHANDLES) */
   u64 inh[64]; int ninh;                                          /* handles inherited from the parent (its own references, closed when it exits) */
-  char exe[128];                                                  /* canonical path of the program file (GetModuleFileName), empty for built-in apps */
+  char exe[FS_PATH];                                            /* canonical path of the program file (GetModuleFileName), empty for built-in apps */
   u8 con_in;                                                     /* the program reads console input (so the terminal keeps it attached and forwards keys) */
   u64 wow_rsp; u8 *teb32;                                       /* 32-bit programs: saved 64-bit stack while the program runs, and its 32-bit TEB (FS base) */
   u8 main_done;                                                 /* the main thread called ExitThread while other threads run on */
@@ -196,12 +197,12 @@ extern volatile int kb_desktop; void kb_inject(char c);
 struct export { const char *dll, *name; void *fn; };
 extern const struct export wm_exports[], fs_exports[]; extern const unsigned wm_nexports, fs_nexports;
 /* fs.c: flat RAM filesystem (files come from GRUB modules; fopen/fwrite can create and modify) */
-struct ramfile { char name[128]; u8 *data; u64 size, cap; int used; u8 persist, dirty, isdir, boot, heapd, part, pshift, pin, moving; u32 disk, used_t; u64 parts; u64 mtime; };
+struct ramfile { char name[FS_PATH]; u8 *data; u64 size, cap; int used; u8 persist, dirty, isdir, boot, heapd, part, pshift, pin, moving; u32 disk, used_t; u64 parts; u64 mtime; };
 /* data is 0 while the contents are only on the disk (sector "disk", fs.c): never use it without fs_load, or fs_data for a pointer that is kept */
 int fs_load(struct ramfile *f); u8 *fs_data(struct ramfile *f); void fs_prepare(struct ramfile *f, int whole); void fs_hprepare(u64 h, int whole); const void *fs_owner(const void *data); void fs_proc_exit(int pid);   /* part, pshift, parts: which pieces of the copy on the disk are out of date (fs.c) */   /* mtime: FILETIME of the last change (0 = unchanged since boot) */
 u64 fs_mtime(const struct ramfile *f);           /* the time programs see as the file's creation/access/write time */   /* heapd: data came from heap_alloc (can be freed/replaced) */   /* name = full path below C:\ */
 void fs_init(void); void fs_add(const char *name, const void *data, u64 size); extern int fs_gen;
-void fs_canon(const char *in, char *out, int max); const char *fs_leaf(const struct ramfile *f);
+void fs_canon(const char *in, char *out, int max); void fs_canon_root(const char *in, char *out, int max); const char *fs_leaf(const struct ramfile *f);
 struct ramfile *fs_create(const char *path); int fs_mkdir(const char *path); int fs_remove(const char *path); int fs_remove_tree(const char *path);
 int fs_rename(const char *from, const char *to); int fs_isdir(const char *path); int fs_list(const char *dir, struct ramfile **out, int max);
 int fs_chdir(const char *path); const char *fs_cwd(void);

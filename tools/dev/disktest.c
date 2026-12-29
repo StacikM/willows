@@ -50,11 +50,15 @@ void idle_wait(void){ ticks+=3; meddle(); }
 struct model { int there, sure, had, full; u32 n; u8 *d; } M_[NF];                    /* sure: it is saved like this, so a power cut must not change it; had: some version of it is saved, so one must be found; full: there was no room for the newest */
 static u32 rng=1; static u32 rnd(u32 n){ rng^=rng<<13; rng^=rng>>17; rng^=rng<<5; return n? rng%n : rng; }
 static int fails, reboots, no_room, forgotten, checked, lost;
-static void nm(int i, char *p){ const char *b="/Documents/f00"; memcpy(p,b,15); p[12]=(char)('0'+i/10); p[13]=(char)('0'+i%10); }
+/* "/Documents/f07", or "/Documents/lllll...f07": names around the 127 characters that fit in a record's first part, up to the longest there
+   may be. They differ only at the very end, so that cutting one short mixes files up. */
+#define NMAX 300
+static void nm_len(int i, int len, char *p){ const char *b="/Documents/"; int k=0; for(;b[k];k++) p[k]=b[k]; while(k<len+1-3) p[k++]='l'; p[k++]='f'; p[k++]=(char)('0'+i/10); p[k++]=(char)('0'+i%10); p[k]=0; }
+static void nm(int i, char *p){ static const int len[7]={13,126,127,128,129,200,FS_PATH-1}; nm_len(i,len[i%7],p); }
 static void fail_(int i, const char *w, u32 a, u32 b){ if(fails++<20) printf("FAIL: file %d: %s (%u, %u) after %d reboots\n",i,w,a,b,reboots); }
 static void set(int i, u32 n){ u8 *d=calloc(1,n+1); if(M_[i].d) memcpy(d,M_[i].d,n<M_[i].n? n : M_[i].n); free(M_[i].d); M_[i].d=d; M_[i].n=n; M_[i].there=1; M_[i].sure=0; }
-static u64 open_(int i, u32 disp){ char p[20]; nm(i,p); return k_CreateFileA(p,0xC0000000u,0,0,disp,0,0); }
-static int target=-1; static void meddle(void){ if(target>=0 && !rnd(6)){ char p[20]; nm(target,p); fs_remove(p); M_[target].there=0; M_[target].sure=M_[target].had=0; target=-1; } }
+static u64 open_(int i, u32 disp){ char p[NMAX]; nm(i,p); return k_CreateFileA(p,0xC0000000u,0,0,disp,0,0); }
+static int target=-1; static void meddle(void){ if(target>=0 && !rnd(6)){ char p[NMAX]; nm(target,p); fs_remove(p); M_[target].there=0; M_[target].sure=M_[target].had=0; target=-1; } }
 static u32 total_(void){ u32 t=40; for(int i=0;i<NF;i++) if(M_[i].there) t+=2+M_[i].n/512; return t; }
 static u32 size_(void){ u32 k=rnd(10); return k<5? rnd(3000) : k<8? rnd(40000) : k<9? rnd(area*60) : rnd(area*20); }
 static void check(int i){                                                 /* what a program reads, in pieces */
@@ -64,7 +68,7 @@ static void check(int i){                                                 /* wha
   u32 at= sz>1u<<20? rnd(sz) : 0; fs_hseek(h,at); for(int k=0;k<40;k++){ u32 want=1+rnd(sizeof b), got=0; if(!fs_hread(h,b,want,&got)) fail_(i,"read error",at,want); if(!got) break; if(memcmp(b,M_[i].d+at,got)){ fail_(i,"wrong bytes",at,got); break; } at+=got; }
   fs_hclose(h); }
 static void change(void){
-  int i=(int)rnd(NF); char p[20], q[20]; nm(i,p); u32 k=rnd(12), n=size_(); static u8 b[4u<<20];
+  int i=(int)rnd(NF); char p[NMAX], q[NMAX]; nm(i,p); u32 k=rnd(12), n=size_(); static u8 b[4u<<20];
   if(!M_[i].there){ if(total_()+n/512+2>area*93/100) return; }
   else if(k<3){ if(k_DeleteFileA(p)!=1) fail_(i,"cannot delete",0,0); M_[i].there=0; M_[i].sure=M_[i].had=0; return; }
   else if(k==3){ int j=(int)rnd(NF); if(M_[j].there) return; nm(j,q); if(fs_rename(p,q)) fail_(i,"cannot rename",j,0); int s=M_[i].sure; free(M_[j].d); M_[j]=M_[i]; M_[i].d=0; M_[i].there=0; M_[i].sure=M_[j].sure=M_[i].had=M_[j].had=0; return; }
@@ -81,7 +85,7 @@ static void change(void){
   fs_hclose(h); }
 static void now_sure(void){                                               /* what fs.c says it has saved */
   if(dead || failed) return;
-  for(int i=0;i<NF;i++){ char p[20]; nm(i,p); struct ramfile *f=fs_find(p); M_[i].sure= !f || !f->dirty; if(M_[i].sure) M_[i].had= f!=0; M_[i].full= f && f->dirty; if(M_[i].full) no_room++; if(f && !f->data && f->size) forgotten++; } }
+  for(int i=0;i<NF;i++){ char p[NMAX]; nm(i,p); struct ramfile *f=fs_find(p); M_[i].sure= !f || !f->dirty; if(M_[i].sure) M_[i].had= f!=0; M_[i].full= f && f->dirty; if(M_[i].full) no_room++; if(f && !f->data && f->size) forgotten++; } }
 static void parse(void){                                                  /* the disk must always be a row of good records */
   u32 end=*(u32*)(D+12), at=1; if(!*(u32*)D) return;
   while(at<end){ u8 *h=D+at*512ull; if(h[128]>2 && h[128]!=4){ fail_(-1,"the disk has a bad record at",at,h[128]); return; } u64 a=*(u64*)(h+144); at+=1+(u32)a; }
@@ -92,7 +96,7 @@ static void reboot(void){
   save_wanted=save_more=held=0; rc_n=scan_n=0; int was=dead; dead=0; cut=-1; fail_in=-1; failed=0; disk_ok=0; data_max=DATA_SECTORS; reboots++;
   fs_init(); fs_add("System/boot.txt","boot file",9); if(!fs_load_disk("")) { printf("FAIL: the disk is not accepted after %d reboots\n",reboots); exit(1); } data_max=area;
   for(int i=0;i<NF;i++){ if(M_[i].sure || (!was && !M_[i].full)){ check(i); continue; }      /* (after a power cut, what was not saved yet may be old or new; it is taken as it is) */
-    char p[20]; nm(i,p); struct ramfile *f=fs_find(p); M_[i].there=0; if(!f){ if(M_[i].had){ if(was){ lost++; kdbg("LOST: file %d\n",i); } else fail_(i,"there was no room for the new version, and the old one is gone",0,0); } M_[i].had=0; continue; } if(!fs_load(f)){ fail_(i,"cannot be loaded",0,0); continue; } free(M_[i].d); M_[i].d=0; M_[i].n=0; set(i,(u32)f->size); if(f->size) memcpy(M_[i].d,f->data,f->size); }
+    char p[NMAX]; nm(i,p); struct ramfile *f=fs_find(p); M_[i].there=0; if(!f){ if(M_[i].had){ if(was){ lost++; kdbg("LOST: file %d\n",i); } else fail_(i,"there was no room for the new version, and the old one is gone",0,0); } M_[i].had=0; continue; } if(!fs_load(f)){ fail_(i,"cannot be loaded",0,0); continue; } free(M_[i].d); M_[i].d=0; M_[i].n=0; set(i,(u32)f->size); if(f->size) memcpy(M_[i].d,f->data,f->size); }
 }
 static void settle_(void){ for(int k=0;k<200;k++){ ticks+=2100; fs_service(); if(!save_wanted && !save_more) break; } fs_flush(); }
 int main(int argc, char **argv){
@@ -106,16 +110,24 @@ int main(int argc, char **argv){
       change(); if(dead) break; ticks+=rnd(900); fs_service();
       if(!rnd(5)){ settle_(); now_sure(); ticks+=61000; fs_service(); now_sure(); }
       if(!rnd(10) && !dead) check((int)rnd(NF));
-      if(!rnd(20) && !dead){ int i=(int)rnd(NF); char p[20]; nm(i,p); struct ramfile *f=fs_find(p); if(f && f->used){ cur=&procs[1]; fs_prepare(f,1); cur=&procs[0]; check(i); } } }
+      if(!rnd(20) && !dead){ int i=(int)rnd(NF); char p[NMAX]; nm(i,p); struct ramfile *f=fs_find(p); if(f && f->used){ cur=&procs[1]; fs_prepare(f,1); cur=&procs[0]; check(i); } } }
     if(!dead){ settle_(); settle_(); now_sure(); }
     reboot(); }
   /* a file too big to be read whole for ReadFile, and one read in steps while somebody deletes it */
-  if(!fails){ area=ROOM; data_max=area; for(int i=0;i<NF;i++){ char p[20]; nm(i,p); fs_remove(p); M_[i].there=0; }
+  if(!fails){ area=ROOM; data_max=area; for(int i=0;i<NF;i++){ char p[NMAX]; nm(i,p); fs_remove(p); M_[i].there=0; }
     static u8 b[4u<<20]; for(int i=0;i<2;i++){ u32 n=i? 3000000 : 20000001; set(i,n); for(u32 z=0;z<n;z++) M_[i].d[z]=(u8)(rnd(0)>>9); u64 h=open_(i,2); for(u32 at=0;at<n;){ u32 k=n-at<sizeof b? n-at : sizeof b, w; memcpy(b,M_[i].d+at,k); if(!fs_hwrite(h,b,k,&w)) fail_(i,"cannot write",at,k); at+=k; } fs_hclose(h); }
-    settle_(); now_sure(); reboot(); char p[20]; nm(0,p); for(int k=0;k<300;k++) check(0);
+    settle_(); now_sure(); reboot(); char p[NMAX]; nm(0,p); for(int k=0;k<300;k++) check(0);
     if(!fs_find(p) || fs_find(p)->data) fail_(0,"a huge file was read into memory",0,0);
     cur=&procs[1]; for(int k=0;k<30;k++){ nm(1,p); struct ramfile *f=fs_find(p); if(!f) break; drop_data(f); target=1; fs_prepare(f,1); target=-1; check(1); } cur=&procs[0];
     if(M_[1].there) fail_(1,"was never deleted while being read (the test did not test it)",0,0); }
+  /* paths: too long is refused, never cut; "." and ".." */
+  { char p[NMAX], c[FS_PATH]; nm_len(1,FS_PATH,p); if(k_CreateFileA(p,0xC0000000u,0,0,4,0,0)!=~0ull || fs_mkdir(p)!=-1) fail_(-1,"a path that is too long was accepted",0,0);
+    fs_mkdir("/Documents/dir"); fs_create("/Documents/dir/a"); fs_create("/Documents/dir/a.txt"); nm_len(2,FS_PATH-3,p);
+    if(!fs_rename("/Documents/dir",p) || !fs_find("/Documents/dir/a.txt")) fail_(-1,"a folder was given a name that its files do not fit under",0,0);
+    p[FS_PATH-20]=0; if(fs_rename("/Documents/dir",p) || fs_find("/Documents/dir/a.txt")) fail_(-1,"a folder cannot be given a long name",0,0);
+    static const char *const t[][2]={{"C:\\A\\.\\b//c","A/b/c"},{"\\\\?\\C:\\x\\..\\y","y"},{"/a/b/../../..","" },{"/a/b/../c/","a/c"},{"q","q"},{"/","" },{"/a/../b/../c","c"}};
+    for(unsigned i=0;i<sizeof t/sizeof *t;i++){ fs_canon(t[i][0],c,sizeof c); if(strcmp(c,t[i][1])){ printf("FAIL: \"%s\" is taken as \"%s\"\n",t[i][0],c); fails++; } }
+    memcpy(cur->cwd,"Documents",10); fs_canon("..\\x",c,sizeof c); if(strcmp(c,"x")) fail_(-1,"a relative path went wrong",0,0); fs_canon("x\\y",c,sizeof c); if(strcmp(c,"Documents/x/y")) fail_(-1,"a relative path went wrong",1,0); cur->cwd[0]=0; }
   for(int i=0;i<8;i++) if(preps[i].f) fail_(i,"a read never ended",0,0);
   printf("disktest: %d reboots, %d files compared, %d times not in memory, %d without room, %d records moved, %d files lost in a power cut; ",reboots,checked,forgotten,no_room,moves,lost);
   if(fails) printf("%d FAILED\n",fails); else printf("ALL TESTS PASSED\n");

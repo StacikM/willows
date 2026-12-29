@@ -188,8 +188,8 @@ static BOOL WINAPI k_CreateProcessA(const char *app, char *cmd, void *pa, void *
   if(pid<0){ f=fs_find(path); if((!f||f->isdir) && n<250){ int dot=0; for(const char *q=path;*q;q++){ if(*q=='.') dot=1; if(*q=='\\'||*q=='/') dot=0; } if(!dot){ memcpy(path+strlen(path),".exe",5); f=fs_find(path); } }      /* "prog" means "prog.exe" */
     if(!f||f->isdir) f=fs_find(name); if(f && !f->isdir && fs_load(f)){ proc_set_next_exe(f->name); pid=proc_spawn_data(fs_leaf(f),f->data,f->size,full,dir? dir : cur->cwd); } }       /* an .exe stored on disk */
   if(pid<0){ last_error= (f && !f->isdir)? 193 : 2; kdbg("  [proc] CreateProcess by %s failed (error %u): %s\n",cur->name,last_error,full); return 0; }
-  if(f && !f->isdir && pid>0 && pid<MAXPROC) memcpy(procs[pid].exe,f->name,128);                      /* so GetModuleFileName can name the file it was started from */
-  else if(pid>0 && pid<MAXPROC){ struct ramfile *g=fs_find(path); if(g && !g->isdir) memcpy(procs[pid].exe,g->name,128); }             /* 193 = ERROR_BAD_EXE_FORMAT: the file exists but cannot run (32-bit or damaged) */
+  if(f && !f->isdir && pid>0 && pid<MAXPROC) memcpy(procs[pid].exe,f->name,FS_PATH);                     /* so GetModuleFileName can name the file it was started from */
+  else if(pid>0 && pid<MAXPROC){ struct ramfile *g=fs_find(path); if(g && !g->isdir) memcpy(procs[pid].exe,g->name,FS_PATH); }             /* 193 = ERROR_BAD_EXE_FORMAT: the file exists but cannot run (32-bit or damaged) */
   if((fl&0x40000000u) && pid>0 && pid<MAXPROC){ struct proc *c=&procs[pid]; c->cap=heap_alloc(32768); c->cap_w=c->cap_r=0; c->cap_on=c->cap!=0; }      /* Willows extension: capture the child's console output */
   if(si && pid>0 && pid<MAXPROC && (*(u32*)((u8*)si+60)&0x100)){                                                                       /* STARTF_USESTDHANDLES: stdin/stdout may be pipes */
     struct proc *c=&procs[pid]; u64 hin=*(u64*)((u8*)si+80), hout=*(u64*)((u8*)si+88);
@@ -231,8 +231,8 @@ static BOOL WINAPI k_GetComputerNameA(char *b, DWORD *n){ const char *h="WILLOWS
 static BOOL WINAPI k_GetUserNameA(char *b, DWORD *n){ const char *h="user"; if(!b||!n||*n<5){ if(n) *n=5; return 0; } memcpy(b,h,5); *n=5; return 1; }
 static u64 WINAPI sh_ShellExecuteA(u64 hwnd, const char *verb, const char *file, const char *params, const char *dir, i32 show){
   (void)hwnd;(void)verb;(void)show; if(!file) return 2;
-  char cmd[300]; unsigned n=0; for(const char *p=file;*p&&n<250;) cmd[n++]=*p++;                    /* the command line is "file params" */
-  if(params&&*params){ cmd[n++]=' '; for(const char *p=params;*p&&n<298;) cmd[n++]=*p++; } cmd[n]=0;
+  char cmd[600]; unsigned n=0; for(const char *p=file;*p&&n<290;) cmd[n++]=*p++;                    /* the command line is "file params" */
+  if(params&&*params){ cmd[n++]=' '; for(const char *p=params;*p&&n<598;) cmd[n++]=*p++; } cmd[n]=0;
   if(!(params&&*params) && shell_open(file)>=0) return 33;
   int pid=proc_spawn_cwd(file,cmd,dir&&*dir? dir : cur->cwd); if(pid<0 && shell_open(file)>=0) return 33; return pid>=0? 33 : 2;
 }

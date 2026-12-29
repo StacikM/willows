@@ -115,14 +115,14 @@ static const struct { const char *exts, *label; u32 color; } kinds[] = {
   {"c h cpp hpp py sh s asm rs go java lua bat ps1", "Source code", 0x0C95D6}, {"ttf otf woff woff2 fon", "Font", 0xD946A8},
   {"pdf", "PDF document", 0xE5484D}, {"mp3 wav ogg flac m4a mid", "Audio", 0xE0922F}, {"mp4 mkv avi webm mov", "Video", 0xC53D88},
 };
-struct entry { char name[128]; char ext[8]; int isdir, kind; u64 size, mtime; };
+struct entry { char name[260]; char ext[8]; int isdir, kind; u64 size, mtime; };
 static struct entry ents[1024]; static int nents;
 static int vis[1024], nvis, sel = -1, anchor_vis = -1;
 static char cwd[260] = "/";
 static char back_st[32][260], fwd_st[32][260]; static int nback, nfwd;
 static int sort_col, sort_desc, view_grid;
 static char q[64]; static int qlen, search_focus;
-static int edit; static char ebuf[200]; static int elen; enum { E_NONE, E_RENAME, E_PATH };
+static int edit; static char ebuf[264]; static int elen; enum { E_NONE, E_RENAME, E_PATH };
 static int scroll; static HANDLE hwnd; static int cw = 900, ch = 560;
 
 static int ci_cmp(const char *a, const char *b){ for(;; a++, b++){ int x = tolower((unsigned char)*a), y = tolower((unsigned char)*b); if(x != y) return x - y; if(!x) return 0; } }
@@ -181,7 +181,7 @@ static void go(const char *p, int push_back){
   qlen = 0; q[0] = 0; search_focus = 0; edit = E_NONE; scroll = 0;
   /* going up selects the folder we came from */
   const char *keep = 0; int pl = (int)strlen(cwd); if(!strncmp(prev, cwd, pl) && (prev[pl] == '/' || (pl == 1 && prev[1]))) keep = prev + (pl == 1 ? 1 : pl + 1);
-  char kb[128] = ""; if(keep){ snprintf(kb, sizeof kb, "%s", keep); char *s = strchr(kb, '/'); if(s) *s = 0; }
+  char kb[260] = ""; if(keep){ snprintf(kb, sizeof kb, "%s", keep); char *s = strchr(kb, '/'); if(s) *s = 0; }
   reload(kb[0] ? kb : 0); invalidate();
 }
 static void go_back(void){ if(!nback) return; snprintf(fwd_st[nfwd++ % 32], 260, "%s", cwd); char t[260]; snprintf(t, sizeof t, "%s", back_st[--nback]); go(t, 0); }
@@ -191,9 +191,9 @@ static struct entry *cur_ent(void){ return sel >= 0 && sel < nvis ? &ents[vis[se
 
 static void rm_tree(const char *dir, int depth){
   if(depth > 24) return;
-  char pat[300]; snprintf(pat, sizeof pat, "%s/*", dir); WIN32_FIND_DATAA fd; char (*kid)[128] = malloc(256 * 128); DWORD ka[256]; int n = 0; if(!kid) return;
+  char pat[300]; snprintf(pat, sizeof pat, "%s/*", dir); WIN32_FIND_DATAA fd; char (*kid)[260] = malloc(256 * 260); DWORD ka[256]; int n = 0; if(!kid) return;
   HANDLE h = API(kernel32, FindFirstFileA)(pat, &fd);
-  if(h != (HANDLE)~0ull){ do { if(n < 256 && strcmp(fd.name, ".") && strcmp(fd.name, "..")){ snprintf(kid[n], 128, "%s", fd.name); ka[n++] = fd.attr; } } while(API(kernel32, FindNextFileA)(h, &fd)); API(kernel32, FindClose)(h); }
+  if(h != (HANDLE)~0ull){ do { if(n < 256 && strcmp(fd.name, ".") && strcmp(fd.name, "..")){ snprintf(kid[n], 260, "%s", fd.name); ka[n++] = fd.attr; } } while(API(kernel32, FindNextFileA)(h, &fd)); API(kernel32, FindClose)(h); }
   for(int i = 0; i < n; i++){ char p2[400]; snprintf(p2, sizeof p2, "%s/%s", dir, kid[i]); if(ka[i] & 0x10) rm_tree(p2, depth + 1); else API(kernel32, DeleteFileA)(p2); }
   free(kid); API(kernel32, RemoveDirectoryA)(dir);
 }
@@ -209,7 +209,7 @@ static void new_folder(void){
   qlen = 0; q[0] = 0; reload(name); start_rename();
 }
 static void delete_sel(void){
-  struct entry *e = cur_ent(); if(!e) return; char msg[200], p[400];
+  struct entry *e = cur_ent(); if(!e) return; char msg[340], p[600];
   snprintf(msg, sizeof msg, "Delete %s \"%s\"?\n\nThis can't be undone.", e->isdir ? "the folder" : "", e->name);
   if(API(user32, MessageBoxA)(hwnd, msg, "Delete", 0x34) != 6) return;
   int was = sel; full_path(e->name, p, sizeof p); if(e->isdir) rm_tree(p, 0); else API(kernel32, DeleteFileA)(p);
@@ -217,8 +217,8 @@ static void delete_sel(void){
 }
 static void commit_edit(void){
   int k = edit; edit = E_NONE;
-  if(k == E_RENAME){ struct entry *e = cur_ent(); if(e && elen && strcmp(ebuf, e->name)){ char a[400], b[400]; full_path(e->name, a, sizeof a); full_path(ebuf, b, sizeof b);
-      if(!API(kernel32, MoveFileA)(a, b)) API(user32, MessageBoxA)(hwnd, "Couldn't rename the item. The name may already be taken.", "Rename", 0x30); else { char keep[200]; snprintf(keep, sizeof keep, "%s", ebuf); reload(keep); } } }
+  if(k == E_RENAME){ struct entry *e = cur_ent(); if(e && elen && strcmp(ebuf, e->name)){ char a[600], b[600]; full_path(e->name, a, sizeof a); full_path(ebuf, b, sizeof b);
+      if(!API(kernel32, MoveFileA)(a, b)) API(user32, MessageBoxA)(hwnd, "Couldn't rename the item. The name may already be taken.", "Rename", 0x30); else { char keep[264]; snprintf(keep, sizeof keep, "%s", ebuf); reload(keep); } } }
   else if(k == E_PATH){
     char t[260]; int j = 0; const char *s = ebuf; if((s[0] == 'C' || s[0] == 'c') && s[1] == ':') s += 2;
     for(; *s && j < 258; s++) t[j++] = *s == '\\' ? '/' : *s; t[j] = 0; if(t[0] != '/'){ memmove(t + 1, t, strlen(t) + 1); t[0] = '/'; }
@@ -482,7 +482,7 @@ static void run_cmd(int cmd){
   menu_open = 0;
   switch(cmd){
     case M_OPEN: open_sel(); break; case M_RENAME: start_rename(); break; case M_DELETE: delete_sel(); break;
-    case M_NEW: new_folder(); break; case M_REFRESH: { struct entry *e = cur_ent(); char k[128] = ""; if(e) snprintf(k, sizeof k, "%s", e->name); reload(k[0] ? k : 0); } break;
+    case M_NEW: new_folder(); break; case M_REFRESH: { struct entry *e = cur_ent(); char k[260] = ""; if(e) snprintf(k, sizeof k, "%s", e->name); reload(k[0] ? k : 0); } break;
     case M_LIST: view_grid = 0; clamp_scroll(); break; case M_GRID: view_grid = 1; clamp_scroll(); break; case M_UP: go_up(); break;
     case M_PATH: { struct entry *e = cur_ent(); if(e){ edit = E_PATH; char p[400]; full_path(e->name, p, sizeof p); snprintf(ebuf, sizeof ebuf, "C:%s", p); for(char *s = ebuf; *s; s++) if(*s == '/') *s = '\\'; elen = (int)strlen(ebuf); } } break;
   }
@@ -523,7 +523,7 @@ static void click(int id, int arg, int mx, int my){
     case H_NEW: new_folder(); break; case H_RENAME: start_rename(); break; case H_DELETE: delete_sel(); break;
     case H_VLIST: view_grid = 0; clamp_scroll(); break; case H_VGRID: view_grid = 1; clamp_scroll(); break;
     case H_PLACE: go(place_path[arg], 1); break;
-    case H_COL: if(sort_col == arg) sort_desc ^= 1; else { sort_col = arg; sort_desc = arg == 1 || arg == 3; } { struct entry *e = cur_ent(); char k[128] = ""; if(e) snprintf(k, sizeof k, "%s", e->name); sort_ents(); refilter(); sel = -1; for(int i = 0; i < nvis; i++) if(k[0] && !strcmp(ents[vis[i]].name, k)) sel = i; } break;
+    case H_COL: if(sort_col == arg) sort_desc ^= 1; else { sort_col = arg; sort_desc = arg == 1 || arg == 3; } { struct entry *e = cur_ent(); char k[260] = ""; if(e) snprintf(k, sizeof k, "%s", e->name); sort_ents(); refilter(); sel = -1; for(int i = 0; i < nvis; i++) if(k[0] && !strcmp(ents[vis[i]].name, k)) sel = i; } break;
     case H_THUMB: { int vh = view_h(), chh = content_h(), th = vh * vh / chh; if(th < 30) th = 30; drag_off = my - (list_top() + (vh - th) * scroll / (chh - vh)); API(user32, SetCapture)(hwnd); break; }
     case H_ITEM: {
       if(edit == E_RENAME) break;

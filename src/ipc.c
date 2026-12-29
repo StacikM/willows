@@ -290,8 +290,8 @@ static BOOL WINAPI i_SetFileInformationByHandle(u64 h, int cls, void *info, DWOR
   switch(cls){
     case 3: case 22: {                                                                   /* FileRenameInfo(Ex): flags/replace at 0, name length at 16, name at 20 */
       if(n<20){ e=87; break; }
-      u32 len=*(u32 *)(in+16)/2; char t[260]; u32 i=0; const u16 *w=(const u16 *)(in+20);
-      for(;i<len && i<259;i++) t[i]= w[i]<0x80? (char)w[i] : '_'; t[i]=0;
+      u32 len=*(u32 *)(in+16)/2; char t[520]; u32 i=0; const u16 *w=(const u16 *)(in+20);
+      for(;i<len && i<519;i++) t[i]= w[i]<0x80? (char)w[i] : '_'; t[i]=0;
       const char *p=t; if(p[0]=='\\' && p[1]=='?' && p[2]=='?' && p[3]=='\\') p+=4; if(p[0]=='\\' && p[1]=='\\' && p[2]=='?' && p[3]=='\\') p+=4;   /* \??\C:\... */
       int replace= cls==3? in[0]!=0 : (*(u32 *)in&1)!=0;
       e=fs_handle_rename(h,p,replace);
@@ -325,7 +325,7 @@ static BOOL WINAPI i_CreateSymbolicLinkW(const u16 *l, const u16 *t, DWORD f){ (
 static BOOL WINAPI i_GetDiskFreeSpaceExW(const u16 *p, u64 *avail, u64 *total, u64 *free_){ char t[260]; if(p) w2a(p,t,260); BOOL (WINAPI *f)(const char*,u64*,u64*,u64*)=K32("GetDiskFreeSpaceExA"); return f? f(p? t : 0,avail,total,free_) : 0; }
 static DWORD final_path(u64 h, char *out, DWORD n, int wide){
   struct ramfile *f=fs_handle_file(h); if(!f){ win32_set_last_error(ERR_INVALID_HANDLE); return 0; }
-  char t[200]; const char *pre="\\\\?\\C:\\"; int k=0; for(const char *q=pre;*q;) t[k++]=*q++; for(const char *q=f->name;*q&&k<198;q++) t[k++]= *q=='/'? '\\' : *q; t[k]=0;
+  char t[FS_PATH+8]; const char *pre="\\\\?\\C:\\"; int k=0; for(const char *q=pre;*q;) t[k++]=*q++; for(const char *q=f->name;*q;q++) t[k++]= *q=='/'? '\\' : *q; t[k]=0;
   if(wide){ if(n<=(DWORD)k) return (DWORD)k+1; a2w(t,(u16*)out,(int)n); } else { if(n<=(DWORD)k) return (DWORD)k+1; memcpy(out,t,k+1); } return (DWORD)k;
 }
 static DWORD WINAPI i_GetFinalPathNameByHandleA(u64 h, char *out, DWORD n, DWORD fl){ (void)fl; return final_path(h,out,n,0); }

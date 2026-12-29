@@ -7,7 +7,7 @@ static int WINAPI fmt_(char *b, u32 n, const char *f, ...){ margs ap; __builtin_
 #define ICON_W 96
 #define ICON_H 104
 #define MAXI 120
-struct dicon { char name[64]; char path[128]; u8 isdir; };
+struct dicon { char name[64]; char path[FS_PATH+1]; u8 isdir; };
 static struct dicon ic[MAXI]; static int nic, dsel=-1, dhov=-1, scan_gen=-1;
 static int desk_focus, ren, ren_idx, renlen, ren_fresh; static char renbuf[64];
 static int ctx, ctx_x, ctx_y, ctx_hover=-1, ctx_icon=-1, ctx_n; static const char *ctx_lab[6]; static int ctx_act[6];
@@ -19,7 +19,7 @@ extern void wm_panel(int x,int y,int w,int h,int r);
    manager at that moment, and that must not wait for an answer. */
 #define ASK_W 380
 #define ASK_H 150
-static int ask, ask_hover=-1; static char ask_path[128], ask_name[64];
+static int ask, ask_hover=-1; static char ask_path[FS_PATH+1], ask_name[64];
 extern void fs_flush(void);
 static const struct font *ui(int style,int px){ return font_find(style,px); }
 static int ends(const char *s,const char *e){ int n=(int)strlen(s), m=(int)strlen(e); return n>m && !stricmp(s+n-m,e); }
@@ -42,7 +42,7 @@ static void scan(void){
   for(int i=0;i<n && nic<MAXI;i++){
     struct ramfile *f=l[ord[i]]; struct dicon *d=&ic[nic]; const char *lf=fs_leaf(f); unsigned k=0;
     for(;lf[k]&&k<63;k++) d->name[k]=lf[k]; d->name[k]=0; d->isdir=f->isdir;
-    k=0; const char *pre="/Desktop/"; for(;pre[k];k++) d->path[k]=pre[k]; for(unsigned j=0;lf[j]&&k<127;j++) d->path[k++]=lf[j]; d->path[k]=0;
+    k=0; const char *pre="/Desktop/"; for(;pre[k];k++) d->path[k]=pre[k]; for(unsigned j=0;lf[j]&&k<FS_PATH;j++) d->path[k++]=lf[j]; d->path[k]=0;
     if(keep[0] && !stricmp(keep,d->name)) dsel=nic;
     nic++;
   }

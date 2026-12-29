@@ -22,7 +22,9 @@ def records(path):
           while f.tell() < (DATA_LBA + total) * 512:                            # up to the end: n can be behind after a power cut
             at = f.tell(); h = f.read(512)
             if len(h) < 512: return
-            name = h[:128].split(b"\0")[0].decode("latin-1"); flags = h[128]; size = struct.unpack_from("<Q", h, 136)[0]
+            name = h[:127].split(b"\0")[0]
+            if len(name) == 127: name += h[256:].split(b"\0")[0]                    # format 4: the rest of a long path
+            name = name.decode("latin-1"); flags = h[128]; size = struct.unpack_from("<Q", h, 136)[0]
             alloc = struct.unpack_from("<Q", h, 144)[0] if ver >= 3 else 0          # format 3: sectors reserved for the record's data
             if flags == 0: alloc = max(alloc, (size + 511) // 512)
             if flags == 4: f.seek(alloc * 512, 1); continue                         # free space
@@ -46,8 +48,8 @@ def pack(img, top):
     with open(img, "r+b") as f:
         f.seek((DATA_LBA + 1) * 512); total = 1
         for name, flags, data in recs:
-            assert len(name.encode()) < 128, name
-            h = bytearray(512); h[:len(name.encode())] = name.encode(); h[128] = flags; struct.pack_into("<Q", h, 136, len(data))
+            enc = name.encode(); assert len(enc) <= 256, name                       # FS_PATH in src/kernel.h
+            h = bytearray(512); h[:len(enc[:127])] = enc[:127]; h[256:256 + len(enc[127:])] = enc[127:]; h[128] = flags; struct.pack_into("<Q", h, 136, len(data))
             f.write(h); f.write(data.ljust((len(data) + 511) // 512 * 512, b"\0")); total += 1 + (len(data) + 511) // 512
         limit = min(max(os.path.getsize(img) // 512 - DATA_LBA, 2097152), 0xFFFFFF00 - DATA_LBA)   # the rest of the disk, at least 1 GB, up to 2 TB (as src/fs.c)
         assert total <= limit, f"does not fit in the {limit // 2048} MB data area"

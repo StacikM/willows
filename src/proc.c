@@ -80,12 +80,18 @@ void stall_check(void){
   if((u32)(ticks-min_t)>=60000){ if(min_n) kdbg("  [stall] in the last minute: %u times, %u ms in all (%u s after boot)\n",min_n,min_ms,ticks/1000); min_t=ticks; min_n=min_ms=0; }
   memset(&st,0,sizeof st); seen=ticks;
 }
+static int preempts(u64 rip, u64 cs){
+  if(cs!=0x08 || !cur || cur==&procs[0]) return 0;                  /* 64-bit code of a program (not WOW's 32-bit mode, not the kernel's own loop) */
+  if(rip<(u64)kernel_text_end) return 0;                             /* inside the kernel */
+  return (u32)(ticks-slice_t0)>=SLICE_MS || wake_pending;
+}
+/* Every tick, still on the interrupt stack: is there something for timer_preempt to do? It runs on the thread's own stack, as it may
+   switch threads or end the program. */
+int timer_wants(u64 rip, u64 cs){
+  stall_count(rip); return preempts(rip,cs) || (watching && ticks-alive_t>=5000);
+}
 void timer_preempt(u64 rip, u64 cs, const u64 *frame){
-  stall_count(rip); freeze_check(frame);
-  if(cs!=0x08 || !cur || cur==&procs[0]) return;                    /* 64-bit code of a program (not WOW's 32-bit mode, not the kernel's own loop) */
-  if(rip<(u64)kernel_text_end) return;                               /* inside the kernel */
-  if((u32)(ticks-slice_t0)<SLICE_MS && !wake_pending) return;
-  schedule();
+  freeze_check(frame); if(preempts(rip,cs)) schedule();
 }
 static int slot_runnable(int q){
   if(q<MAXPROC) return procs[q].used && !procs[q].main_done && !procs[q].main_suspended;
@@ -179,21 +185,21 @@ static int name_matches(const char *app, const char *want){             /* "note
   if(!stricmp(app,want)) return 1;
   unsigned l=strlen(app); return l>4 && !stricmp(app+l-4,".exe") && strlen(want)==l-4 && !strncmp_ci(app,want,l-4);
 }
-static char next_exe[128];                            /* canonical path of the .exe about to start (proc_set_next_exe) */
-void proc_set_next_exe(const char *canon){ unsigned k=0; if(canon) for(;canon[k]&&k<127;k++) next_exe[k]=canon[k]; next_exe[k]=0; }
+static char next_exe[FS_PATH];                       /* canonical path of the .exe about to start (proc_set_next_exe) */
+void proc_set_next_exe(const char *canon){ unsigned k=0; if(canon) for(;canon[k]&&k<FS_PATH-1;k++) next_exe[k]=canon[k]; next_exe[k]=0; }
 static int spawn_core(const char *display, const void *data, u64 size, const char *cmdline, const char *cwd){
-  char exe[128]; memcpy(exe,next_exe,128); next_exe[0]=0;
+  char exe[FS_PATH]; memcpy(exe,next_exe,sizeof exe); next_exe[0]=0;
   int slot=-1; for(int i=1;i<MAXPROC;i++) if(!procs[i].used){ slot=i; break; }
   if(slot<0){ kdbg("  [proc!] %s cannot start: %d programs are running already\n",display,MAXPROC-1); return -1; }
   struct proc *p=&procs[slot];
   con_quiet++; kprintf("\n> Starting %s (%u bytes)\n",display,(u32)size);
-  struct pe_image img; dll_cleanup(slot); memcpy(procs[slot].exe,exe,128); pe_owner=slot; int bad=pe_load(data,size,&img); pe_owner=0; con_quiet--;
+  struct pe_image img; dll_cleanup(slot); memcpy(procs[slot].exe,exe,sizeof exe); pe_owner=slot; int bad=pe_load(data,size,&img); pe_owner=0; con_quiet--;
   if(bad){ dll_cleanup(slot); return -1; }
   if(p->cap) heap_free(p->cap);
   if(vmem_owns(p->img.stack_lo)) vmem_release((void*)p->img.stack_lo);       /* the previous program's stack in this slot (it no longer runs) */
-  memset(p,0,sizeof *p); p->used=1; p->pid=slot; memcpy(p->exe,exe,128); ucrt_proc_reset(slot); thread_proc_reset(slot); com_proc_reset(slot); { void win32_atexit_reset(int pid); win32_atexit_reset(slot); void env_reset(int pid); env_reset(slot); }
+  memset(p,0,sizeof *p); p->used=1; p->pid=slot; memcpy(p->exe,exe,sizeof exe); ucrt_proc_reset(slot); thread_proc_reset(slot); com_proc_reset(slot); { void win32_atexit_reset(int pid); win32_atexit_reset(slot); void env_reset(int pid); env_reset(slot); }
   unsigned i=0; for(;display[i]&&i<31;i++) p->name[i]=display[i]; proc_last_exit[slot]=259;
-  if(cwd){ unsigned k=0; for(;cwd[k]&&k<127;k++) p->cwd[k]=cwd[k]; p->cwd[k]=0; }
+  if(cwd) fs_canon_root(cwd,p->cwd,sizeof p->cwd);                      /* ("C:\Programs\x" from CreateProcess, "/Desktop" or "Desktop" from Willows itself) */
   p->img=img;
   win32_init_proc(p,&img,cmdline? cmdline : display);
   int quiet= name_matches(p->name,"wificon");                           /* its argument is a network's name, which the log leaves out: people share logs */

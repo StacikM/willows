@@ -97,7 +97,7 @@ static long WINAPI y_VariantClear(u16 *v){ if(v[0]==8){ u16 *b=*(u16**)(v+4); y_
 
 /* ================= shell folders and launching ================= */
 static void mkdirs(const char *path){                                       /* "C:\\A\\B" -> create A then A\\B */
-  char t[128]; int n=0; for(const char *p=path;*p&&n<126;p++){ t[n++]=*p; if((p[1]=='\\'||p[1]==0) && n>3){ t[n]=0; if(!fs_isdir(t)) fs_mkdir(t); } }
+  char t[520]; int n=0; for(const char *p=path;*p&&n<518;p++){ t[n++]=*p; if((p[1]=='\\'||p[1]==0) && n>3){ t[n]=0; if(!fs_isdir(t)) fs_mkdir(t); } }
 }
 struct kf { const char *guid, *path; int csidl; };
 static const struct kf KF[] = {
@@ -118,7 +118,7 @@ static long WINAPI y_SHGetFolderPathW(HANDLE hwnd, int csidl, HANDLE tok, DWORD 
 static long WINAPI y_SHGetFolderPathA(HANDLE hwnd, int csidl, HANDLE tok, DWORD fl, char *out){ (void)hwnd;(void)tok;(void)fl; const char *p=kf_by_csidl(csidl); if(!p){ if(out) out[0]=0; return (long)0x80070002; } mkdirs(p); memcpy(out,p,strlen(p)+1); return 0; }
 static BOOL WINAPI y_SHGetSpecialFolderPathW(HANDLE hwnd, u16 *out, int csidl, BOOL create){ (void)hwnd;(void)create; return y_SHGetFolderPathW(0,csidl,0,0,out)==0; }
 static BOOL WINAPI y_SHGetSpecialFolderPathA(HANDLE hwnd, char *out, int csidl, BOOL create){ (void)hwnd;(void)create; return y_SHGetFolderPathA(0,csidl,0,0,out)==0; }
-static long WINAPI y_SHCreateDirectoryExW(HANDLE hwnd, const u16 *path, void *sa){ (void)hwnd;(void)sa; char t[260]; w2a(path,t,260); if(fs_isdir(t)) return 183; mkdirs(t); return fs_isdir(t)? 0 : 3; }
+static long WINAPI y_SHCreateDirectoryExW(HANDLE hwnd, const u16 *path, void *sa){ (void)hwnd;(void)sa; char t[520]; w2a(path,t,520); if(fs_isdir(t)) return 183; mkdirs(t); return fs_isdir(t)? 0 : 3; }
 static long WINAPI y_SHCreateDirectoryExA(HANDLE hwnd, const char *path, void *sa){ (void)hwnd;(void)sa; if(fs_isdir(path)) return 183; mkdirs(path); return fs_isdir(path)? 0 : 3; }
 
 static u64 sh_exec_a(const char *verb, const char *file, const char *params, const char *dir, int show){
@@ -126,7 +126,7 @@ static u64 sh_exec_a(const char *verb, const char *file, const char *params, con
   return f(0,verb,file,params,dir,show);
 }
 static u64 WINAPI y_ShellExecuteW(HANDLE hwnd, const u16 *verb, const u16 *file, const u16 *params, const u16 *dir, i32 show){
-  (void)hwnd; char v[32]="open", fl[300], p[300]="", d[200]=""; if(verb) w2a(verb,v,32); if(!file) return 2; w2a(file,fl,300); if(params) w2a(params,p,300); if(dir) w2a(dir,d,200);
+  (void)hwnd; char v[32]="open", fl[300], p[300]="", d[300]=""; if(verb) w2a(verb,v,32); if(!file) return 2; w2a(file,fl,300); if(params) w2a(params,p,300); if(dir) w2a(dir,d,300);
   return sh_exec_a(v,fl,p,d,show);
 }
 static BOOL WINAPI y_ShellExecuteExA(u8 *e){
@@ -135,7 +135,7 @@ static BOOL WINAPI y_ShellExecuteExA(u8 *e){
 }
 static BOOL WINAPI y_ShellExecuteExW(u8 *e){
   const u16 *verb=*(const u16**)(e+16), *file=*(const u16**)(e+24), *params=*(const u16**)(e+32), *dir=*(const u16**)(e+40); int show=*(i32*)(e+48);
-  char v[32]="open", f[300]="", p[300]="", d[200]=""; if(verb) w2a(verb,v,32); if(file) w2a(file,f,300); if(params) w2a(params,p,300); if(dir) w2a(dir,d,200);
+  char v[32]="open", f[300]="", p[300]="", d[300]=""; if(verb) w2a(verb,v,32); if(file) w2a(file,f,300); if(params) w2a(params,p,300); if(dir) w2a(dir,d,300);
   u64 r=sh_exec_a(v,f,p,d,show); *(u64*)(e+56)=r; *(u64*)(e+104)=0; if(r<=32){ last_error=(u32)r; return 0; } return 1;
 }
 /* CommandLineToArgvW: the Microsoft rules for backslashes and quotes. The result is one LocalAlloc block (the caller LocalFree()s it). */
@@ -163,9 +163,9 @@ static u16 **WINAPI y_CommandLineToArgvW(const u16 *cl, int *argc){
 /* shlwapi paths (backslash or slash) */
 static int is_sep(int c){ return c=='\\'||c=='/'; }
 static BOOL WINAPI y_PathFileExistsA(const char *p){ return p && (fs_find(p) || fs_isdir(p)); }
-static BOOL WINAPI y_PathFileExistsW(const u16 *p){ char t[260]; w2a(p,t,260); return y_PathFileExistsA(t); }
+static BOOL WINAPI y_PathFileExistsW(const u16 *p){ char t[520]; w2a(p,t,520); return y_PathFileExistsA(t); }
 static BOOL WINAPI y_PathIsDirectoryA(const char *p){ return p && fs_isdir(p); }
-static BOOL WINAPI y_PathIsDirectoryW(const u16 *p){ char t[260]; w2a(p,t,260); return fs_isdir(t); }
+static BOOL WINAPI y_PathIsDirectoryW(const u16 *p){ char t[520]; w2a(p,t,520); return fs_isdir(t); }
 static const char *WINAPI y_PathFindFileNameA(const char *p){ const char *r=p; for(;*p;p++) if(is_sep(*p)) r=p+1; return r; }
 static const u16 *WINAPI y_PathFindFileNameW(const u16 *p){ const u16 *r=p; for(;*p;p++) if(is_sep(*p)) r=p+1; return r; }
 static const char *WINAPI y_PathFindExtensionA(const char *p){ const char *f=y_PathFindFileNameA(p), *d=0; for(;*f;f++) if(*f=='.') d=f; return d? d : f; }
@@ -250,8 +250,8 @@ static int WINAPI y_StrCmpIW(const u16 *a, const u16 *b){ for(;*a && (*a|32)==(*
 /* ================= processes ================= */
 static BOOL WINAPI y_CreateProcessW(const u16 *app, u16 *cmd, void *pa, void *ta, BOOL inh, DWORD fl, void *env, const u16 *dir, void *si, u32 *pi){
   BOOL (WINAPI *f)(const char*,char*,void*,void*,BOOL,DWORD,void*,const char*,void*,u32*)=K32("CreateProcessA"); if(!f) return 0;
-  char a[260], d[200]; static char c[2048]; char *ap=0, *cp=0, *dp=0;
-  if(app){ w2a(app,a,260); ap=a; } if(cmd){ w2a(cmd,c,2048); cp=c; } if(dir){ w2a(dir,d,200); dp=d; }
+  char a[260], d[300]; static char c[2048]; char *ap=0, *cp=0, *dp=0;
+  if(app){ w2a(app,a,260); ap=a; } if(cmd){ w2a(cmd,c,2048); cp=c; } if(dir){ w2a(dir,d,300); dp=d; }
   return f(ap,cp,pa,ta,inh,fl,env,dp,si,pi);
 }
 static DWORD WINAPI y_GetProcessId(HANDLE h){ if(h==(HANDLE)-1) return (DWORD)cur->pid; if(h>=0x8000 && h<0x8000+MAXPROC) return (DWORD)(h-0x8000); return 0; }

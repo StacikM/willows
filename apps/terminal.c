@@ -159,11 +159,11 @@ static void c_help(int argc, char **argv, const char *in){
 static void c_echo(int argc, char **argv, const char *in){ (void)in; for(int i = 1; i < argc; i++) outp("%s%s", i > 1 ? " " : "", argv[i]); outp("\n"); }
 static int is_dots(const char *n){ return n[0] == '.' && (!n[1] || (n[1] == '.' && !n[2])); }   /* the "." and ".." entries of a listing */
 static void c_ls(int argc, char **argv, const char *in){
-  (void)in; WIN32_FIND_DATAA fd; static char names[256][64]; static DWORD sizes[256], attrs[256]; char *idx[256]; int n = 0;
+  (void)in; WIN32_FIND_DATAA fd; static char names[256][260]; static DWORD sizes[256], attrs[256]; char *idx[256]; int n = 0;
   const char *pat = "*"; for(int i = 1; i < argc; i++) if(argv[i][0] != '-') pat = argv[i];
-  char buf[200]; if(API(kernel32, GetFileAttributesA)(pat) == 0x10){ snprintf(buf, sizeof buf, "%s\\*", pat); pat = buf; }      /* "ls dir" lists the folder */
+  char buf[300]; if(API(kernel32, GetFileAttributesA)(pat) == 0x10){ snprintf(buf, sizeof buf, "%s\\*", pat); pat = buf; }      /* "ls dir" lists the folder */
   HANDLE h = API(kernel32, FindFirstFileA)(pat, &fd);
-  if(h != (HANDLE)~0ull){ do { if(n < 256 && !is_dots(fd.name)){ snprintf(names[n], 64, "%s", fd.name); sizes[n] = fd.sizeLow; attrs[n] = fd.attr; idx[n] = names[n]; n++; } } while(API(kernel32, FindNextFileA)(h, &fd)); API(kernel32, FindClose)(h); }
+  if(h != (HANDLE)~0ull){ do { if(n < 256 && !is_dots(fd.name)){ snprintf(names[n], 260, "%s", fd.name); sizes[n] = fd.sizeLow; attrs[n] = fd.attr; idx[n] = names[n]; n++; } } while(API(kernel32, FindNextFileA)(h, &fd)); API(kernel32, FindClose)(h); }
   if(!n){ outp(GRY "(empty)\n" RST); return; }
   qsort_(idx, n);
   for(int pass = 0; pass < 2; pass++) for(int i = 0; i < n; i++){                      /* folders first */
@@ -179,10 +179,10 @@ static void c_cat(int argc, char **argv, const char *in){
 }
 static void rm_tree(const char *dir){                      /* each level has its own list (a static one was overwritten by the recursion) */
   enum { MAXK = 1024 }; char pat[300]; snprintf(pat, sizeof pat, "%s\\*", dir); WIN32_FIND_DATAA fd; int n = 0;
-  char (*kids)[128] = malloc(MAXK * 128); DWORD *ka = malloc(MAXK * sizeof *ka); if(!kids || !ka){ free(kids); free(ka); return; }
+  char (*kids)[260] = malloc(MAXK * 260); DWORD *ka = malloc(MAXK * sizeof *ka); if(!kids || !ka){ free(kids); free(ka); return; }
   HANDLE h = API(kernel32, FindFirstFileA)(pat, &fd);
-  if(h != (HANDLE)~0ull){ do { if(n < MAXK && !is_dots(fd.name)){ snprintf(kids[n], 128, "%s", fd.name); ka[n++] = fd.attr; } } while(API(kernel32, FindNextFileA)(h, &fd)); API(kernel32, FindClose)(h); }
-  for(int i = 0; i < n; i++){ char p2[400]; snprintf(p2, sizeof p2, "%s\\%s", dir, kids[i]); if(ka[i] & 0x10) rm_tree(p2); else API(kernel32, DeleteFileA)(p2); }
+  if(h != (HANDLE)~0ull){ do { if(n < MAXK && !is_dots(fd.name)){ snprintf(kids[n], 260, "%s", fd.name); ka[n++] = fd.attr; } } while(API(kernel32, FindNextFileA)(h, &fd)); API(kernel32, FindClose)(h); }
+  for(int i = 0; i < n; i++){ char p2[600]; snprintf(p2, sizeof p2, "%s\\%s", dir, kids[i]); if(ka[i] & 0x10) rm_tree(p2); else API(kernel32, DeleteFileA)(p2); }
   free(kids); free(ka); API(kernel32, RemoveDirectoryA)(dir);
 }
 static void c_rm(int argc, char **argv, const char *in){
@@ -197,7 +197,7 @@ static void c_rm(int argc, char **argv, const char *in){
 static void c_cp(int argc, char **argv, const char *in){ (void)in; if(argc < 3){ outp("usage: cp <from> <to>\n"); return; } if(!API(kernel32, CopyFileA)(argv[1], argv[2], 0)) outp(RED "cp: cannot copy %s\n" RST, argv[1]); }
 static void c_mv(int argc, char **argv, const char *in){ (void)in; if(argc < 3){ outp("usage: mv <from> <to>\n"); return; } if(!API(kernel32, MoveFileA)(argv[1], argv[2])) outp(RED "mv: cannot rename %s (missing, or target exists)\n" RST, argv[1]); }
 static void c_touch(int argc, char **argv, const char *in){ (void)in; for(int i = 1; i < argc; i++){ int n; char *b = read_file(argv[i], &n); if(!b) write_file(argv[i], "", 0); else free(b); } }
-static void c_pwd(int argc, char **argv, const char *in){ (void)argc; (void)argv; (void)in; char b[200]; API(kernel32, GetCurrentDirectoryA)(sizeof b, b); outp("%s\n", b); }
+static void c_pwd(int argc, char **argv, const char *in){ (void)argc; (void)argv; (void)in; char b[260]; API(kernel32, GetCurrentDirectoryA)(sizeof b, b); outp("%s\n", b); }
 static void c_cd(int argc, char **argv, const char *in){
   (void)in; const char *t = argc > 1 ? argv[1] : "/Documents"; if(!strcmp(t, "~")) t = "/Documents";
   if(!API(kernel32, SetCurrentDirectoryA)(t)) outp(RED "cd: %s: no such folder\n" RST, t);
@@ -753,7 +753,7 @@ static void run_line(char *line){
 /* ---------------------------------------------------------------- line editor */
 static char inbuf[200]; static int inlen, incur, prompting, prompt_len, hpos = -1, blink = 1, completing_shown;
 static void prompt_dir(char *shown, int max){                     /* the current folder as the prompt shows it (~ = C:\Documents) */
-  char cwd[200]; API(kernel32, GetCurrentDirectoryA)(sizeof cwd, cwd); const char *p = cwd + 3; char u[200]; int k = 0; for(; p[k] && k < 190; k++) u[k] = p[k] == '\\' ? '/' : p[k]; u[k] = 0;
+  char cwd[260]; API(kernel32, GetCurrentDirectoryA)(sizeof cwd, cwd); const char *p = cwd + 3; char u[200]; int k = 0; for(; p[k] && k < 190; k++) u[k] = p[k] == '\\' ? '/' : p[k]; u[k] = 0;
   if(!strcmp(u, "Documents")) snprintf(shown, max, "~"); else if(!strncmp(u, "Documents/", 10)) snprintf(shown, max, "~/%s", u + 10); else snprintf(shown, max, "/%s", u);
 }
 static void show_prompt(void){

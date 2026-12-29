@@ -811,7 +811,7 @@ static int WINAPI p_WillowsWifiStatus(u8 *name, int *chan, int *signal){ return 
 /* ---- the desktop's Wi-Fi list (tray.inc). Looking around and connecting take seconds, and the desktop must not wait: it leaves a
    request here, and "wificon -job" carries it out as a program of its own. The password stays in the kernel, off any command line ---- */
 struct wifi_ui wifi_ui;
-static struct { int kind; char name[33], pass[64]; int stored; } ask;
+static struct { int kind; char name[33], pass[64]; int stored; } ask; static char err_name[33]; static int err_len;      /* err_...: the network that wifi_ui.err is about ("": none) */
 static int pretend(void){ static int p=-1; if(p<0){ struct ramfile *f=fs_find("/System/wifi-pretend.cfg"); p= f && !f->isdir; } return p; }   /* tests: three networks that do not exist (password: "password") */
 int wifi_present(void){ static int p=-1; u32 s; if(p<0) p= pretend() || found || find(&s); return p; }
 static int net_usable(const struct wifi_bss *b){ return !(b->caps&0x10) || ((b->akm&1) && (b->pairwise&2) && (b->group==1 || b->group==2) && b->mfp<2); }    /* as pick() */
@@ -851,7 +851,10 @@ void wifi_ui_ask(int kind, const u8 *name, int n, const char *pass){     /* pass
 void wifi_ui_poll(void){                                                 /* from the desktop: what changed by itself (connected at boot, lost, the program was closed) */
   static u32 t; if((u32)(ticks-t)<500) return;
   t=ticks; if(wifi_ui.busy && !alive(wifi_ui.pid)){ wifi_ui.busy=0; wifi_ui.seq++; memset(&ask,0,sizeof ask); }
-  int l=wifi_ui.linked_len, k=wifi_ui.known_len; if(!wifi_ui.busy) ui_state(); if(l!=wifi_ui.linked_len || k!=wifi_ui.known_len) wifi_ui.seq++;
+  int l=wifi_ui.linked_len, k=wifi_ui.known_len; if(!wifi_ui.busy) ui_state();
+  /* "wificon -auto" goes on trying after a job failed (a weak signal), and the message must not outlive its success. A message about another network (a wrong password) stays */
+  if(!l && wifi_ui.linked_len && (!err_len || (err_len==wifi_ui.linked_len && !memcmp(err_name,wifi_ui.linked,(u64)err_len)))) wifi_ui.err[0]=0;
+  if(l!=wifi_ui.linked_len || k!=wifi_ui.known_len) wifi_ui.seq++;
 }
 static int WINAPI p_WillowsWifiJob(void){
   int kind=ask.kind, ok=1; if(!kind || !wifi_ui.busy) return 0;
@@ -861,7 +864,7 @@ static int WINAPI p_WillowsWifiJob(void){
     else if(kind==WIFI_JOIN && !ask.stored) ok=wifi_connect((const u8 *)ask.name,(u32)strlen(ask.name),ask.pass);
     else if(kind==WIFI_JOIN){ wanted=0; ok=take(); if(ok){ ok=cfg_load() && connect(1); busy_pid=-1; } wanted=1; }
     else ok=wifi_forget(kind==WIFI_FORGET);
-    if(!ok) ksnprintf(wifi_ui.err,sizeof wifi_ui.err,"%s",msg);
+    if(!ok){ ksnprintf(wifi_ui.err,sizeof wifi_ui.err,"%s",msg); err_len=(int)strlen(ask.name); memcpy(err_name,ask.name,sizeof err_name); }
     ui_state();
   }
   memset(&ask,0,sizeof ask); wifi_ui.busy=0; wifi_ui.seq++;

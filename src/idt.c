@@ -6,13 +6,16 @@ volatile u32 ticks;
 
 static void set_gate(int n, u64 h){ idt[n]=(struct idt_ent){h&0xFFFF,0x08,0,0x8E,(h>>16)&0xFFFF,(u32)(h>>32),0}; }
 /* TSS with an interrupt stack (IST1) for page faults and double faults: programs' stacks grow on demand (vmem.c), and the page fault
-   that grows one happens on that very stack - the CPU could not push the exception frame there. */
+   that grows one happens on that very stack - the CPU could not push the exception frame there.
+   IST2 is for the interrupts, for the same reason and a worse one: when the CPU faults while it pushes an interrupt's frame, the page
+   fault is handled and the program goes on, but the interrupt is gone. The 8259 has already handed it out and waits for its
+   end-of-interrupt forever: no timer any more, everything stands still (or no keyboard and touchpad). */
 struct tss64 { u32 r0; u64 rsp[3]; u64 r1; u64 ist[7]; u64 r2; u16 r3, iomap; } __attribute__((packed));
 static struct tss64 tss __attribute__((aligned(16)));
-static u8 ist_stack[32768] __attribute__((aligned(16)));
+static u8 ist_stack[32768] __attribute__((aligned(16))), irq_stack[32768] __attribute__((aligned(16)));
 static void tss_init(void){
   extern u64 gdt64_tss[2];
-  memset(&tss,0,sizeof tss); tss.ist[0]=(u64)(ist_stack+sizeof ist_stack); tss.iomap=sizeof tss;
+  memset(&tss,0,sizeof tss); tss.ist[0]=(u64)(ist_stack+sizeof ist_stack); tss.ist[1]=(u64)(irq_stack+sizeof irq_stack); tss.iomap=sizeof tss;
   u64 b=(u64)&tss, lim=sizeof tss-1;
   gdt64_tss[0]=(lim&0xFFFF)|((b&0xFFFFFF)<<16)|(0x89ull<<40)|(((lim>>16)&0xF)<<48)|(((b>>24)&0xFF)<<56);   /* present, 64-bit TSS (available) */
   gdt64_tss[1]=b>>32;
@@ -29,6 +32,7 @@ void idt_init(void){
      a gate they would be an empty IDT entry: a crash. */
   extern void irq_spurious_stub(void), irq_spurious15_stub(void);
   set_gate(0x27,(u64)irq_spurious_stub); set_gate(0x2F,(u64)irq_spurious15_stub); set_gate(0xFF,(u64)irq_spurious_stub);
+  idt[0x20].ist=idt[0x21].ist=idt[0x2C].ist=idt[0x27].ist=idt[0x2F].ist=idt[0xFF].ist=2;
   struct { u16 lim; u64 base; } __attribute__((packed)) d={sizeof idt-1,(u64)idt};
   __asm__ volatile("lidt %0"::"m"(d));
 }
