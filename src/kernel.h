@@ -197,6 +197,8 @@ int proc_spawn_data(const char *name, const void *data, u64 size, const char *cm
 void proc_set_next_exe(const char *canon);      /* path of the file the next proc_spawn_data runs (GetModuleFileName, DLL search in the program's folder) */
 int shell_open(const char *path);          /* open a file or folder with the right program (double-click behaviour) */   /* name may omit .exe; cmdline is what GetCommandLine returns */
 extern int proc_last_exit[MAXPROC];
+#define USD_ADDR 0x7FFE0000ull                                       /* KUSER_SHARED_DATA */
+void mm_shared_page(void *page); const void *mm_phys(u64 a, u64 len); void usd_init(void); void usd_tick(void); u32 cpu_mhz(void); void cpu_vendor(char *out); const u8 *boot_smbios(u32 *len);
 u64 mm_free(void); u64 mm_total(void);
 void mm_high_init(u64 phys, u64 len); u64 mm_high_page(void); u64 mm_v2p(u64 v); u64 mm_p2v(u64 p); u64 mm_high_total(void);   /* RAM above 4 GB */
 u64 mm_chunk_alloc(void); void mm_chunk_free(u64 phys); u64 vm_unmap2m(u64 virt);                /* 2 MB chunks for program images */

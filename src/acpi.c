@@ -19,7 +19,7 @@ struct battery battery={0,-1,0,-1};
 uacpi_status uacpi_kernel_get_rsdp(uacpi_phys_addr *out){ extern const u8 *find_rsdp(void); const u8 *r=find_rsdp(); if(!r) return UACPI_STATUS_NOT_FOUND; *out=(u64)r; return UACPI_STATUS_OK; }
 void *uacpi_kernel_map(uacpi_phys_addr a, uacpi_size len){
   if(a<0x1000) return UACPI_MAP_FAILED;                                 /* (page 0 is unmapped: mm_guard_null) */
-  if(a+len<=0x100000000ull && a+len>a) return (void*)a;                 /* identity-mapped */
+  if(a+len<=0x100000000ull && a+len>a) return (void*)mm_phys(a,len);    /* identity-mapped */
   static struct { u64 page; u8 *va; } hi[64]; static int nhi;           /* above 4 GB: each 2 MB is mapped once and stays (mm_map_dev cannot unmap) */
   u64 pg=a&~0x1FFFFFull; if(a+len>pg+0x200000 || a+len<a){ u8 *v=mm_map_dev(a,len,0); return v? v : UACPI_MAP_FAILED; }
   for(int i=0;i<nhi;i++) if(hi[i].page==pg) return hi[i].va+(a-pg);

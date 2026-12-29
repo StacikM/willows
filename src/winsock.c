@@ -230,6 +230,8 @@ static const char *WINAPI w_inet_ntop(int af, const void *src, char *buf, u64 si
 static int WINAPI w_inet_pton(int af, const char *s, void *dst){
   if(af!=2){ ws_err=WSAEAFNOSUPPORT; return -1; } u32 v=w_inet_addr(s); if(v==0xFFFFFFFF && strcmp(s,"255.255.255.255")) return 0; *(u32*)dst=v; return 1;
 }
+static char *WINAPI w_RtlIpv4AddressToStringA(const void *a, char *s){ w_inet_ntop(2,a,s,16); return s+strlen(s); }                  /* (these return the end of the text) */
+static u16 *WINAPI w_RtlIpv4AddressToStringW(const void *a, u16 *s){ char t[16]; w_inet_ntop(2,a,t,sizeof t); u64 n=strlen(t); for(u64 i=0;i<=n;i++) s[i]=(u8)t[i]; return s+n; }
 static const u16 *WINAPI w_InetNtopW(int af, const void *src, u16 *buf, u64 size){
   char t[16]; if(!w_inet_ntop(af,src,t,sizeof t)) return 0; u64 n=strlen(t); if(n+1>size){ ws_err=WSAEINVAL; return 0; } for(u64 i=0;i<=n;i++) buf[i]=(u8)t[i]; return buf;
 }
@@ -272,6 +274,28 @@ static u32 WINAPI i_NotifyRouteChange2(u32 family, void *cb, void *ctx, u8 initi
 static u32 WINAPI i_CancelMibChangeNotify2(u64 h){ (void)h; return 0; }
 static u32 WINAPI i_GetIpInterfaceTable(u32 family, void **table){ (void)family; u32 *t=heap_alloc_prog(16); if(!t) return 8; *table=t; return 0; }   /* no entries */
 static void WINAPI i_FreeMibTable(void *t){ heap_free(t); }
+/* the newer way to ask the same as GetAdaptersAddresses: tables of addresses, interfaces and routes. One interface, number 1 */
+#define IF_LUID (6ull<<48|1)
+static u32 WINAPI i_GetUnicastIpAddressTable(u16 family, void **table){      /* (ADDRESS_FAMILY is 16 bits: programs leave anything in the rest of the register) */
+  u32 mask; net_info(&mask,0,0,0); int up=net_up() && net_ip(); if((family!=0 && family!=2) || !up) return 1168;                  /* ERROR_NOT_FOUND */
+  u8 *t=heap_alloc_prog(88), *r=t+8; if(!t) return 8; memset(t,0,88); *(u32*)t=1; sa_fill(r,net_ip(),0); *(u64*)(r+32)=IF_LUID; *(u32*)(r+40)=1;
+  *(u32*)(r+44)=3; *(u32*)(r+48)=3; *(u32*)(r+52)=*(u32*)(r+56)=0xFFFFFFFF; int pl=0; for(u32 m=mask;m&0x80000000u;m<<=1) pl++; r[60]=(u8)pl; *(u32*)(r+64)=4;      /* from DHCP, preferred */
+  *table=t; return 0;
+}
+static u32 WINAPI i_GetIfEntry2(u8 *r){
+  if(*(u64*)r!=IF_LUID && *(u32*)(r+8)!=1) return 2; int w=wifi_link()!=0, up=net_up(); u8 mac[6]; net_info(0,0,0,mac); memset(r,0,1352);
+  *(u64*)r=IF_LUID; *(u32*)(r+8)=1; const char *a= w? "Wi-Fi" : "Ethernet", *d= w? "Willows Wi-Fi" : "Willows Ethernet"; for(int i=0;a[i];i++) *(u16*)(r+28+i*2)=(u8)a[i]; for(int i=0;d[i];i++) *(u16*)(r+542+i*2)=(u8)d[i];
+  *(u32*)(r+1056)=6; memcpy(r+1060,mac,6); memcpy(r+1092,mac,6); *(u32*)(r+1124)=1500; *(u32*)(r+1128)= w? 71 : 6; *(u32*)(r+1140)= w? 9 : 14; *(u32*)(r+1144)=2; r[1152]=5;      /* broadcast; hardware, with a connector */
+  *(u32*)(r+1156)= up? 1 : 2; *(u32*)(r+1160)=1; *(u32*)(r+1164)= up? 1 : 2; *(u32*)(r+1184)=1; *(u64*)(r+1192)=*(u64*)(r+1200)= w? 72000000ull : 1000000000ull; return 0;
+}
+static u32 WINAPI i_GetIpForwardTable2(u16 family, void **table){          /* the default route */
+  u32 gw; net_info(0,&gw,0,0); if((family!=0 && family!=2) || !net_up() || !net_ip()) return 1168;
+  u8 *t=heap_alloc_prog(112), *r=t+8; if(!t) return 8; memset(t,0,112); *(u32*)t=1; *(u64*)r=IF_LUID; *(u32*)(r+8)=1; sa_fill(r+12,0,0); sa_fill(r+44,gw,0);
+  *(u32*)(r+76)=*(u32*)(r+80)=0xFFFFFFFF; *(u32*)(r+88)=3; *table=t; return 0;
+}
+static u32 WINAPI i_ConvertInterfaceIndexToLuid(u32 idx, u64 *luid){ if(!luid) return 87; *luid= idx==1? IF_LUID : 0; return idx==1? 0 : 2; }
+static u32 WINAPI i_ConvertInterfaceLuidToGuid(const u64 *luid, u8 *guid){
+  static const u8 g[16]={0x3A,0x2F,0x1D,0x4C,0,0,0,0x40,0x80,0,0x57,0x49,0x4C,0x4C,0x4F,0x57}; if(!luid || !guid) return 87; if(*luid!=IF_LUID) return 2; memcpy(guid,g,16); return 0; }      /* (GetAdaptersAddresses' name) */
 static u32 WINAPI i_GetBestInterfaceEx(const u8 *sa, u32 *idx){ (void)sa; if(idx) *idx=1; return 0; }
 static u32 WINAPI i_GetBestInterface(u32 ip, u32 *idx){ (void)ip; if(idx) *idx=1; return 0; }
 static char *WINAPI i_if_indextoname(u32 idx, char *buf){ if(idx!=1 || !buf) return 0; memcpy(buf,"ethernet_0",11); return buf; }
@@ -292,7 +316,9 @@ const struct export net_exports[]={
   W(listen), W(accept), W(send), W(recv), W(sendto), W(recvfrom), W(ioctlsocket), W(WSAAsyncSelect), W(setsockopt), W(getsockopt), W(getsockname),
   W(getpeername), W(select), W(__WSAFDIsSet), W(htons), W(ntohs), W(htonl), W(ntohl), W(inet_addr), W(inet_ntoa), W(gethostbyname),
   W(gethostname), W(getaddrinfo), W(freeaddrinfo), W(GetAddrInfoW), W(FreeAddrInfoW), W(inet_ntop), W(inet_pton), W(InetNtopW), W(InetPtonW),
-  {"ws2_32","InetNtopA",w_inet_ntop}, {"ws2_32","InetPtonA",w_inet_pton}, W(WSASocketW), {"ws2_32","WSASocketA",w_WSASocketW}, W(WSAIoctl), W(WSCEnumProtocols),
+  {"ntdll","RtlIpv4AddressToStringA",w_RtlIpv4AddressToStringA}, {"ntdll","RtlIpv4AddressToStringW",w_RtlIpv4AddressToStringW}, {"ws2_32","InetNtopA",w_inet_ntop}, {"ws2_32","InetPtonA",w_inet_pton}, W(WSASocketW), {"ws2_32","WSASocketA",w_WSASocketW}, W(WSAIoctl), W(WSCEnumProtocols),
+  {"iphlpapi","GetUnicastIpAddressTable",i_GetUnicastIpAddressTable}, {"iphlpapi","GetIfEntry2",i_GetIfEntry2}, {"iphlpapi","GetIpForwardTable2",i_GetIpForwardTable2},
+  {"iphlpapi","ConvertInterfaceIndexToLuid",i_ConvertInterfaceIndexToLuid}, {"iphlpapi","ConvertInterfaceLuidToGuid",i_ConvertInterfaceLuidToGuid},
   {"iphlpapi","GetAdaptersAddresses",i_GetAdaptersAddresses}, {"iphlpapi","NotifyIpInterfaceChange",i_NotifyIpInterfaceChange},
   {"iphlpapi","NotifyUnicastIpAddressChange",i_NotifyUnicastIpAddressChange}, {"iphlpapi","NotifyRouteChange2",i_NotifyRouteChange2},
   {"iphlpapi","CancelMibChangeNotify2",i_CancelMibChangeNotify2}, {"iphlpapi","GetIpInterfaceTable",i_GetIpInterfaceTable}, {"iphlpapi","FreeMibTable",i_FreeMibTable},

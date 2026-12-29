@@ -184,7 +184,9 @@ static BOOL WINAPI k_CreateProcessA(const char *app, char *cmd, void *pa, void *
   { const char *b=name; for(const char *q=name;*q;q++) if(*q=='\\'||*q=='/') b=q+1; if(b!=name){ int k=0; while(b[k]){ name[k]=b[k]; k++; } name[k]=0; } }
   { struct ramfile *e=fs_find(path); if(e && !e->isdir) fs_prepare(e,1); }                                   /* (a big program is read here, while the others go on; nothing below lets them) */
   static char full[2048]; int fn=0; if(cmd){ while(cmd[fn] && fn<2047){ full[fn]=cmd[fn]; fn++; } } else { for(int i=0;i<=n;i++) full[i]=name[i]; fn=n; } full[fn]=0;
-  int pid=proc_spawn_cwd(name,full,dir? dir : cur->cwd);
+  int own=0; for(const char *q=path;*q;q++) if(*q=='\\'||*q=='/') own=1;                                     /* a path to a file that is there means that file, not a built-in program of the same name */
+  if(own){ struct ramfile *e=fs_find(path); if((!e||e->isdir) && n<250){ char t[264]; ksnprintf(t,sizeof t,"%s.exe",path); e=fs_find(t); } own= e && !e->isdir; }
+  int pid= own? -1 : proc_spawn_cwd(name,full,dir? dir : cur->cwd);
   struct ramfile *f=0;
   if(pid<0){ f=fs_find(path); if((!f||f->isdir) && n<250){ int dot=0; for(const char *q=path;*q;q++){ if(*q=='.') dot=1; if(*q=='\\'||*q=='/') dot=0; } if(!dot){ memcpy(path+strlen(path),".exe",5); f=fs_find(path); } }      /* "prog" means "prog.exe" */
     if(!f||f->isdir) f=fs_find(name); if(f && !f->isdir && fs_load(f)){ proc_set_next_exe(f->name); pid=proc_spawn_data(fs_leaf(f),f->data,f->size,full,dir? dir : cur->cwd); } }       /* an .exe stored on disk */

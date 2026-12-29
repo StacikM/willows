@@ -819,6 +819,8 @@ static u64 WINAPI k_CreateFileA(const char *name, u32 access, u32 share, void *s
     for(;*p;p++) if(*p==':'){ win32_set_last_error(123); return (u64)-1; } }   /* "file:stream" - no alternate data streams here, as on a FAT32 drive (ERROR_INVALID_NAME) */
   vol_wait(name); struct ramfile *f=fs_find(name); int w=(access&0x40000000)!=0;
   if((w || disp==1 || disp==2 || disp==5 || (disp==4 && !f)) && !(f && f->isdir) && read_only(name)) return (u64)-1;
+  static struct ramfile rootdir={.used=1,.isdir=1};                  /* C:\ itself has no entry in the table: programs open it to ask about the drive */
+  if(!f && name[0]){ char c[FS_PATH]; fs_canon(name,c,sizeof c); if(!*c) f=&rootdir; }
   if(f && f->isdir){                                                 /* a directory: only with FILE_FLAG_BACKUP_SEMANTICS (to query it) */
     if(!(fl&0x02000000) || disp==1 || disp==2){ win32_set_last_error(5); return (u64)-1; }
     struct kfile *k=alloc_open_any(f,0,0); if(!k) return (u64)-1; win32_set_last_error(0); return H_FILE+(k-opens);

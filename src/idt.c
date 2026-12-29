@@ -70,7 +70,7 @@ void timer_init(void){
   __asm__ volatile("sti");
 }
 static void sput(const char *s){ for(;*s;s++){ while(!(inb(0x3FD)&0x20)); outb(0x3F8,*s); } }
-void timer_tick(void){ ticks++; smp_tick(); }
+void timer_tick(void){ ticks++; usd_tick(); smp_tick(); }
 void dev_tick(void){                                                    /* (on the core that has the kernel's lock) */
   ps2_tick(); tp_tick();
   usb_poll();                                                           /* USB keyboards and mice: their reports, key repeat */

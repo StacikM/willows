@@ -10,7 +10,38 @@ static u8 bmmap[512*24];
 static char bstr[32768]; static u32 bstr_n;
 static u8 rsdp_copy[64]; static int rsdp_ok;
 const u8 *boot_rsdp(void){ return rsdp_ok? rsdp_copy : 0; }
-int boot_uefi;                                                           /* booted by GRUB's Multiboot 2 loader (on UEFI or BIOS) */
+extern int boot_uefi;
+/* SMBIOS: the firmware's list of what the PC is (maker, model, memory modules). GRUB passes it, or the entry point that says where it is,
+   with Multiboot 2; a BIOS has the entry point below 1 MB. The result is what Windows calls RawSMBIOSData: 8 bytes, then the tables. */
+static u8 smb_tag[8192]; static u32 smb_tagn; static u16 smb_ver;
+static int smb_sum(const u8 *p, u32 n){ u8 s=0; for(u32 i=0;i<n;i++) s+=p[i]; return n && !s; }      /* (the same letters are also in the BIOS's program text) */
+static int smb_entry(const u8 *e, u64 *a, u32 *n){
+  if(!memcmp(e,"_SM3_",5) && e[6]>=24 && e[6]<=32 && smb_sum(e,e[6])){ smb_ver=(u16)(e[7]|e[8]<<8); *n=*(const u32*)(e+12); *a=*(const u64*)(e+16); return 1; }
+  if(!memcmp(e,"_SM_",4) && !memcmp(e+16,"_DMI_",5) && smb_sum(e+16,15)){ smb_ver=(u16)(e[6]|e[7]<<8); *n=*(const u16*)(e+22); *a=*(const u32*)(e+24); return 1; }
+  return 0;
+}
+static u64 efi_st;
+static int smb_efi(u64 *a, u32 *n){                                     /* UEFI: the entry point is in the firmware's list of tables (GRUB does not pass it) */
+  static const u8 g3[16]={0x44,0x15,0xFD,0xF2,0x94,0x97,0x2C,0x4A,0x99,0x2E,0xE5,0xBB,0xCF,0x20,0xE3,0x94}, g2[16]={0x31,0x2D,0x9D,0xEB,0x88,0x2D,0xD3,0x11,0x9A,0x16,0,0x90,0x27,0x3F,0xC1,0x4D};
+  if(efi_st<0x1000 || efi_st>0xFFFFF000ull) return 0; const u8 *st=mm_phys(efi_st,120); if(memcmp(st,"IBI SYST",8)) return 0;
+  u64 cnt=*(const u64*)(st+104), tab=*(const u64*)(st+112); if(tab<0x1000 || cnt>256 || tab+cnt*24>0x100000000ull) return 0; const u8 *t=mm_phys(tab,cnt*24);
+  for(int k=0;k<2;k++) for(u64 i=0;i<cnt;i++) if(!memcmp(t+i*24,k? g2 : g3,16)){
+    u64 e=*(const u64*)(t+i*24+16); if(e>=0x1000 && e<0xFFFFF000ull && smb_entry(mm_phys(e,32),a,n)) return 1; }
+  return 0;
+}
+const u8 *boot_smbios(u32 *len){
+  static u8 *raw; static u32 rawn; static int tried; *len=0;
+  if(!tried){ tried=1; u64 a=0; u32 n=0; const u8 *src=0;
+    if(smb_tagn>=24 && smb_entry(smb_tag,&a,&n)); else if(smb_tagn>=8 && memcmp(smb_tag,"_SM",3)){ src=smb_tag; n=smb_tagn; }
+    else if(!smb_efi(&a,&n)) for(const u8 *p=(const u8*)0xF0000; p<(const u8*)0xFFFE0; p+=16) if(smb_entry(p,&a,&n)) break;
+    kdbg("  [smbios] from the boot loader: %u bytes; %u bytes of tables at %lx\n",smb_tagn,n,a);
+    if(!src && a>=0x1000 && a<0x100000000ull && n<=0x20000 && a+n<=0x100000000ull) src=mm_phys(a,n);
+    if(src && n>=4 && (raw=heap_alloc(n+8))){ memset(raw,0,8);
+      u32 o=0; while(o+4<=n && src[o+1]>=4 && o+src[o+1]<n){ int end= src[o]==127; o+=src[o+1]; while(o+1<n && (src[o] || src[o+1])) o++; o+=2; if(end) break; }      /* (up to the end marker: the size given may be the most there could be) */
+      if(o>n) o=n; raw[1]=(u8)smb_ver; raw[2]=(u8)(smb_ver>>8); *(u32*)(raw+4)=o; memcpy(raw+8,src,o); rawn=o+8; } }
+  if(!raw || rawn<12) return 0; *len=rawn; return raw;
+}
+int boot_uefi;                                                    /* booted by GRUB's Multiboot 2 loader (on UEFI or BIOS) */
 u8 boot_fb_red_pos=16;
 
 static u32 keep_str(const char *s){                                      /* a copy of a string the loader passed (its 32-bit address) */
@@ -53,6 +84,8 @@ struct mb_info *boot_info(u32 magic, u32 addr){
                 bi.fb_pitch=*(const u32*)(t+16); bi.fb_w=*(const u32*)(t+20); bi.fb_h=*(const u32*)(t+24); bi.fb_bpp=t[28]; bi.fb_type=t[29];
                 if(bi.fb_type==1 && size>=32+6) boot_fb_red_pos=t[32];
                 bi.flags|=1u<<12; break; }
+      case 12: efi_st=*(const u64*)(t+8); break;                         /* the 64-bit EFI system table */
+      case 13: { u32 n=size>16? size-16 : 0; if(n>sizeof smb_tag) n=sizeof smb_tag; memcpy(smb_tag,t+16,n); smb_tagn=n; smb_ver=(u16)(t[8]|t[9]<<8); break; }
       case 14: case 15: if(type==15 || !have_new_rsdp){ u32 n=size-8>sizeof rsdp_copy? sizeof rsdp_copy : size-8; memcpy(rsdp_copy,t+8,n); rsdp_ok=1; if(type==15) have_new_rsdp=1; } break;
     }
     off+=(size+7)&~7u;

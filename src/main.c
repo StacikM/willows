@@ -41,6 +41,7 @@ void kmain(u32 magic, u32 mbi_addr){
   }
   mod_lo=~0ull; mod_hi=0;
   mm_guard_null();                                                /* NULL pointer accesses fault from now on */
+  usd_init();
   if(mbi->flags&0x40){                                            /* memory map: usable RAM above 4 GB (QEMU puts everything beyond ~3 GB there) */
     u64 best=0, blen=0;
     for(u32 off=0; off+24<=mbi->mmap_len; ){ const u8 *e=(const u8*)(u64)(mbi->mmap_addr+off); u32 sz=*(const u32*)e;

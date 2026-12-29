@@ -59,6 +59,9 @@ without the file it uses one core and leaves the others asleep.
 - Memory: the kernel heap is the largest usable range below 3 GB in the firmware's memory map that holds neither the kernel nor
   the modules (UEFI leaves holes in low memory); RAM above 4 GB is mapped at 48 GB. Device memory above 4 GB (64-bit PCI BARs, a
   graphics card's framebuffer) is mapped into a window at `0xFFFFFF0000000000` (`mm_map_dev`); the framebuffer is write-combining.
+  Windows programs read the system's clock, version and memory size straight from a page at `0x7FFE0000`
+  (`KUSER_SHARED_DATA`; `usd_init` and `usd_tick` in `src/nt.c`). That is an address of real RAM or firmware tables on many PCs, so
+  `mm_shared_page` puts our page there, read-only, and firmware tables must be read through `mm_phys`.
 - Interrupts come from the 8259 PICs through the local APIC's LINT0 ("virtual wire"), which `lapic_virtual_wire` sets up because
   UEFI firmware need not leave it so. Spurious IRQ 7/15 and the APIC's spurious vector have handlers. Power off and restart use
   ACPI (the FADT from the XSDT or RSDT; the reset register, then port 0xCF9), with the PS/2 controller only as a last resort.
@@ -311,7 +314,7 @@ ES modules, Web Workers, canvas, media, iframes.
 - **System queries** (`src/nt.c`): `NtQuerySystemInformation`, `NtQueryInformationProcess/Token`, `NtQueryObject`, version queries.
 
 ## Test programs
-`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 40
+`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 46
 checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `nettest` checks HTTP, `dlltest`
 the DLL loader, `jstest "1+2"` QuickJS.
 

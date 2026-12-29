@@ -276,7 +276,7 @@ void Hive::seed(){
   set_s("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "PROCESSOR_ARCHITECTURE", "AMD64");
   char brand[64]; cpu_brand(brand);
   const char *cp = "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0";
-  set_s(cp, "ProcessorNameString", brand); set_s(cp, "Identifier", "Intel64 Family 6 Model 158 Stepping 10"); set_s(cp, "VendorIdentifier", "Willows"); set_d(cp, "~MHz", 2400);
+  set_s(cp, "ProcessorNameString", brand); set_s(cp, "Identifier", "Intel64 Family 6 Model 158 Stepping 10"); char vendor[16]; cpu_vendor(vendor); set_s(cp, "VendorIdentifier", vendor); set_d(cp, "~MHz", cpu_mhz());
   const char *bios = "HARDWARE\\DESCRIPTION\\System\\BIOS";
   set_s(bios, "SystemManufacturer", "Willows"); set_s(bios, "SystemProductName", "Willows PC"); set_s(bios, "BIOSVendor", "Willows"); set_s(bios, "BIOSVersion", "1.0");
   set_s("HARDWARE\\DESCRIPTION\\System", "Identifier", "AT/AT COMPATIBLE");
@@ -485,6 +485,20 @@ NT nt_NtQueryValueKey(u64 h, const u8 *name, int cls, u8 *buf, u32 len, u32 *res
   char n[200]; us2a(name, n, sizeof n); Value *v = H.val_find(k, n); if(!v) return (long)ST_NOT_FOUND;
   return (long)build_value(*v, cls, buf, len, res);
 }
+/* several values at once: KEY_VALUE_ENTRY = name, data length, offset in buf, type. *size: how much of buf there is, then how much was used */
+NT nt_NtQueryMultipleValueKey(u64 h, u8 *ents, u32 n, u8 *buf, u32 *size, u32 *need){
+  H.ensure(); int k = H.key_of(h); if(k < 0) return (long)ST_INVALID_HANDLE;
+  u32 at = 0, have = size ? *size : 0;
+  for(u32 i = 0; i < n; i++, ents += 24){
+    char name[200]; us2a(*reinterpret_cast<const u8 *const *>(ents), name, sizeof name); Value *v = H.val_find(k, name); if(!v) return (long)ST_NOT_FOUND;
+    at = (at + 3) & ~3u; u32 *e = reinterpret_cast<u32 *>(ents + 8); e[0] = v->len; e[1] = at; e[2] = v->type;
+    if(buf && at + v->len <= have && v->len) memcpy(buf + at, v->data, v->len);
+    at += v->len;
+  }
+  if(need) *need = at;
+  if(size) *size = at < have ? at : have;
+  return at <= have ? 0 : (long)ST_OVERFLOW;
+}
 NT nt_NtEnumerateValueKey(u64 h, u32 idx, int cls, u8 *buf, u32 len, u32 *res){
   H.ensure(); int k = H.key_of(h); if(k < 0) return (long)ST_INVALID_HANDLE;
   int v = H.key(k).vfirst; while(v >= 0 && idx--) v = H.value(v).next;
@@ -547,7 +561,7 @@ const kexport reg_exports[] = {
   RG(RegGetValueA), RG(RegGetValueW), RG(RegDeleteValueA), RG(RegDeleteValueW), RG(RegDeleteKeyA), RG(RegDeleteKeyW), RG(RegDeleteKeyExA), RG(RegDeleteKeyExW),
   RG(RegDeleteTreeA), RG(RegDeleteTreeW), RG(RegEnumKeyExA), RG(RegEnumKeyExW), RG(RegEnumKeyA), RG(RegEnumKeyW), RG(RegEnumValueA), RG(RegEnumValueW),
   RG(RegQueryInfoKeyA), RG(RegQueryInfoKeyW), RG(RegNotifyChangeKeyValue), RG(RegOverridePredefKey), RG(RegQueryValueA),
-  NTR(NtOpenKey), NTR(NtCreateKey), NTR(RtlOpenCurrentUser), NTR(NtQueryValueKey), NTR(NtEnumerateValueKey), NTR(NtEnumerateKey), NTR(NtQueryKey), NTR(NtSetValueKey), NTR(NtDeleteValueKey), NTR(NtDeleteKey), NTR(NtFlushKey), NTR(NtClose),
+  NTR(NtOpenKey), NTR(NtCreateKey), NTR(RtlOpenCurrentUser), NTR(NtQueryValueKey), NTR(NtQueryMultipleValueKey), NTR(NtEnumerateValueKey), NTR(NtEnumerateKey), NTR(NtQueryKey), NTR(NtSetValueKey), NTR(NtDeleteValueKey), NTR(NtDeleteKey), NTR(NtFlushKey), NTR(NtClose),
   {"ntdll", "ZwClose", reinterpret_cast<void *>(nt_NtClose)}, {"ntdll", "ZwOpenKey", reinterpret_cast<void *>(nt_NtOpenKey)}, {"ntdll", "ZwQueryValueKey", reinterpret_cast<void *>(nt_NtQueryValueKey)},
 };
 const unsigned reg_nexports = sizeof reg_exports / sizeof *reg_exports;

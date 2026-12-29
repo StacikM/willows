@@ -188,6 +188,24 @@ static void stack_checks(void){
   API(kernel32, WaitForSingleObject)(h, 5000); DWORD t1 = API(kernel32, GetTickCount)(); API(kernel32, CloseHandle)(h);
   check("the clock goes on while a thread is in a new part of its stack", deep_done && t1 - t0 >= 100 && t1 - t0 < 5000);
 }
+/* what the system says about itself: the page every Windows program may read at 0x7FFE0000, the firmware's tables, the network (fastfetch reads all of these) */
+IMP(kernel32, U64, GetTickCount64, (void))
+IMP(kernel32, U32, GetSystemFirmwareTable, (U32, U32, void*, U32))
+IMP(kernel32, HANDLE, CreateFileA, (const char*, DWORD, DWORD, void*, DWORD, DWORD, HANDLE))
+IMP(iphlpapi, U32, GetUnicastIpAddressTable, (U64, void**))
+IMP(iphlpapi, U32, GetIpForwardTable2, (U64, void**))
+IMP(iphlpapi, void, FreeMibTable, (void*))
+static void system_checks(void){
+  volatile U32 *us = (volatile U32*)0x7FFE0000ull; U64 up = *(volatile U64*)(us + 0x320/4), now = API(kernel32, GetTickCount64)();
+  check("the shared page says Windows 10 on AMD64", us[0x26C/4] == 10 && us[0x260/4] == 19045 && ((volatile unsigned short*)us)[0x26A/2] == 9);
+  check("the shared page's clock is the tick count", up <= now && now - up < 200);
+  check("the shared page knows the memory", us[0x2E8/4] >= 0x8000 && us[0x2E8/4] < 0x10000000);
+  static unsigned char t[70000]; U32 n = API(kernel32, GetSystemFirmwareTable)(0x52534D42, 0, 0, 0), m = n && n <= sizeof t ? API(kernel32, GetSystemFirmwareTable)(0x52534D42, 0, t, sizeof t) : 0;
+  check("the firmware's tables (SMBIOS) are found", n > 12 && m == n && *(U32*)(t + 4) == n - 8);
+  void *a = 0, *b = 0; U64 junk = 0x140210002ull; U32 e1 = API(iphlpapi, GetUnicastIpAddressTable)(junk, &a), e2 = API(iphlpapi, GetIpForwardTable2)(junk, &b);      /* AF_INET in 16 bits, the rest of the register is junk */
+  check("the address family is 16 bits", e1 == e2 && (e1 == 0 ? *(U32*)a == 1 && *(U32*)b == 1 : e1 == 1168 && !a && !b)); if(a) API(iphlpapi, FreeMibTable)(a); if(b) API(iphlpapi, FreeMibTable)(b);
+  HANDLE h = API(kernel32, CreateFileA)("C:\\", 0, 3, 0, 3, 0x02000000, 0); check("C:\\ itself can be opened", h != (HANDLE)-1ll); if(h != (HANDLE)-1ll) API(kernel32, CloseHandle)(h);
+}
 static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
   if(m == WM_PAINT){ PAINTSTRUCT ps; HANDLE dc = API(user32, BeginPaint)(h, &ps); if(dc) showcase(dc); API(user32, EndPaint)(h, &ps); return 0; }
   if(m == WM_DESTROY){ API(user32, PostQuitMessage)(0); return 0; }
@@ -199,5 +217,5 @@ int main(int argc, char **argv){
     wnd = API(user32, CreateWindowExA)(0, "WGDITEST", "GDI showcase", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 660, 470, 0, 0, hi, 0);
     MSG msg; while(API(user32, GetMessageA)(&msg, 0, 0, 0)){ API(user32, TranslateMessage)(&msg); API(user32, DispatchMessageA)(&msg); } return 0;
   }
-  verbose = argc > 1; run_checks(); exception_checks(); path_checks(); stack_checks(); printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
+  verbose = argc > 1; run_checks(); exception_checks(); path_checks(); stack_checks(); system_checks(); printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
 }

@@ -7,6 +7,7 @@ void mm_init(u64 s, u64 e){ hcur=s; limit=e; }
 void *kmalloc(u64 size, u64 align){
   if(align<16) align=16;
   u64 p=(hcur+align-1)&~(align-1);
+  if(p<USD_ADDR+4096 && p+size>USD_ADDR) p=(USD_ADDR+4096+align-1)&~(align-1);     /* (this address belongs to KUSER_SHARED_DATA: mm_shared_page) */
   if(p+size>limit || p+size<p) return NULL;
   hcur=p+size; memset((void*)p,0,size); return (void*)p;
 }
@@ -204,6 +205,23 @@ void mm_guard_null(void){
   pt[0]=0;
   pd[0]=(u64)pt|3;
   u64 cr3; __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3":"=r"(cr3)::"memory");
+}
+
+/* Windows has a page at 0x7FFE0000 in every process that tells the time, the version and the PC's memory (KUSER_SHARED_DATA). Programs
+   read it directly, without calling anything, so that address must show our page (nt.c fills it in), read-only. What the PC has at that
+   physical address - RAM, which kmalloc leaves out, or on a PC with 2 GB often the ACPI tables - is reached through mm_phys. */
+#define USD_ALIAS 0xBFFC00000ull                                    /* 4 MB just below HWIN: the RAM around that address */
+void mm_shared_page(void *page){
+  unsigned i3=(USD_ADDR>>30)&511, i2=(USD_ADDR>>21)&511; u64 *pd=(u64*)(pdpt[i3]&~0xFFFull);
+  if(!(pd[i2]&0x80) || vm_map(USD_ALIAS,USD_ADDR&~0x1FFFFFull,0x400000)) return;
+  u64 *pt=kmalloc(4096,4096); if(!pt) return;
+  u64 e=pd[i2], fl=e&0x1F, b=e&0x000FFFFFFFE00000ull; for(int i=0;i<512;i++) pt[i]=(b+((u64)i<<12))|fl;
+  pt[(USD_ADDR>>12)&511]=(u64)page|1; pd[i2]=(u64)pt|3;
+  u64 cr3; __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3":"=r"(cr3)::"memory");
+}
+const void *mm_phys(u64 a, u64 len){                                 /* firmware tables below 4 GB, by their physical address */
+  u64 b=USD_ADDR&~0x1FFFFFull; if(a+len<=USD_ADDR || a>=USD_ADDR+4096 || a<b) return (const void*)a;
+  return (const void*)(USD_ALIAS+(a-b));
 }
 
 /* Ctrl+F12: where the RAM is (MB): the low bump heap's high-water mark, what heap_free() holds in its free lists, high RAM */

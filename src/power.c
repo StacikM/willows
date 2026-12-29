@@ -13,7 +13,7 @@ const u8 *find_rsdp(void){                                                      
   for(const u8 *p=(const u8*)0xE0000; p<(const u8*)0x100000; p+=16) if(sig(p,"RSD PTR ",8) && csum(p,20)) return p;
   return NULL;
 }
-static const u8 *tbl(u64 a){ return a && a<0x100000000ull? (const u8*)a : 0; }     /* tables above 4 GB are not mapped (none seen in practice) */
+static const u8 *tbl(u64 a){ return a && a<0x100000000ull? mm_phys(a,0x10000) : 0; }     /* tables above 4 GB are not mapped (none seen in practice) */
 /* a table by its signature, from the XSDT (64-bit entries, ACPI 2.0 and later: what current PCs fill in) or the RSDT */
 const u8 *acpi_find_table(const char *name){
   const u8 *r=find_rsdp(); if(!r) return NULL;
