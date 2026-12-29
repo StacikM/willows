@@ -93,7 +93,7 @@ void audio_pause(int k, int p); void audio_volume(int k, u32 l, u32 r); void aud
 extern volatile int audio_master, audio_muted;                    /* the volume of everything, 0..100 */
 void audio_proc_exit(int pid); void winmm_proc_exit(int pid);
 /* usb.c: xHCI USB controllers - keyboards, mice and hubs, and USB storage as the saved-files disk */
-void usb_init(void); void usb_poll(void); void usb_service(void); int usb_disks(void); int usb_disk_ok(int d);
+void usb_init(void); void usb_poll(void); void usb_service(void); int usb_disks(void); int usb_disk_ok(int d); u32 usb_disk_plug(int d);
 void usb_disk_drain(void); void usb_write_pump(void); u32 usb_write_queued(void); int usb_write_failed(void); int usb_disk_read(int d, u32 lba, u32 n, void *buf); int usb_disk_write(int d, u32 lba, u32 n, const void *buf); u64 usb_disk_sectors(int d); const char *usb_disk_name(int d);
 void ci_push(int vk, int ch, int down); void ci_key(int vk, int ch); int ci_count(void); int ci_pop(int *vk, int *ch, int *down, int *st, int remove); void ci_flush(void);   /* console input events */
 int kb_event(int *vk, int *ch); void kb_flush(void);   /* key-down events: virtual-key code + translated char */
@@ -226,7 +226,20 @@ extern volatile int kb_desktop; void kb_inject(char c);
 struct export { const char *dll, *name; void *fn; };
 extern const struct export wm_exports[], fs_exports[]; extern const unsigned wm_nexports, fs_nexports;
 /* fs.c: flat RAM filesystem (files come from GRUB modules; fopen/fwrite can create and modify) */
-struct ramfile { char name[FS_PATH]; u8 *data; u64 size, cap; int used; u8 persist, dirty, isdir, boot, heapd, part, pshift, pin, moving; u32 disk, used_t; u64 parts; u64 mtime; };
+struct vnode { u32 first, flags; u64 valid; };                            /* where a file on a USB drive is (src/rust/src/fat.rs: CNode) */
+struct ramfile { char name[FS_PATH]; u8 *data; u64 size, cap; int used; u8 persist, dirty, isdir, boot, heapd, part, pshift, pin, moving, listed; u32 disk, used_t; u64 parts; u64 mtime; u32 vol; struct vnode node; };
+/* vol: not 0 for what is on a USB drive, which is called "D:/..." and can only be read: the drive's number (vol.c). listed: a folder there whose contents are in the table (fs.c) */
+int fs_winpath(const char *canon, char *out, int max);                    /* "Desktop/a.txt" -> "C:\Desktop\a.txt", "D:/a" -> "D:\a"; returns the length */
+void fs_mount(const char *drive, u32 vol, const struct vnode *root); void fs_unmount(u32 vol);
+/* vol.c: USB drives, one letter for each partition that can be read. vol_drive: 0 when that letter is not there */
+struct vol_drive { u32 id; int disk; u32 plug; void *v; u64 bytes; char name[4], label[40]; };
+void vol_service(void); const struct vol_drive *vol_drive(int letter); int vol_read(u32 id, const struct vnode *f, u64 pos, void *buf, u64 n);
+int vol_list(u32 id, const struct vnode *dir, void *ctx, void (*each)(void *ctx, const char *name, int dir, u64 size, u64 filetime, const struct vnode *node));
+/* fat.rs: FAT12/16/32 and exFAT. fat_open: 0 if there is none; fat_list: 1 ok, 0 not read to the end; fat_read: 0 ok, -1 */
+void *fat_open(int disk, u64 base, u64 total, struct vnode *root); void fat_close(void *v); void fat_label(void *v, char *out, u64 max); int fat_read(void *v, const struct vnode *f, u64 pos, void *buf, u64 n);
+int fat_list(void *v, const struct vnode *dir, void *ctx, void (*each)(void *ctx, const char *name, int dir, u64 size, u64 filetime, const struct vnode *node));
+void tray_note(const char *text);                                         /* a short message above the dock */
+u32 *png_file(const char *path, int *w, int *h);                          /* png.c: icons */
 /* data is 0 while the contents are only on the disk (sector "disk", fs.c): never use it without fs_load, or fs_data for a pointer that is kept */
 int fs_load(struct ramfile *f); u8 *fs_data(struct ramfile *f); void fs_prepare(struct ramfile *f, int whole); void fs_hprepare(u64 h, int whole); const void *fs_owner(const void *data); void fs_proc_exit(int pid);   /* part, pshift, parts: which pieces of the copy on the disk are out of date (fs.c) */   /* mtime: FILETIME of the last change (0 = unchanged since boot) */
 u64 fs_mtime(const struct ramfile *f);           /* the time programs see as the file's creation/access/write time */   /* heapd: data came from heap_alloc (can be freed/replaced) */   /* name = full path below C:\ */

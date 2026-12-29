@@ -265,7 +265,7 @@ static void WINAPI k_OutputDebugStringA(const char *s){ kdbg("%s",s); }   /* (fo
 static DWORD WINAPI k_GetModuleFileNameA(HANDLE m, char *b, DWORD n){
   const char *fake=win32_fake_name(m);
   if(fake){ char t[80]; int l=ksnprintf(t,sizeof t,"C:\\Windows\\System32\\%s.dll",fake); u32 i=0; for(;i<(u32)l && i+1<n;i++) b[i]=t[i]; if(n) b[i]=0; return i; }
-  const char *mp=dll_modpath(m); const char *p="C:\\"; u32 i=0; while(*p&&i+1<n) b[i++]=*p++; for(const char *q=mp? mp : (cur->exe[0]? cur->exe : g_cmdline);*q&&i+1<n;){ b[i++]=(*q=='/')?'\\':*q; q++; } if(n) b[i]=0; return i; }
+  const char *mp=dll_modpath(m); char t[2100]; fs_winpath(mp? mp : (cur->exe[0]? cur->exe : g_cmdline),t,sizeof t); u32 i=0; for(;t[i]&&i+1<n;i++) b[i]=t[i]; if(n) b[i]=0; return i; }
 static BOOL WINAPI k_SetConsoleCtrlHandler(LPVOID h, BOOL a){ (void)h;(void)a; return 1; }
 static BOOL WINAPI k_GetConsoleMode(HANDLE h, DWORD *m){ (void)h; if(m) *m=7; return 1; }
 static BOOL WINAPI k_SetConsoleMode(HANDLE h, DWORD m){ (void)h;(void)m; return 1; }

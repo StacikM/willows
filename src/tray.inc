@@ -11,7 +11,7 @@
 enum { T_NONE=-1, T_PANEL=0, T_MUTE, T_VOL, T_BRIGHT, T_RESCAN, T_JOIN, T_FORGET, T_LEAVE, T_NET=100 };
 static int tray_open, tray_drag, tray_hover, tray_scroll, tray_sel=-1, tray_save; static u32 tray_save_t, osd_t; static int osd_kind;
 static char tray_pw[64]; static int tray_pwn; static u32 tray_seq;
-static void power_icon(int cx,int cy,int kind,u32 c); static int isin(int t); static void arc(int cx,int cy,int r,int a0,int a1,int thick16,u32 c);
+static void pic_icon(int cx,int cy,int s,int i,u32 c); static int isin(int t); static void arc(int cx,int cy,int r,int a0,int a1,int thick16,u32 c);
 static int tray_w(void){ return 104+TRAY_ICONS+(battery.present? TRAY_BAT : 0); }
 static int in_tray(int mx,int my){ return my>=tb_y() && mx>=(int)gfx_w-12-tray_w(); }
 
@@ -49,7 +49,8 @@ void tray_brightness_key(int dir){ int b=backlight_get(); if(b<0) return; backli
 /* The PC's power button: 0 a second press within 5 s turns the PC off (the button is easily pressed by accident), 1 at once, 2 nothing */
 static int power_mode; void power_off(void);
 int power_setting(const char *k, int v){ if(stricmp(k,"power_button")) return 0; power_mode= v==1 || v==2? v : 0; return 1; }
-#define OSD_TIME (osd_kind==2? 5000 : 1500)
+#define OSD_TIME (osd_kind>=2? 5000 : 1500)
+static char osd_text[128]; void tray_note(const char *t){ cpy(osd_text,t,sizeof osd_text); osd(3); }      /* a USB drive was plugged in */
 void power_button(void){
   static u32 first;                                                  /* the first press (not osd_t: a volume or brightness key in between shows its own message) */
   if(power_mode==2) return;
@@ -180,8 +181,8 @@ static void draw_tray(int by,int H){                                 /* the pill
 }
 static void draw_tray_popups(void){
   if(tray_open) tray_ui(1,-1,-1);
-  if(osd_t && osd_kind==2){ const char *s="Press the power button again to turn off"; const struct font *f=ui(FS_BOLD,15); int n=(int)strlen(s), w=ui_width(f,s,n)+80, h=56, x=((int)gfx_w-w)/2, y=dock_y()-h-14;
-    gfx_shadow(x,y,w,h,16,22,90,6); panel(x,y,w,h,16,190); power_icon(x+32,y+h/2,1,0xF87171); ui_text(f,x+58,y+(h-ui_lineh(f))/2,s,n,0xF9FAFB); return; }
+  if(osd_t && osd_kind>=2){ const char *s= osd_kind==2? "Press the power button again to turn off" : osd_text; const struct font *f=ui(FS_BOLD,15); int n=(int)strlen(s), w=ui_width(f,s,n)+80, h=56, x=((int)gfx_w-w)/2, y=dock_y()-h-14;
+    gfx_shadow(x,y,w,h,16,22,90,6); panel(x,y,w,h,16,190); pic_icon(x+32,y+h/2,28,osd_kind==2? 1 : 2,osd_kind==2? 0xF87171 : 0xF9FAFB); ui_text(f,x+58,y+(h-ui_lineh(f))/2,s,n,0xF9FAFB); return; }
   if(!osd_t || tray_open) return;
   int w=260, h=48, x=((int)gfx_w-w)/2, y=dock_y()-h-14, v= osd_kind? backlight_get() : volume_now(); char t[8]; const struct font *f=ui(FS_BOLD,13);
   gfx_shadow(x,y,w,h,16,22,90,6); panel(x,y,w,h,16,175); if(osd_kind) sun_icon(x+28,y+h/2,0xF3F4F6); else volume_icon(x+27,y+h/2,v,0xF3F4F6);

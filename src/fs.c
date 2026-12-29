@@ -3,8 +3,10 @@
    ("Desktop/notes.txt"). Directories are entries with isdir. Relative paths resolve against the calling process's current
    directory; a path starting with '/', '\' or a drive letter is absolute. The names of all files are in memory; what is in a file is
    read from the disk when it is first needed (fs_load) and forgotten again when nobody has used it for a while (fs_forget). Changes
-   are made in memory and written to the boot disk soon after (see fs_sync). */
-#define MAXFILES 8192                                                /* files and folders (Python's embeddable zip alone is 30; LibreWolf with a profile 400+) */
+   are made in memory and written to the boot disk soon after (see fs_sync).
+   USB drives (vol.c) are folders called "D:", "E:" ... in the same table: "D:/Photos/a.jpg". They are read-only, and a folder's contents
+   come into the table when somebody first looks into it. */
+#define MAXFILES 16384                                               /* files and folders (Python's embeddable zip alone is 30; LibreWolf with a profile 400+) */
 #define MAXOPEN 1024                                      /* file handles 0x5000.. (find handles start at 0x5800) */
 #define MAXTOMB 64
 #define SEEK_SET 0
@@ -25,8 +27,8 @@ static void canon_from(const char *cwd, const char *in, char *out, int max){
   char tmp[1024]; int n=0; const char *p=in; int absolute=0;
   if((p[0]=='\\'||p[0]=='/') && (p[1]=='\\'||p[1]=='/') && (p[2]=='?'||p[2]=='.') && (p[3]=='\\'||p[3]=='/')) p+=4;   /* \\?\C:\x and \\.\C:\x (long-path forms) */
   if(p[0]=='\\' && p[1]=='?' && p[2]=='?' && p[3]=='\\') p+=4;                                                       /* \??\C:\x (native paths) */
-  if(p[0] && p[1]==':'){ p+=2; absolute=1; }
-  if(*p=='/'||*p=='\\') absolute=1;
+  if(p[0] && p[1]==':'){ int l=p[0]&~32; if(l>'C' && l<='Z'){ tmp[n++]=(char)l; tmp[n++]=':'; tmp[n++]='/'; } p+=2; absolute=1; }       /* (A: and B: are C:, as always here) */
+  else if(*p=='/'||*p=='\\') absolute=1;
   if(!absolute && cwd && *cwd){ while(*cwd && n<FS_PATH) tmp[n++]=*cwd++; tmp[n++]='/'; }
   while(*p && n<(int)sizeof tmp-1) tmp[n++]=*p++; tmp[n]=0;
   int o=0, bad= *p!=0; char *t=tmp;                                       /* tmp is worked out in place (o never passes t), so that "long/.." only has to fit at the end */
@@ -34,7 +36,8 @@ static void canon_from(const char *cwd, const char *in, char *out, int max){
     char *e=t; while(*e && *e!='/' && *e!='\\') e++;
     int l=(int)(e-t); char *next=e; while(*next=='/'||*next=='\\') next++;
     if(l==0 || (l==1&&t[0]=='.')){}
-    else if(l==2 && t[0]=='.' && t[1]=='.'){ while(o>0 && tmp[o-1]!='/') o--; if(o>0) o--; }
+    else if(l==2 && o==0 && t[1]==':'){ int d=t[0]&~32; if(d!='C'){ tmp[o++]=(char)d; tmp[o++]=':'; } }       /* "/D:/x", as the Files app writes it */
+    else if(l==2 && t[0]=='.' && t[1]=='.'){ if(o==2 && tmp[1]==':'){ t=next; continue; } while(o>0 && tmp[o-1]!='/') o--; if(o>0) o--; }
     else { if(o) tmp[o++]='/'; for(int k=0;k<l;k++) tmp[o++]=t[k]; }
     t=next;
   }
@@ -48,19 +51,29 @@ static const char *leaf_of(const char *c){ const char *b=c; for(;*c;c++) if(*c==
 const char *fs_leaf(const struct ramfile *f){ return leaf_of(f->name); }
 int fs_count(void){ int n=0; for(int i=0;i<top;i++) if(files[i].used) n++; return n; }
 struct ramfile *fs_get(int k){ for(int i=0;i<top;i++) if(files[i].used && k--==0) return &files[i]; return NULL; }
+static struct ramfile *lookup(const char *c){ for(int i=0;i<top;i++) if(files[i].used && stricmp(files[i].name,c)==0) return &files[i]; return NULL; }
+static int on_vol(const char *c){ return c[0] && c[1]==':'; }
+static void vol_folder(struct ramfile *d);
 static struct ramfile *find_canon(const char *c){
   if(!*c) return NULL;
-  for(int i=0;i<top;i++) if(files[i].used && stricmp(files[i].name,c)==0) return &files[i];
-  return NULL;
+  struct ramfile *f=lookup(c); if(f || !on_vol(c)) return f;
+  char p[FS_PATH]; for(int n=0;c[n];n++){ if(c[n]=='/'){ p[n]=0; f=lookup(p); if(!f || !f->isdir) return NULL; vol_folder(f); } p[n]=c[n]; }      /* on a USB drive: perhaps in a folder nobody has looked into yet */
+  return lookup(c);
+}
+int fs_winpath(const char *c, char *out, int max){
+  int n=ksnprintf(out,(u32)max,on_vol(c)? c[2]? "%s" : "%s\\" : "C:\\%s",c); if(n>=max) n=max-1;
+  for(char *q=out;*q;q++) if(*q=='/') *q='\\';
+  return n;
 }
 struct ramfile *fs_find(const char *path){ char c[FS_PATH]; fs_canon(path,c,sizeof c); return find_canon(c); }
 int fs_isdir(const char *path){ char c[FS_PATH]; fs_canon(path,c,sizeof c); if(!*c) return 1; struct ramfile *f=find_canon(c); return f && f->isdir; }
 static int dir_canon_ok(const char *c){ if(!*c) return 1; struct ramfile *f=find_canon(c); return f && f->isdir; }
-static struct ramfile *alloc_entry(const char *c){
-  for(int i=0;i<MAXFILES;i++) if(!files[i].used){ struct ramfile *f=&files[i]; if(i>=top) top=i+1; memset(f,0,sizeof *f); f->used=1; unsigned k=0; for(;c[k]&&k<FS_PATH-1;k++) f->name[k]=c[k]; f->name[k]=0; return f; }
+static struct ramfile *alloc_from(const char *c, int from){
+  for(int i=from;i<MAXFILES;i++) if(!files[i].used){ struct ramfile *f=&files[i]; if(i>=top) top=i+1; memset(f,0,sizeof *f); f->used=1; unsigned k=0; for(;c[k]&&k<FS_PATH-1;k++) f->name[k]=c[k]; f->name[k]=0; return f; }
   return NULL;
 }
-static int tomb_gen;                                                      /* bumped when the tombstones change (the save rewrites them) */
+static struct ramfile *alloc_entry(const char *c){ return alloc_from(c,0); }
+static int tomb_gen;                                                   /* bumped when the tombstones change (the save rewrites them) */
 static void untomb(const char *c){ for(int i=0;i<ntomb;i++) if(!stricmp(tombs[i],c)){ ntomb--; if(i<ntomb) memcpy(tombs[i],tombs[ntomb],FS_PATH); tomb_gen++; return; } }
 static int is_temp(const struct ramfile *f);
 static void tomb_add(const char *c){ for(int i=0;i<ntomb;i++) if(!stricmp(tombs[i],c)) return; if(ntomb<MAXTOMB){ unsigned k=0; for(;c[k]&&k<FS_PATH-1;k++) tombs[ntomb][k]=c[k]; tombs[ntomb][k]=0; ntomb++; tomb_gen++; } }
@@ -72,14 +85,14 @@ static u64 now_ft(void){ u64 t=(time_now()+11644473600ull)*10000000ull+(u64)(tic
 static void touch(struct ramfile *f){ f->mtime=now_ft(); }
 u64 fs_mtime(const struct ramfile *f){ if(f->mtime) return f->mtime; if(!boot_ft) boot_ft=now_ft(); return boot_ft; }
 struct ramfile *fs_create(const char *path){
-  char c[FS_PATH]; fs_canon(path,c,sizeof c); if(!*c||bad_path(c)) return NULL;
+  char c[FS_PATH]; fs_canon(path,c,sizeof c); if(!*c||bad_path(c)||on_vol(c)) return NULL;
   struct ramfile *f=find_canon(c);
   if(f){ if(f->isdir) return NULL; f->size=0; f->persist=1; f->dirty=1; touch(f); fs_gen++; return f; }
   char par[FS_PATH]; parent_of(c,par); if(!dir_canon_ok(par)) return NULL;
   f=alloc_entry(c); if(!f) return NULL; f->persist=1; f->dirty=1; touch(f); untomb(c); fs_gen++; return f;
 }
 int fs_mkdir(const char *path){
-  char c[FS_PATH]; fs_canon(path,c,sizeof c); if(!*c||bad_path(c)||find_canon(c)) return -1;
+  char c[FS_PATH]; fs_canon(path,c,sizeof c); if(!*c||bad_path(c)||on_vol(c)||find_canon(c)) return -1;
   char par[FS_PATH]; parent_of(c,par); if(!dir_canon_ok(par)) return -1;
   struct ramfile *f=alloc_entry(c); if(!f) return -1; f->isdir=1; f->persist=1; f->dirty=1; touch(f); untomb(c); fs_gen++; if(!is_temp(f)) fs_sync_soon(); return 0;
 }
@@ -97,8 +110,11 @@ void fs_add(const char *name, const void *data, u64 size){
   f->isdir=0; f->boot=1; f->persist=0; f->dirty=0; f->part=0; f->data=(u8*)data; f->size=size; f->cap=size; fs_gen++;
 }
 int fs_list(const char *dir, struct ramfile **out, int max){
-  char d[FS_PATH]; fs_canon(dir,d,sizeof d); int n=0;
-  for(int i=0;i<top && n<max;i++) if(files[i].used){ char par[FS_PATH]; parent_of(files[i].name,par); if(!stricmp(par,d)) out[n++]=&files[i]; }
+  char d[FS_PATH]; fs_canon(dir,d,sizeof d); int n=0, l=(int)strlen(d);
+  if(on_vol(d)){ struct ramfile *f=find_canon(d); if(f && f->isdir) vol_folder(f); }
+  for(int i=0;i<top && n<max;i++) if(files[i].used){ const char *e=files[i].name;
+    if(l){ int k=0; while(k<l && (e[k]==d[k] || ((e[k]|32)==(d[k]|32) && (e[k]|32)>='a' && (e[k]|32)<='z'))) k++; if(k<l || e[l]!='/') continue; e+=l+1; }else if(on_vol(e)) continue;       /* (USB drives are not in C:\) */
+    const char *s=e; while(*s && *s!='/') s++; if(!*s) out[n++]=&files[i]; }
   return n;
 }
 static int has_children(const char *c){ int n=(int)strlen(c); for(int i=0;i<top;i++) if(files[i].used && !strncmp_ci(files[i].name,c,n) && files[i].name[n]=='/') return 1; return 0; }
@@ -109,7 +125,7 @@ int fmap_borrows(const void *data); int fmap_adopt(const void *data);
    pinned ones have been given away for good (fs_data: fonts, resources) and stay. Boot files are in module memory, never freed. */
 static void drop_data(struct ramfile *f){ if(f->heapd && !f->pin && !fmap_adopt(f->data)) heap_free(f->data); f->data=0; f->cap=0; f->heapd=0; f->pin=0; }
 int fs_remove(const char *path){
-  char c[FS_PATH]; fs_canon(path,c,sizeof c); struct ramfile *f=find_canon(c); if(!f) return -1;
+  char c[FS_PATH]; fs_canon(path,c,sizeof c); struct ramfile *f=find_canon(c); if(!f || f->vol) return -1;
   if(f->isdir && (has_children(c) || is_default_dir(c))) return -1;
   if(f->boot) tomb_add(c);
   if(!f->isdir) orphan_if_open(f);                                              /* still open: the handles keep the data (Windows' delete-pending) */
@@ -118,14 +134,14 @@ int fs_remove(const char *path){
 }
 static void remove_entry(struct ramfile *f){ if(f->boot) tomb_add(f->name); if(!f->isdir) orphan_if_open(f); drop_data(f); f->used=0; }
 int fs_remove_tree(const char *path){
-  char c[FS_PATH]; fs_canon(path,c,sizeof c); struct ramfile *f=find_canon(c); if(!f) return -1;
+  char c[FS_PATH]; fs_canon(path,c,sizeof c); struct ramfile *f=find_canon(c); if(!f || f->vol) return -1;
   int n=(int)strlen(c); for(int i=0;i<top;i++) if(files[i].used && !strncmp_ci(files[i].name,c,n) && files[i].name[n]=='/') remove_entry(&files[i]);
   if(is_default_dir(c) && f->isdir){ fs_gen++; fs_sync_soon(); return 0; }       /* (only emptied) */
   remove_entry(f); fs_gen++; if(!is_temp(f)) fs_sync_soon(); return 0;
 }
 int fs_rename(const char *from, const char *to){
   char a[FS_PATH], b[FS_PATH]; fs_canon(from,a,sizeof a); fs_canon(to,b,sizeof b);
-  struct ramfile *f=find_canon(a); if(!f||!*b||bad_path(b)||find_canon(b)||is_default_dir(a)) return -1;
+  struct ramfile *f=find_canon(a); if(!f||f->vol||!*b||bad_path(b)||on_vol(b)||find_canon(b)||is_default_dir(a)) return -1;
   char par[FS_PATH]; parent_of(b,par); if(!dir_canon_ok(par)) return -1;
   int na=(int)strlen(a); if(f->isdir && !strncmp_ci(b,a,na) && b[na]=='/') return -1;       /* into itself */
   int nb=(int)strlen(b); if(f->isdir && nb>na) for(int i=0;i<top;i++)             /* what is in the folder must still fit under its new name */
@@ -152,7 +168,7 @@ static void changed(struct ramfile *f, u64 from, u64 to){
   for(u64 i=from>>f->pshift;i<=(to-1)>>f->pshift;i++) f->parts|=1ull<<i;
 }
 static int fs_write(struct ramfile *f, u64 pos, const void *buf, u64 n){
-  if(f->isdir || !fs_load(f)) return -1;
+  if(f->isdir || f->vol || !fs_load(f)) return -1;
   changed(f,pos<f->size? pos : f->size,pos+n);
   if(pos+n>f->cap){
     u64 need=pos+n, nc= need<(8u<<20)? need*2+64 : need+need/4+64;                 /* double small files, grow big ones by 25% (a 160 MB download must not need 400 MB) */
@@ -189,11 +205,16 @@ static u32 data_sectors(u64 size){ return (u32)((size+511)/512); }
                     programs go on meanwhile. Only a hint: when it returns, anything may have happened to the file. */
 #define HUGE (16u<<20)
 static void got_data(struct ramfile *f, u8 *b){ f->data=b; f->cap=(u64)data_sectors(f->size)*512; f->heapd=1; f->pin=0; }
+static int get_part(const struct ramfile *f, u32 at, u32 n, u8 *b){           /* n sectors of the file from the one numbered "at", from wherever it is */
+  if(!f->vol) return dk_read(f->disk+at,n,b);
+  u64 pos=(u64)at*512, k=(u64)n*512; if(pos+k>f->size){ k=f->size-pos; memset(b+k,0,(u64)n*512-k); }
+  return vol_read(f->vol,&f->node,pos,b,k);
+}
 int fs_load(struct ramfile *f){
   f->used_t=ticks; if(f->data || !f->size || f->isdir) return 1;
-  static u32 said; u32 n=data_sectors(f->size); u8 *b= f->disk? heap_alloc((u64)n*512) : 0;
-  if(b && !dk_read(f->disk,n,b)){ got_data(f,b); return 1; }
-  if(said++<50) kdbg("  [fs!] %s (%u KB) cannot be read: %s\n",f->name,(u32)(f->size>>10),b? "the disk does not answer" : f->disk? "out of memory" : "lost");
+  static u32 said; u32 n=data_sectors(f->size); u8 *b= f->disk || f->vol? heap_alloc((u64)n*512) : 0;
+  if(b && !get_part(f,0,n,b)){ got_data(f,b); return 1; }
+  if(said++<50) kdbg("  [fs!] %s (%u KB) cannot be read: %s\n",f->name,(u32)(f->size>>10),b? "the disk does not answer" : f->disk || f->vol? "out of memory" : "lost");
   if(b) heap_free(b);
   return 0;
 }
@@ -202,6 +223,15 @@ const void *fs_owner(const void *data){ for(int i=0;i<top;i++) if(files[i].used 
 #define RC 512u                                                            /* sectors */
 static int read_at(struct ramfile *f, u64 pos, u8 *buf, u64 n){             /* 0, or -1 if the disk cannot be read */
   static u8 *rc;
+  if(f->vol && !f->data && f->size>HUGE){                                      /* the same for a USB drive, where a file may be in pieces: with a piece of its own */
+    static u8 *vc; static u32 vc_vol, vc_first; static u64 vc_at, vc_n;
+    if(!vc && !(vc=heap_alloc(RC*512))) return -1;
+    while(n){ u64 k; int in= vc_vol==f->vol && vc_first==f->node.first && pos>=vc_at && pos<vc_at+vc_n;
+      if(!in && n>=RC*512ull){ k=n; if(vol_read(f->vol,&f->node,pos,buf,k)) return -1; }
+      else { if(!in){ vc_vol=0; vc_at=pos&~511ull; vc_n=f->size-vc_at<RC*512ull? f->size-vc_at : RC*512ull; if(vol_read(f->vol,&f->node,vc_at,vc,vc_n)) return -1; vc_vol=f->vol; vc_first=f->node.first; }
+        k=vc_at+vc_n-pos; if(k>n) k=n; memcpy(buf,vc+(pos-vc_at),k); }
+      pos+=k; buf+=k; n-=k; }
+    return 0; }
   if(f->data || !f->disk || f->size<=HUGE || (!rc && !(rc=heap_alloc(RC*512)))){ if(!fs_load(f)) return -1; if(n) memcpy(buf,f->data+pos,n); return 0; }
   u32 end=f->disk+data_sectors(f->size);
   while(n){ u32 at=f->disk+(u32)(pos/512), off=(u32)(pos%512); u64 k;
@@ -212,18 +242,19 @@ static int read_at(struct ramfile *f, u64 pos, u8 *buf, u64 n){             /* 0
   return 0;
 }
 static struct { struct ramfile *f; u8 *buf; int pid; } preps[8];           /* the files being read by fs_prepare */
-static void wait_disk(void){ for(u32 t=ticks; !disk_ready(dsk) && (u32)(ticks-t)<30000;) idle_wait(); }              /* a stick may take seconds over a write, and a read has to wait for the one under way */
+static int home(const struct ramfile *f){ return f->vol? 16 : dsk; }        /* which disk it is on (for waiting, all USB drives are the same) */
+static void wait_disk(int d){ for(u32 t=ticks; !disk_ready(d) &&(u32)(ticks-t)<30000;) idle_wait(); }              /* a stick may take seconds over a write, and a read has to wait for the one under way */
 void fs_prepare(struct ramfile *f, int whole){                              /* whole=0: for ReadFile */
-  #define NEEDED (f->used && !f->data && f->size && f->disk && !f->isdir)
+  #define NEEDED (f->used && !f->data && f->size && (f->disk || f->vol) && !f->isdir)
   if(!f || !NEEDED || !cur || cur==&procs[0]) return;
-  if(f->size<=1u<<20 || (f->size>HUGE && !whole)){ wait_disk(); return; }
+  if(f->size<=1u<<20 || (f->size>HUGE && !whole)){ wait_disk(home(f)); return; }
   int s=-1; for(u32 t=ticks;;){ int busy=0; for(int i=0;i<8;i++) if(preps[i].f==f) busy=1; if(!busy) break; if((u32)(ticks-t)>60000) return; idle_wait(); }
-  if(NEEDED) wait_disk();
+  if(NEEDED) wait_disk(home(f));
   if(!NEEDED) return;
   for(int i=0;i<8;i++) if(preps[i].f==f) return; else if(!preps[i].f) s=i;
-  u32 lba=f->disk, n=data_sectors(f->size); u64 size=f->size; u8 *b= s>=0? heap_alloc((u64)n*512) : 0; if(!b) return;
+  u32 lba=f->disk, vol=f->vol, first=f->node.first, n=data_sectors(f->size); u64 size=f->size; u8 *b= s>=0? heap_alloc((u64)n*512) : 0; if(!b) return;
   preps[s].f=f; preps[s].buf=b; preps[s].pid=cur->pid; int ok=1;
-  for(u32 at=0;at<n && ok;){ u32 k=n-at>2048? 2048 : n-at; ok=!dk_read(lba+at,k,b+(u64)at*512); at+=k; if(at<n && ok){ idle_wait(); wait_disk(); ok= NEEDED && f->disk==lba && f->size==size; } }
+  for(u32 at=0;at<n && ok;){ u32 k=n-at>2048? 2048 : n-at; ok=!get_part(f,at,k,b+(u64)at*512); at+=k; if(at<n && ok){ idle_wait(); wait_disk(home(f)); ok= NEEDED && f->disk==lba && f->size==size && f->vol==vol && f->node.first==first; } }
   preps[s].f=0; if(ok){ got_data(f,b); f->used_t=ticks; } else heap_free(b);
 }
 void fs_proc_exit(int pid){ for(int i=0;i<8;i++) if(preps[i].f && preps[i].pid==pid){ heap_free(preps[i].buf); preps[i].f=0; } }
@@ -231,19 +262,26 @@ static int saved_ok(const struct ramfile *f);
 /* The main loop: while less than a third of the RAM is free, files that are on the disk as they are in memory leave memory, the one that nobody
    has used for the longest time first - at least a minute (5 s when RAM is really short). Programs and DLLs count as used four times
    as recently: LibreWolf's xul.dll (160 MB) is needed again for every new tab, and takes a stick 5 s. */
+static u64 want_free;                                                       /* somebody waits for this much (want_memory) */
 static void fs_forget(void){
   static u32 last; if((u32)(ticks-last)<1000 || disk_busy(dsk)) return; last=ticks;
   u64 sum=0, total=mm_total();
-  for(int n=0;n<64;n++){ u64 left=mm_free(); if(left>=total/3) break;
-    int low=left<total/5; u32 idle= low? 5000 : 60000, most=0; struct ramfile *b=0;
+  for(int n=0;n<64;n++){ u64 left=mm_free(); if(left>=total/3 && left>=want_free) break;
+    int low=left<total/5 || left<want_free; u32 idle= want_free? 1000 : low? 5000 : 60000, most=0; struct ramfile *b=0;
     for(int i=0;i<top;i++){ struct ramfile *f=&files[i]; u32 age=ticks-f->used_t;
-      if(!f->used || !f->heapd || !f->data || f->pin || f->dirty || !f->part || f->parts || !f->disk || f->size<(low? 1u : 32768u) || age<idle) continue;
+      if(!f->used || !f->heapd || !f->data || f->pin || (!f->vol && (f->dirty || !f->part || f->parts || !f->disk)) || f->size<(low? 1u : 32768u) || age<idle) continue;
       if(f->size>1 && f->data[0]=='M' && f->data[1]=='Z') age/=4;
-      if((b && age<=most) || !saved_ok(f) || fmap_borrows(f->data)) continue;
+      if((b && age<=most) || (!f->vol && !saved_ok(f)) || fmap_borrows(f->data)) continue;
       b=f; most=age; }
     if(!b) break;
     sum+=b->cap; drop_data(b); }
   if(sum>>23) kdbg("  [fs] %u MB of files not in use left memory\n",(u32)(sum>>20));
+}
+/* In a program's call, before a big file comes into memory: what was copied before it may still be there, waiting to be saved. Up to 60 s */
+static void want_memory(u64 size){
+  u64 need=size+size/16+(64u<<20); if(!cur || cur==&procs[0] || size<4u<<20 || need>mm_total()) return;
+  for(u32 t=ticks; mm_free()<need && (u32)(ticks-t)<60000;){ want_free=need; idle_wait(); }
+  want_free=0;
 }
 /* a file bigger than half of the saved-data area stays in RAM only (it would otherwise make every save fail and so lose all the other saved files and settings) */
 static int is_temp(const struct ramfile *f){ const char *n=f->name; return (n[0]|32)=='t' && (n[1]|32)=='e' && (n[2]|32)=='m' && (n[3]|32)=='p' && (n[4]=='/' || n[4]==0); }   /* C:\Temp is never saved */
@@ -603,7 +641,7 @@ static struct kfile *alloc_open_any(struct ramfile *f, int w, int app){         
   for(int i=0;i<MAXOPEN;i++) if(!opens[i].used){ opens[i]=(struct kfile){1,w,app,f,app?f->size:0,1}; return &opens[i]; }
   win32_set_last_error(4); return NULL;                                              /* ERROR_TOO_MANY_OPEN_FILES */
 }
-static struct kfile *alloc_open(struct ramfile *f, int w, int app){ if(f->isdir) return NULL; return alloc_open_any(f,w,app); }
+static struct kfile *alloc_open(struct ramfile *f, int w, int app){ if(f->isdir) return NULL; if(w && f->vol){ win32_set_last_error(19); return NULL; }      /* ERROR_WRITE_PROTECT */return alloc_open_any(f,w,app); }
 /* A file deleted while open (SQLite deletes its journals this way) keeps working through the handles that are open, as on Windows:
    its data moves to a nameless entry outside the file table, freed when the last handle closes. The table slot is freed right away. */
 static int is_orphan(const struct ramfile *f){ return f<files || f>=files+MAXFILES; }
@@ -611,8 +649,8 @@ static int orphan_if_open(struct ramfile *f){
   int n=0; for(int i=0;i<MAXOPEN;i++) if(opens[i].used && opens[i].f==f) n++;
   if(!n) return 0;
   struct ramfile *o=heap_alloc(sizeof *o); if(!o) return 0;
-  fs_load(f);                                                                          /* (its place on the disk is given up) */
-  *o=*f; o->disk=0; o->part=0; o->persist=0; o->boot=0; o->name[0]=0;
+  if(!f->vol) fs_load(f);                                                              /* (its place on the disk is given up) */
+  *o=*f;o->disk=0; o->part=0; o->persist=0; o->boot=0; o->name[0]=0;
   for(int i=0;i<MAXOPEN;i++) if(opens[i].used && opens[i].f==f) opens[i].f=o;
   f->data=0; f->heapd=0; f->pin=0; f->size=0; f->cap=0; return 1;
 }
@@ -622,6 +660,60 @@ static void close_kfile(struct kfile *k){
     drop_data(f); heap_free(f); return; }
   if(f->dirty && !is_temp(f)) fs_sync_soon();
 }
+
+/* ---- USB drives (vol.c) ---- */
+#define FINDS 64
+static struct { u8 used, dots; int n, next; struct ramfile **list; } finds[FINDS];        /* FindFirstFile, below */
+#ifndef VOL_FILES                                                          /* (a test may set it) */
+#define VOL_FILES (MAXFILES-3000)
+#endif                                        /* the table is never filled with a stick's files: C: needs room too */
+/* The table is full of folders that were looked into: they are forgotten, and read again when somebody comes back. What a program has
+   open, is going through or has in memory stays, and so do the folders. */
+static void vol_evict(void){
+  static u8 keep[MAXFILES]; memset(keep,0,sizeof keep); int n=0;
+  #define KEEP(p) do{ u64 at_=(u64)((p)-files); if((p)>=files && at_<MAXFILES) keep[at_]=1; }while(0)
+  for(int i=0;i<MAXOPEN;i++) if(opens[i].used) KEEP(opens[i].f);
+  for(int i=0;i<FINDS;i++) if(finds[i].used) for(int k=finds[i].next;k<finds[i].n;k++) KEEP(finds[i].list[k]);
+  for(int i=0;i<8;i++) if(preps[i].f) KEEP(preps[i].f);
+  for(int i=0;i<top;i++){ struct ramfile *f=&files[i]; if(!f->used || !f->vol) continue;
+    if(f->isdir){ if(f->listed) f->listed=2; } else if(!keep[i] && (!f->data || (f->heapd && !f->pin && (u32)(ticks-f->used_t)>1000 && !fmap_borrows(f->data)))){ drop_data(f); f->used=0; n++; } }
+  while(top && !files[top-1].used) top--;
+  fs_gen++; kdbg("  [fs] the file table was full: %d names on USB drives left it\n",n);
+}
+struct listing { struct ramfile *d; int from, first, n, again, lost; };
+static void vol_entry(void *ctx, const char *name, int dir, u64 size, u64 time, const struct vnode *node){
+  struct listing *l=ctx; char c[FS_PATH+16]; const char *dot=0; for(const char *q=name;*q;q++) if(*q=='.' && q>name) dot=q;
+  if(strlen(l->d->name)+1+strlen(name)>=FS_PATH || l->n>=VOL_FILES){ l->lost++; return; }
+  ksnprintf(c,sizeof c,"%s/%s",l->d->name,name);
+  if(l->again){ struct ramfile *f=lookup(c); if(f && f->node.first==node->first && f->isdir==!!dir) return; }
+  for(int k=2;k<100;k++){                                                   /* "ete" for "ete" and "été": two files must not have one name */
+    int same=0; if(l->again) same=lookup(c)!=0; else for(int i=l->first;i<l->from && !same;i++) same= files[i].used && !stricmp(files[i].name,c);
+    if(!same) break;
+    ksnprintf(c,sizeof c,"%s/%.*s~%d%s",l->d->name,dot? (int)(dot-name) : (int)strlen(name),name,k,dot? dot : ""); if(strlen(c)>=FS_PATH){ l->lost++; return; } }
+  struct ramfile *f=alloc_from(c,l->from); if(!f){ l->lost++; return; }
+  l->from=(int)(f-files)+1;
+  f->vol=l->d->vol; f->node=*node; f->isdir=!!dir; f->size=dir? 0 : size; f->mtime=time; l->n++;
+}
+static void vol_folder(struct ramfile *d){                                  /* what is in the folder comes into the table */
+  static u32 full_t; if(!d->vol || d->listed==1 || (d->listed==3 && (u32)(ticks-full_t)<2000)) return;
+  struct listing l; int ok;
+  for(int round=0;round<2;round++){                                         /* a second time when the table got full on the way */
+    int n=0, from=-1; for(int i=0;i<top;i++) if(!files[i].used){ if(from<0) from=i; } else n++;
+    if(from<0) from=top;
+    l=(struct listing){d,from,from,n,d->listed>=2,0};
+    ok=vol_list(d->vol,&d->node,&l,vol_entry); d->listed=1; if(!l.lost || l.n<VOL_FILES) break;
+    d->listed=3; full_t=ticks; if(!round) vol_evict(); }                    /* (3: some are missing, another try later) */
+  if(!ok || l.lost) kdbg("  [fs!] %s: %s, %d names left out\n",d->name,ok? "read" : "could not be read to its end",l.lost);
+}
+void fs_mount(const char *drive, u32 vol, const struct vnode *root){ struct ramfile *f=alloc_entry(drive); if(f){ f->isdir=1; f->vol=vol; f->node=*root; } fs_gen++; }
+void fs_unmount(u32 vol){                                                   /* pulled out: open files stay open, but reading them fails */
+  for(int i=0;i<top;i++) if(files[i].used && files[i].vol==vol){ if(!files[i].isdir) orphan_if_open(&files[i]); drop_data(&files[i]); files[i].used=0; }
+  fs_gen++;
+}
+static void vol_wait(const char *path){                                     /* first, in a program's call that may have to read a folder: not while a stick is busy writing */
+  char c[FS_PATH]; fs_canon(path,c,sizeof c); if(on_vol(c) && cur && cur!=&procs[0]) wait_disk(16);
+}
+static int read_only(const char *path){ char c[FS_PATH]; fs_canon(path,c,sizeof c); if(!on_vol(c)) return 0; win32_set_last_error(vol_drive(c[0])? 19 : 3); return 1; }      /* ERROR_WRITE_PROTECT, or no such drive */
 
 /* ---- C stdio (msvcrt/ucrt) ---- */
 static void *WINAPI c_fopen(const char *path, const char *mode){
@@ -675,7 +767,7 @@ static int WINAPI c_rename(const char *a, const char *b){ return fs_rename(a,b);
 static int WINAPI c__mkdir(const char *p){ return fs_mkdir(p); }
 static int WINAPI c__rmdir(const char *p){ struct ramfile *f=fs_find(p); if(!f||!f->isdir) return -1; return fs_remove(p); }
 static int WINAPI c__chdir(const char *p){ return fs_chdir(p); }
-static char *WINAPI c__getcwd(char *b, int n){ char t[FS_PATH+3]; int k=0; t[k++]='C'; t[k++]=':'; t[k++]='\\'; for(const char *q=cur->cwd;*q;q++) t[k++]=*q=='/'? '\\' : *q; t[k]=0; if(!b||n<=k) return 0; memcpy(b,t,k+1); return b; }
+static char *WINAPI c__getcwd(char *b, int n){ char t[FS_PATH+3]; int k=fs_winpath(cur->cwd,t,sizeof t); if(!b||n<=k) return 0; memcpy(b,t,k+1); return b; }
 
 /* ---- kernel32 file handles: 0x5000+i ---- */
 #define H_FILE 0x5000
@@ -695,7 +787,7 @@ int fs_hclose(u64 h){
 void fs_haddref(u64 h){ if(fs_is_handle(h)) opens[h-H_FILE].refs++; }
 /* SetEndOfFile: the file ends at the current position. Growing allocates the exact size once (a large download is pre-sized this way instead of grown step by step). */
 int fs_set_eof(u64 h){
-  if(!fs_is_handle(h)) return 0; struct kfile *k=&opens[h-H_FILE]; struct ramfile *f=k->f; u64 pos=k->pos;
+  if(!fs_is_handle(h)) return 0; struct kfile *k=&opens[h-H_FILE]; struct ramfile *f=k->f; u64 pos=k->pos; if(f->vol){ win32_set_last_error(19); return 0; }
   if(pos && !fs_load(f)) return 0;
   if(pos>f->cap){ u8 *nd=heap_alloc(pos+64); if(!nd) return 0; if(f->size) memcpy(nd,f->data,f->size); drop_data(f); f->data=nd; f->cap=pos+64; f->heapd=1; }
   if(pos>f->size){ changed(f,f->size,pos); memset(f->data+f->size,0,pos-f->size); }
@@ -723,9 +815,10 @@ int fs_file_write_at(struct ramfile *f, u64 pos, const void *d, u64 n){ int r=fs
 static u64 WINAPI k_CreateFileA(const char *name, u32 access, u32 share, void *sa, u32 disp, u32 fl, u64 tmpl){
   (void)share;(void)sa;(void)fl;(void)tmpl;
   if(pipe_is_path(name)){ u64 ph=pipe_open_client(name); if(!ph) win32_set_last_error(2); return ph? ph : (u64)-1; }          /* \\\\.\\pipe\\name */
-  { const char *p=name; if(p[0]=='\\' && p[1]=='\\' && (p[2]=='?' || p[2]=='.') && p[3]=='\\') p+=4; if(p[0] && p[1]==':') p+=2;
+  { const char *p=name; if(p[0]=='\\' && p[1]=='\\' && (p[2]=='?' || p[2]=='.') && p[3]=='\\') p+=4; else if((p[0]=='/' || p[0]=='\\') && p[1] && p[2]==':') p++;      /* (/D:/x) */ if(p[0] && p[1]==':') p+=2;
     for(;*p;p++) if(*p==':'){ win32_set_last_error(123); return (u64)-1; } }   /* "file:stream" - no alternate data streams here, as on a FAT32 drive (ERROR_INVALID_NAME) */
-  struct ramfile *f=fs_find(name); int w=(access&0x40000000)!=0;
+  vol_wait(name); struct ramfile *f=fs_find(name); int w=(access&0x40000000)!=0;
+  if((w || disp==1 || disp==2 || disp==5 || (disp==4 && !f)) && !(f && f->isdir) && read_only(name)) return (u64)-1;
   if(f && f->isdir){                                                 /* a directory: only with FILE_FLAG_BACKUP_SEMANTICS (to query it) */
     if(!(fl&0x02000000) || disp==1 || disp==2){ win32_set_last_error(5); return (u64)-1; }
     struct kfile *k=alloc_open_any(f,0,0); if(!k) return (u64)-1; win32_set_last_error(0); return H_FILE+(k-opens);
@@ -759,16 +852,16 @@ static u32 WINAPI k_SetFilePointer(u64 h, i32 lo, i32 *hi, u32 how){
 static int WINAPI k_SetFilePointerEx(u64 h, i64 off, u64 *np, u32 how){ return seek64(h,off,how,np); }
 static int WINAPI k_GetFileSizeEx(u64 h, u64 *sz){ if(!fs_is_handle(h)){ win32_set_last_error(6); return 0; } *sz=opens[h-H_FILE].f->isdir? 0 : opens[h-H_FILE].f->size; return 1; }
 static u32 WINAPI k_GetFileAttributesA(const char *p){
-  char c[FS_PATH]; fs_canon(p,c,sizeof c); if(!*c) return 0x10;
-  struct ramfile *f=find_canon(c); if(!f){ win32_set_last_error(2); return 0xFFFFFFFF; } return f->isdir? 0x10 : 0x80;
+  vol_wait(p); char c[FS_PATH]; fs_canon(p,c,sizeof c); if(!*c) return 0x10;
+  struct ramfile *f=find_canon(c); if(!f){ win32_set_last_error(2); return 0xFFFFFFFF; } return f->isdir? 0x10 : f->vol? 0x01 : 0x80;
 }
-static int WINAPI k_DeleteFileA(const char *p){ struct ramfile *f=fs_find(p); if(!f){ win32_set_last_error(2); return 0; } if(f->isdir){ win32_set_last_error(5); return 0; } return fs_remove(p)==0; }
+static int WINAPI k_DeleteFileA(const char *p){ if(read_only(p)) return 0; struct ramfile *f=fs_find(p); if(!f){ win32_set_last_error(2); return 0; } if(f->isdir){ win32_set_last_error(5); return 0; } return fs_remove(p)==0; }
 static void WINAPI k_WillowsFsBatch(int on){            /* Willows extension: 1 = postpone disk saves, 0 = save once now */
   if(on){ fs_batch++; return; }
   if(fs_batch && --fs_batch==0 && fs_batch_pending){ fs_batch_pending=0; fs_sync_soon(); }
 }
-static int WINAPI k_CreateDirectoryA(const char *p, void *sa){ (void)sa; if(fs_find(p)){ win32_set_last_error(183); return 0; } if(fs_mkdir(p)){ win32_set_last_error(3); return 0; } win32_set_last_error(0); return 1; }
-static int WINAPI k_RemoveDirectoryA(const char *p){ struct ramfile *f=fs_find(p); if(!f||!f->isdir){ win32_set_last_error(3); return 0; } if(fs_remove(p)){ win32_set_last_error(145); return 0; } return 1; }
+static int WINAPI k_CreateDirectoryA(const char *p, void *sa){ (void)sa; if(fs_find(p)){ win32_set_last_error(183); return 0; } if(read_only(p)) return 0; if(fs_mkdir(p)){ win32_set_last_error(3); return 0; } win32_set_last_error(0); return 1; }
+static int WINAPI k_RemoveDirectoryA(const char *p){ if(read_only(p)) return 0; struct ramfile *f=fs_find(p); if(!f||!f->isdir){ win32_set_last_error(3); return 0; } if(fs_remove(p)){ win32_set_last_error(145); return 0; } return 1; }
 
 /* directory listing */
 static int glob_ci(const char *p, const char *s){
@@ -778,20 +871,20 @@ static int glob_ci(const char *p, const char *s){
 }
 /* Directory listings. As on Windows, a folder other than the drive root lists "." and ".." first, so an empty folder is a
    successful listing, not an error (Firefox's storage code treats a failed listing of its empty storage\temporary as fatal). */
-#define MAXFIND 64
+#define MAXFIND FINDS
 #define H_FIND 0x5800
-#define FINDMAX 512
-static struct { u8 used, dots; int n, next; struct ramfile *list[FINDMAX]; } finds[MAXFIND];
+static void find_end(int h){ if(finds[h].used){ finds[h].used=0; heap_free(finds[h].list); finds[h].list=0; } }
 static int find_fill(int h, u8 *fd){
   memset(fd,0,320);
   if(finds[h].dots){ int two= finds[h].dots==2; finds[h].dots--; *(u32*)fd=0x10; fd[44]='.'; if(two) fd[45]='.'; return 1; }   /* "." then ".." */
   if(finds[h].next>=finds[h].n) return 0;
   struct ramfile *f=finds[h].list[finds[h].next++];
-  *(u32*)fd= f->isdir? 0x10 : 0x80; *(u32*)(fd+28)=(u32)(f->size>>32); *(u32*)(fd+32)=(u32)f->size;
+  *(u32*)fd= f->isdir? 0x10 : f->vol? 0x01 : 0x80; *(u32*)(fd+28)=(u32)(f->size>>32); *(u32*)(fd+32)=(u32)f->size;
   u64 t=fs_mtime(f); memcpy(fd+4,&t,8); memcpy(fd+12,&t,8); memcpy(fd+20,&t,8);       /* creation, access, write time */
   const char *lf=fs_leaf(f); unsigned n=0; while(lf[n] && n<259){ fd[44+n]=lf[n]; n++; } fd[44+n]=0; return 1;
 }
 static u64 WINAPI k_FindFirstFileA(const char *pat, u8 *fd){
+  vol_wait(pat);
   for(int i=0;i<MAXFIND;i++) if(!finds[i].used){
     char dirp[520]; unsigned k=0; int cut=-1; for(;pat[k];k++) if(pat[k]=='/'||pat[k]=='\\') cut=(int)k;
     if(cut>=(int)sizeof dirp){ win32_set_last_error(206); return (u64)-1; }                       /* ERROR_FILENAME_EXCED_RANGE */
@@ -800,27 +893,35 @@ static u64 WINAPI k_FindFirstFileA(const char *pat, u8 *fd){
     const char *lp= cut>=0? pat+cut+1 : pat; char leaf[260]; unsigned n=0; while(lp[n] && n<259){ leaf[n]=lp[n]; n++; } leaf[n]=0;
     if(!n || !strcmp(leaf,"*.*")){ leaf[0]='*'; leaf[1]=0; }
     char canon[FS_PATH]; fs_canon(dirp,canon,sizeof canon);
-    finds[i].used=1; finds[i].n=0; finds[i].next=0; finds[i].dots= (canon[0] && glob_ci(leaf,"."))? 2 : 0;   /* the root has no "." and ".." */
-    int cnt=fs_list(dirp, finds[i].list, FINDMAX), m=0;
-    for(int j=0;j<cnt;j++) if(glob_ci(leaf,fs_leaf(finds[i].list[j]))) finds[i].list[m++]=finds[i].list[j];
-    finds[i].n=m;
-    if(find_fill(i,fd)) return H_FIND+i; finds[i].used=0; win32_set_last_error(2); return (u64)-1;  /* nothing matches: ERROR_FILE_NOT_FOUND */
+    static struct ramfile *all[MAXFILES]; int cnt=fs_list(dirp,all,MAXFILES), m=0;
+    for(int j=0;j<cnt;j++) if(glob_ci(leaf,fs_leaf(all[j]))) all[m++]=all[j];
+    struct ramfile **list=heap_alloc((u64)(m+1)*sizeof *list); if(!list){ win32_set_last_error(8); return (u64)-1; }
+    memcpy(list,all,(u64)m*sizeof *list); finds[i].list=list; finds[i].n=m; finds[i].used=1; finds[i].next=0;
+    finds[i].dots= (canon[0] && !(on_vol(canon) && !canon[2]) && glob_ci(leaf,"."))? 2 : 0;   /* the root has no "." and ".." */
+    if(find_fill(i,fd)) return H_FIND+i; find_end(i); win32_set_last_error(2); return (u64)-1;  /* nothing matches: ERROR_FILE_NOT_FOUND */
   }
   win32_set_last_error(4); return (u64)-1;
 }
 static int WINAPI k_FindNextFileA(u64 h, u8 *fd){ if(h<H_FIND||h>=H_FIND+MAXFIND||!finds[h-H_FIND].used) return 0; if(find_fill((int)(h-H_FIND),fd)) return 1; win32_set_last_error(18); return 0; }
-static int WINAPI k_FindClose(u64 h){ if(h>=H_FIND&&h<H_FIND+MAXFIND) finds[h-H_FIND].used=0; return 1; }
+static int WINAPI k_FindClose(u64 h){ if(h>=H_FIND&&h<H_FIND+MAXFIND) find_end((int)(h-H_FIND)); return 1; }
 static int WINAPI k_CopyFileA(const char *src, const char *dst, int failIfExists){
+  vol_wait(src); if(read_only(dst)) return 0;
   struct ramfile *a=fs_find(src); if(!a||a->isdir){ win32_set_last_error(2); return 0; }
+  if(a->vol && disk_ok){ u64 used, total; char c[FS_PATH]; fs_canon(dst,c,sizeof c); fs_disk_usage(&used,&total);      /* from a USB drive: it must fit, or nothing more is saved at all (fs_sync) */
+    if(strncmp_ci(c,"temp/",5) && (a->size>total/2 || used+a->size+(1u<<20)>total)){ win32_set_last_error(112); return 0; } }            /* ERROR_DISK_FULL */
   struct ramfile *ex=fs_find(dst); if(ex && (failIfExists||ex->isdir)){ win32_set_last_error(80); return 0; }
   if(a==ex){ win32_set_last_error(32); return 0; }                               /* ERROR_SHARING_VIOLATION: onto itself */
+  if(a->vol && !a->data){ want_memory(a->size); if(!(a=fs_find(src)) || a->isdir){ win32_set_last_error(2); return 0; } }
   fs_prepare(a,1); if(!(a=fs_find(src)) || a->isdir){ win32_set_last_error(2); return 0; }
-  if(!fs_load(a)){ win32_set_last_error(1117); return 0; }
+  if(!fs_load(a)){ win32_set_last_error(a->size>mm_free()? 8 : 1117); return 0; }
   u8 *data=a->data; u64 size=a->size;
   struct ramfile *b=fs_create(dst); if(!b){ win32_set_last_error(3); return 0; } b->size=0;
+  if(a->vol && a->heapd && !a->pin && !fmap_borrows(data)){                        /* it was only read for this: the copy takes the memory over (a film must not need room twice) */
+    drop_data(b); b->data=data; b->size=size; b->cap=a->cap; b->heapd=1; b->part=0; a->data=0; a->cap=0; a->heapd=0; b->dirty=1; fs_sync_soon(); return 1; }
   if(size && fs_write(b,0,data,size)){ win32_set_last_error(8); return 0; } b->persist=1; b->dirty=1; fs_sync_soon(); return 1;
 }
 static int WINAPI k_MoveFileA(const char *src, const char *dst){
+  if(read_only(src) || read_only(dst)) return 0;
   if(!fs_find(src)){ win32_set_last_error(2); return 0; } if(fs_find(dst)){ win32_set_last_error(183); return 0; }
   if(fs_rename(src,dst)){ win32_set_last_error(3); return 0; } return 1;
 }
@@ -834,13 +935,13 @@ static int WINAPI k_MoveFileExA(const char *src, const char *dst, u32 fl){      
   return r;
 }
 static u32 WINAPI k_GetCurrentDirectoryA(u32 n, char *b){
-  char t[FS_PATH+3]; int k=0; t[k++]='C'; t[k++]=':'; t[k++]='\\'; for(const char *q=cur->cwd;*q;q++) t[k++]=*q=='/'? '\\' : *q; t[k]=0;
+  char t[FS_PATH+3]; int k=fs_winpath(cur->cwd,t,sizeof t);
   if(n<=(u32)k) return k+1; memcpy(b,t,k+1); return k;
 }
 static int WINAPI k_SetCurrentDirectoryA(const char *p){ if(fs_chdir(p)){ win32_set_last_error(2); return 0; } return 1; }
 static u32 WINAPI k_GetFullPathNameA(const char *p, u32 n, char *b, char **filepart){
   char c[FS_PATH]; fs_canon(p,c,sizeof c); if(bad_path(c)){ win32_set_last_error(206); return 0; }                    /* ERROR_FILENAME_EXCED_RANGE */
-  char t[FS_PATH+3]; int k=0; t[k++]='C'; t[k++]=':'; t[k++]='\\'; int lp=k; for(const char *q=c;*q;q++){ t[k]=*q=='/'? '\\' : *q; if(*q=='/') lp=k+1; k++; } t[k]=0;
+  char t[FS_PATH+3]; int k=fs_winpath(c,t,sizeof t), lp=k; while(lp>0 && t[lp-1]!='\\') lp--;
   if(n<=(u32)k) return k+1; memcpy(b,t,k+1); if(filepart) *filepart=b+lp; return k;
 }
 

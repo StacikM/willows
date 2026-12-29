@@ -213,7 +213,7 @@ static DWORD WINAPI y_SearchPathW(const u16 *path, const u16 *file, const u16 *e
     int j=i; while(j<dn && dirs[j]!=';') j++;
     if(abs) ksnprintf(t,sizeof t,"%s%s",f,e); else ksnprintf(t,sizeof t,"%.*s/%s%s",j-i,dirs+i,f,e);
     struct ramfile *r=fs_find(t);
-    if(r && !r->isdir){ char full[300]; int l=ksnprintf(full,sizeof full,"C:\\%s",r->name); for(char *q=full;*q;q++) if(*q=='/') *q='\\';
+    if(r && !r->isdir){ char full[300]; int l=fs_winpath(r->name,full,sizeof full);
       if((DWORD)l+1>n) return (DWORD)l+1;
       a2w(full,buf,(int)n);
       if(part){ int k=l; while(k>0 && full[k-1]!='\\') k--; if(cur->img.is32) *(u32 *)part=(u32)(u64)(buf+k); else *part=buf+k; }   /* (a 32-bit program's pointer is 4 bytes) */

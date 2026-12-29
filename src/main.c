@@ -108,6 +108,7 @@ void kmain(u32 magic, u32 mbi_addr){
     smp_check(); stall_check();                                                /* a freeze (something held the CPU) leaves a trace in the log */
     fs_service();                                                   /* deferred saving of changed files (at most every 2 s) */
     usb_service();                                                  /* USB devices plugged in or out */
+    vol_service();                                                  /* USB drives get and lose their letters (D:, E:, ...) */
     acpi_service();                                                 /* the battery */
     wifi_poll();                                                    /* the Wi-Fi card's messages, once it runs */
     klog_service();                                                /* the kernel log goes to C:\System\boot-log.txt */

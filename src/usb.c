@@ -66,7 +66,7 @@ struct hc {
 #define MAXDEV 64
 static struct hc hcs[MAXHC]; static int nhc;
 static struct dev devs[MAXDEV];
-static struct dev *disks[8]; static int ndisks;
+static struct dev *disks[8]; static int ndisks; static u32 plugs[8], plug_count;      /* plugs: which plugging-in a disk came with (vol.c: is it still the same one?) */
 static volatile int in_poll;
 static int booted;                                                          /* after usb_init: messages to the serial log only (on the console they */
 #define note(...) do{ if(booted) kdbg(__VA_ARGS__); else kprintf(__VA_ARGS__); }while(0)   /* would open a Console window over the desktop, taking the keyboard) */
@@ -568,6 +568,9 @@ static int scsi(struct dev *d, const u8 *cb, int cbn, void *data, u32 len, int i
   if(csw[12]==2){ msc_reset(d); return -1; }
   return csw[12]? 1 : 0;
 }
+/* Which number a new disk gets. One that was used before only when there is no other, and never the number of the disk the files are saved
+   on, or one with writes still on their way: what was meant for the old disk must not go to this one. */
+static int disk_place(void);
 static int msc_start(struct dev *d){
   u8 cb[16], *b=bounce;
   memset(cb,0,16); cb[0]=0x12; cb[4]=36;                                    /* INQUIRY */
@@ -589,7 +592,7 @@ static int msc_start(struct dev *d){
   u32 last=(u32)b[0]<<24|(u32)b[1]<<16|(u32)b[2]<<8|b[3], bs=(u32)b[4]<<24|(u32)b[5]<<16|(u32)b[6]<<8|b[7];
   if(bs!=512){ note("USB: %s has %u-byte sectors: not used for saved files\n",d->name,bs); return -1; }
   d->sectors=(u64)last+1; d->msc_ok=1;
-  if(ndisks<8){ d->disk_ix=ndisks; disks[ndisks++]=d; }
+  int ix=disk_place(); if(ix>=0){ d->disk_ix=ix; disks[ix]=d; plugs[ix]=++plug_count; if(ix>=ndisks) ndisks=ix+1; } else kdbg("  [usb!] no place for another disk\n");
   note("USB: %s, %u MB\n",d->name,(u32)(d->sectors>>11));
   return 0;
 }
@@ -626,6 +629,11 @@ static u32 rd_until, wq_since; static int rd_now;                          /* so
 static int reads_first(void){ return rd_now || ((i32)(rd_until-ticks)>0 && (u32)(ticks-wq_since)<READ_FIRST); }
 static int sync_ix=-1; static u32 sync_t;                                /* the disk written to since its cache was last emptied, and when that was */
 static struct dev *disk(int ix){ struct dev *d= ix>=0 && ix<ndisks? disks[ix] : 0; return d && d->msc_ok? d : 0; }
+static int disk_place(void){
+  if(ndisks<8) return ndisks;
+  for(int i=0;i<8;i++){ int queued= disks[i] || i==sync_ix || 16+i==fs_disk(); for(struct wq *w=wq_head;w;w=w->next) if(w->ix==i) queued=1; if(!queued) return i; }
+  return -1;
+}
 static void wq_pop(void){ struct wq *w=wq_head; wq_head=w->next; if(!wq_head) wq_tail=0; wq_bytes-=w->n*512; heap_free(w); }
 static void w_begin(struct dev *d, const u8 *cb, u32 k){ W.d=d; W.k=k; W.tag=msc_command(d,cb,10,k*512,0); W.t=W.t0=ticks; W.stage=1; bulk_start(d,d->bout,d->ctl+1024,31); }
 static void w_done(int ok){                                                /* the answer is in, or it went wrong: then once more, waiting for it */
@@ -677,5 +685,6 @@ int usb_disk_write(int ix, u32 lba, u32 n, const void *buf){
     p+=k*512; lba+=k; n-=k; }
   return 0;
 }
+u32 usb_disk_plug(int d){ return usb_disk_ok(d)? plugs[d] : 0; }
 u64 usb_disk_sectors(int d){ return d>=0 && d<ndisks && disks[d]? disks[d]->sectors : 0; }
 const char *usb_disk_name(int d){ return d>=0 && d<ndisks && disks[d]? disks[d]->name : "USB drive"; }

@@ -907,12 +907,21 @@ static void arc(int cx,int cy,int r,int a0,int a1,int thick16,u32 c){     /* an 
   int lx=cx+isin(a0)*r/1024, ly=cy-isin(a0+1024)*r/1024;
   for(int a=a0+128;a<=a1;a+=128){ int x=cx+isin(a)*r/1024, y=cy-isin(a+1024)*r/1024; gfx_line_aa(lx,ly,x,y,thick16,c); lx=x; ly=y; }
 }
-static void power_draw(int w,int h,const char *k,u32 c,u32 c2,int kind){    /* line icons, in quarter pixels: 0 restart (circular arrow), 1 shut down */
-  (void)w;(void)h;(void)k;(void)c2;
-  if(kind){ arc(56,56,32,560,4096-560,120,c); gfx_line_aa(56,16,56,48,120,c); }
-  else { arc(56,56,32,700,4096,120,c); gfx_line_aa(60,24,44,8,120,c); gfx_line_aa(60,24,44,40,120,c); }   /* clockwise, the arrow at the top points on */
+/* Icons that are pictures (C:\System\Icons, white on nothing): only their alpha counts, so one picture serves in any colour. They are four
+   times as large as they are shown, and smooth() makes them small. */
+static struct { const char *file; u32 *px; int w, h; u8 tried; } pics[]={ {"/System/Icons/restart.png",0,0,0,0}, {"/System/Icons/shutdown.png",0,0,0,0}, {"/System/Icons/usb.png",0,0,0,0} };
+static void pic_draw(int w,int h,const char *k,u32 c,u32 c2,int i){
+  (void)k;(void)c2; u32 *row=heap_alloc((u64)w*4); if(!row) return;
+  for(int y=0;y<h;y++){ for(int x=0;x<w;x++){ u32 a=pics[i].px[y*pics[i].h/h*pics[i].w+x*pics[i].w/w]>>24;
+      row[x]=a<<24|(((c>>16)&255)*a/255)<<16|(((c>>8)&255)*a/255)<<8|(c&255)*a/255; }
+    gfx_blit_alpha(0,y,w,1,row,w); }
+  heap_free(row);
 }
-static void power_icon(int cx,int cy,int kind,u32 c){ smooth(cx-14,cy-14,28,28,"",c,0,kind,power_draw); }
+static void pic_icon(int cx,int cy,int s,int i,u32 c){
+  if(!pics[i].px && !pics[i].tried){ pics[i].tried=1; pics[i].px=png_file(pics[i].file,&pics[i].w,&pics[i].h); }
+  if(pics[i].px) smooth(cx-s/2,cy-s/2,s,s,"",c,0,i,pic_draw);
+}
+static void power_icon(int cx,int cy,int kind,u32 c){ pic_icon(cx,cy,28,kind,c); }           /* 0 restart, 1 shut down */
 static void grid_draw(int s,int h,const char *n,u32 bg,u32 c2,int v){    /* the "Demos & tests" tile: a rounded square with four dots */
   (void)h;(void)n;(void)c2;(void)v; gfx_round_rect(0,0,s,s,s/4,bg); int d=s/5, g=s/10;
   for(int k=0;k<4;k++) gfx_round_rect(s/2-d-g/2+(k&1)*(d+g),s/2-d-g/2+(k>>1)*(d+g),d,d,d/3,0xFFFFFF);

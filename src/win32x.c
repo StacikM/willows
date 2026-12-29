@@ -108,16 +108,23 @@ static DWORD WINAPI x_GetWindowsDirectoryA(char *b, DWORD n){ if(n<11) return 11
 static DWORD WINAPI x_GetWindowsDirectoryW(u16 *b, DWORD n){ if(n<11) return 11; a2w("C:\\Willows",b,(int)n); return 10; }
 static DWORD WINAPI x_GetSystemDirectoryA(char *b, DWORD n){ if(n<18) return 18; strcpy_(b,"C:\\Willows\\System32"); return 18; }
 static DWORD WINAPI x_GetSystemDirectoryW(u16 *b, DWORD n){ if(n<19) return 19; a2w("C:\\Willows\\System32",b,(int)n); return 18; }
-static DWORD WINAPI x_GetLogicalDrives(void){ return 1<<2; }
-static u32 WINAPI x_GetDriveTypeA(const char *p){ (void)p; return 3; }
-static u32 WINAPI x_GetDriveTypeW(const u16 *p){ (void)p; return 3; }
+/* C: and the USB drives (vol.c). drive_of: which one a path is on, 'C' or the letter of a USB drive (that may not be there); 0: the current folder's */
+static DWORD WINAPI x_GetLogicalDrives(void){ DWORD m=1<<2; for(int l='D';l<='Z';l++) if(vol_drive(l)) m|=1u<<(l-'A'); return m; }
+static int drive_of(const char *p){ char c[FS_PATH]; fs_canon(p? p : "",c,sizeof c); return c[0] && c[1]==':'? c[0] : 'C'; }
+static int drive_ofw(const u16 *p){ char t[520]; if(p) w2a(p,t,520); return drive_of(p? t : 0); }
+static u32 drive_type(int l){ return l=='C'? 3 : vol_drive(l)? 2 : 1; }                        /* DRIVE_FIXED, DRIVE_REMOVABLE, DRIVE_NO_ROOT_DIR */
+static u32 WINAPI x_GetDriveTypeA(const char *p){ return drive_type(drive_of(p)); }
+static u32 WINAPI x_GetDriveTypeW(const u16 *p){ return drive_type(drive_ofw(p)); }
 void fs_disk_usage(u64 *used, u64 *total);
 static BOOL WINAPI x_GetDiskFreeSpaceExA(const char *p, u64 *a, u64 *t, u64 *f){   /* C: = the saved-data area of the boot disk */
-  (void)p; u64 used, total; fs_disk_usage(&used,&total); u64 fr= used<total? total-used : 0;
+  int l=drive_of(p); if(l!='C'){ const struct vol_drive *v=vol_drive(l); if(!v){ last_error=3; return 0; } if(a) *a=0; if(t) *t=v->bytes; if(f) *f=0; return 1; }      /* (nothing can be written there) */
+  u64 used, total; fs_disk_usage(&used,&total); u64 fr= used<total? total-used : 0;
   if(a) *a=fr; if(t) *t=total; if(f) *f=fr; return 1;
 }
 static BOOL WINAPI x_GetVolumeInformationA(const char *r, char *vn, DWORD vl, DWORD *sn, DWORD *mc, DWORD *fl, char *fs, DWORD fl2){
-  (void)r; if(vn&&vl>7) strcpy_(vn,"Willows"); if(sn) *sn=0x57494C4C; if(mc) *mc=255; if(fl) *fl=0x3; if(fs&&fl2>4) strcpy_(fs,"WFS"); return 1;
+  int l=drive_of(r); if(l!='C'){ const struct vol_drive *v=vol_drive(l); if(!v){ last_error=3; return 0; }
+    if(vn&&vl) ksnprintf(vn,vl,"%s",v->label); if(sn) *sn=v->id; if(mc) *mc=255; if(fl) *fl=0x80002; if(fs&&fl2>5) strcpy_(fs,"FAT32"); return 1; }      /* FILE_READ_ONLY_VOLUME */
+  if(vn&&vl>7) strcpy_(vn,"Willows"); if(sn) *sn=0x57494C4C; if(mc) *mc=255; if(fl) *fl=0x3; if(fs&&fl2>4) strcpy_(fs,"WFS"); return 1;
 }
 static BOOL WINAPI x_FlushFileBuffers(HANDLE h){ (void)h; return 1; }
 static BOOL WINAPI x_SetEndOfFile(HANDLE h){ return fs_is_handle(h)? fs_set_eof(h) : 1; }
@@ -482,11 +489,14 @@ static BOOL WINAPI x_GetFileInformationByHandle(HANDLE h, u8 *i){
   *(DWORD*)(i+40)=1; u64 idx=(u64)f; *(DWORD*)(i+44)=(DWORD)(idx>>32); *(DWORD*)(i+48)=(DWORD)idx; return 1;   /* the entry's address is its file id */
 }
 static BOOL WINAPI x_GetVolumeInformationW(const u16 *r, u16 *vn, DWORD vl, DWORD *sn, DWORD *mc, DWORD *fl, u16 *fs, DWORD fl2){
-  (void)r; if(vn&&vl>7) a2w("Willows",vn,(int)vl); if(sn) *sn=0x57494C4C; if(mc) *mc=255; if(fl) *fl=3; if(fs&&fl2>4) a2w("WFS",fs,(int)fl2); return 1;
+  char t[520], v[64]="", s[16]=""; if(r) w2a(r,t,520); if(!x_GetVolumeInformationA(r? t : 0,v,sizeof v,sn,mc,fl,s,sizeof s)) return 0;
+  if(vn&&vl) a2w(v,vn,(int)vl); if(fs&&fl2) a2w(s,fs,(int)fl2); return 1;
 }
-static DWORD WINAPI x_GetLogicalDriveStringsA(DWORD n, char *b){ if(n<5) return 5; memcpy(b,"C:\\\0\0",5); return 4; }
-static BOOL WINAPI x_GetVolumePathNameA(const char *p, char *b, DWORD n){ (void)p; if(n<4) return 0; strcpy_(b,"C:\\"); return 1; }
-static BOOL WINAPI x_GetVolumePathNameW(const u16 *p, u16 *b, DWORD n){ (void)p; if(n<4) return 0; a2w("C:\\",b,(int)n); return 1; }
+static DWORD WINAPI x_GetLogicalDriveStringsA(DWORD n, char *b){
+  DWORD m=x_GetLogicalDrives(), k=0; for(DWORD i=m;i;i&=i-1) k+=4; if(n<k+1) return k+1;
+  for(int i=0;i<26;i++) if(m>>i&1){ *b++=(char)('A'+i); *b++=':'; *b++='\\'; *b++=0; } *b=0; return k; }
+static BOOL WINAPI x_GetVolumePathNameA(const char *p, char *b, DWORD n){ if(n<4) return 0; strcpy_(b,"C:\\"); b[0]=(char)drive_of(p); return 1; }
+static BOOL WINAPI x_GetVolumePathNameW(const u16 *p, u16 *b, DWORD n){ if(n<4) return 0; a2w("C:\\",b,(int)n); b[0]=(u16)drive_ofw(p); return 1; }
 static BOOL WINAPI x_RemoveDirectoryW(const u16 *p){ char t[520]; w2a(p,t,520); BOOL (WINAPI *f)(const char*)=K32("RemoveDirectoryA"); return f? f(t) : 0; }
 static DWORD WINAPI x_GetTempFileNameW(const u16 *dir, const u16 *pre, u32 u, u16 *out){ static u32 seq=1; char d[260],p[4],t[300]; w2a(dir,d,260); w2a(pre,p,4); int l=(int)strlen(d); if(l>246){ last_error=111; return 0; } if(l&&d[l-1]=='\\') d[--l]=0; char *q=t; for(const char *z=d;*z;) *q++=*z++; *q++='\\'; for(const char *z=p;*z;) *q++=*z++; DWORD v=u? u : seq++; const char *hx="0123456789ABCDEF"; for(int i=12;i>=0;i-=4) *q++=hx[(v>>i)&15]; *q++='.'; *q++='t'; *q++='m'; *q++='p'; *q=0; a2w(t,out,260); return v; }
 /* condition variables: cooperative scheduling, so a sleep is a yield */

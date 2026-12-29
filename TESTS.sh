@@ -68,6 +68,12 @@ else skip "hidtest, rtltest, tptest, tcptest, disktest, wifitest (gcc's address 
 if command -v rustc >/dev/null; then
   if rustc --edition 2021 -O --test -o build/dev/partstest src/rust/src/parts.rs >"$OUT/partstest.txt" 2>&1 && build/dev/partstest >>"$OUT/partstest.txt" 2>&1; then pass "reading (damaged) partition tables (parts.rs)"; else fail "parts.rs" "see $OUT/partstest.txt"; fi
 else skip "parts.rs (Rust is not installed)"; fi
+# pretend USB sticks with FAT12, FAT16, FAT32 and exFAT, written by Linux and QEMU (made once, then kept in build/dev/fat)
+FAT=build/dev/fat; tools/dev/fatimages.sh >"$OUT/fatimages.txt" 2>&1; fats=
+for i in fat12 fat16 fat32 exfat; do if [ -s $FAT/$i.img ] && [ -s $FAT/$i.txt ]; then fats="$fats${fats:+,}$PWD/$FAT/$i.img=$PWD/$FAT/$i.txt"; else skip "$i.img could not be made (see $OUT/fatimages.txt)"; fi; done
+if command -v rustc >/dev/null && [ -n "$fats" ]; then
+  if rustc --edition 2021 -O --test -o build/dev/fattest src/rust/src/fat.rs >"$OUT/fattest.txt" 2>&1 && FAT_IMAGES=$fats build/dev/fattest >>"$OUT/fattest.txt" 2>&1; then pass "reading USB sticks: FAT12 to exFAT, and damaged ones (fat.rs)"; else fail "fat.rs" "see $OUT/fattest.txt"; fi
+else skip "fat.rs (needs Rust and the pretend sticks)"; fi
 
 # ---- installing Willows on a drive inside the PC, and updating it. This runs beside the sections below, in machines of its own
 #      (drive.py's VM=), and reports at the end. A stick with files on it is installed, by clicking, on a pretend SATA drive that has a
@@ -344,6 +350,30 @@ for d in $slow; do s="$OUT/serial-slow$d.txt" c="$OUT/disk-slow$d/Documents"; sa
   elif stood slow$d; then fail "slow disk ($d): the desktop stood still" "see $s"
   elif [ "$(cat "$OUT/off-slow$d")" = 0 ] && [ $same = 1 ]; then pass "files are read while a slow disk still writes others, the desktop goes on ($d)"
   else fail "slow disk ($d): wrong copies, or it did not turn off" "see $s and $c"; fi; done
+
+# ---- USB drives as D:, E: ... (vol.c), three machines at once: a FAT32 and an exFAT stick that are there from the start (every file is
+#      read, nothing can be written, files are copied to C:), and one that is plugged in, pulled out while a file on it is open, and
+#      plugged in again. The sticks must be unchanged afterwards ----
+echo "USB drives"
+usbs=
+for i in fat32 exfat; do [ -s $FAT/$i.txt ] || continue
+  mk "usbtest wait D: 1 30 > /Documents/wait.txt" "usbtest list D: C:\\Documents\\list.txt > /Documents/wait.txt" "usbtest check D: > /Documents/check.txt" "usbtest copy D: C:\\Copies > /Documents/copy.txt" "shutdown" || continue
+  usbs="$usbs usb$i"; cp --sparse=always $FAT/$i.img "$OUT/$i.img"; export STICK="$OUT/$i.img"; loadvm usb$i "" off:120; unset STICK; done
+if [ -s $FAT/fat32.txt ] && mk "usbtest wait D: 1 60 > /Documents/wait.txt" "usbtest pull D: last.txt > /Documents/pull.txt" "usbtest wait D: 1 60 > /Documents/wait.txt" "usbtest list D: C:\\Documents\\list.txt > /Documents/wait.txt" "shutdown"; then   # (redirected: the Terminal does not wait for other programs)
+  usbs="$usbs usbplug"; plug='mon:device_add usb-storage,bus=xhci.0,drive=plug,id=plug'
+  export QEMU_EXTRA="-device qemu-xhci,id=xhci -blockdev driver=raw,node-name=plug,read-only=on,file.driver=file,file.filename=$FAT/fat32.img"
+  loadvm usbplug "" 'until:desktop after:60' wait3 "$plug" 'until:is D:30' wait6 'mon:device_del plug' wait5 "$plug" off:90; unset QEMU_EXTRA; fi
+for v in $usbs; do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done
+  s="$OUT/serial-$v.txt" c="$OUT/disk-$v/Documents" i=${v#usb}; [ $i = plug ] && i=fat32
+  LC_ALL=C sort "$FAT/$i.txt" >"$OUT/$v.want"; LC_ALL=C sort "$c/list.txt" >"$OUT/$v.got" 2>/dev/null
+  if grep -q 'CPU exception\|\*\*\* PANIC' "$s" || [ "$(cat "$OUT/off-$v")" != 0 ]; then fail "USB drive ($v): a crash, or it did not turn off" "see $s"
+  elif ! cmp -s "$OUT/$v.want" "$OUT/$v.got"; then fail "USB drive ($v): not the files that are on it" "compare $OUT/$v.want and $OUT/$v.got"
+  elif [ $v = usbplug ]; then if grep -q 'ALL TESTS PASSED' "$c/pull.txt"; then pass "a USB stick plugged in, pulled out while a file is open, and plugged in again"; else fail "pulling out a USB stick" "see $c/pull.txt and $s"; fi
+  elif ! grep -q 'ALL TESTS PASSED' "$c/check.txt"; then fail "USB drive ($i): what programs are told" "see $c/check.txt"
+  elif [ "$(grep -c '^/' "$c/copy.txt")" != "$(grep -c '^/[^/]*$' "$FAT/$i.txt")" ] || [ -n "$(LC_ALL=C sort "$c/copy.txt" | LC_ALL=C comm -23 - "$OUT/$v.want")" ]; then fail "USB drive ($i): copying from it" "see $c/copy.txt"
+  elif ! cmp -s "$FAT/$i.img" "$OUT/$i.img"; then fail "USB drive ($i): something was written to it" "compare $FAT/$i.img and $OUT/$i.img"
+  else pass "USB drive with $i: $(wc -l <"$OUT/$v.got") files read, copied, nothing written"; fi; rm -f "$OUT/$i.img"; done
+[ -n "$usbs" ] || skip "USB drives (no pretend sticks)"
 
 echo "Installing and updating"
 if [ -z "$INSTALL" ]; then skip "installing (OVMF is not installed)"

@@ -146,6 +146,14 @@ without the file it uses one core and leaves the others asleep.
   file over 64 KB only the pieces that changed are written (`changed()`, up to 64 pieces per file). A big file in a new place is
   written first and its record header last, so a power cut in between leaves free space there, not half a file. An `[fs]` line
   in the log names a save that took too long.
+- USB drives are `D:`, `E:` ... (`src/vol.c`, called from the System process's loop): every partition with FAT12, FAT16, FAT32 or exFAT on it, except
+  on Willows disks. They are only read, never written: a drive can be pulled out at any time, and a mistake of ours cannot cost anybody their files.
+  Programs that try get error 19 (`ERROR_WRITE_PROTECT`). `src/rust/src/fat.rs` reads the file systems (untrusted data).
+  - Their files are in the same table as those of `C:\`, under names like `D:/Photos/a.jpg`. A folder is read when somebody first
+    looks into it (`vol_folder` in `src/fs.c`), and folders nobody has used for a while leave the table when it is full (`vol_evict`).
+  - Contents are loaded like those of saved files. When the drive is pulled out, its names go, and handles that are still open return errors.
+    `usb_disk_plug(i)` counts, so another stick in the same place is noticed.
+  - Names in Willows are ASCII: `é` becomes `e`, what has no such letter `_`, and a name that then exists twice gets `~2`.
 - A `[stall]` line in the log means the desktop stood still for over a second (`stall_check` in `src/proc.c`). It says how long the
   kernel waited for a disk, the longest time without a thread switch and where in the code that was (long: one call held everything up;
   short: too many threads wanted the CPU), and which programs had the CPU.
@@ -204,7 +212,8 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
 - A frame is composed in `bb` and shown by `gfx_present` (`src/gfx.c`), which compares it with `front`, a copy of what is on the screen,
   and writes only what differs: video memory is slow. The mouse pointer is mixed in on the way there and moves on its own between
   frames, so it neither flickers nor waits for one. Icons in the dock and menus are drawn once at four times their size, shrunk and
-  kept (`smooth()` in `src/wm.c`).
+  kept (`smooth()` in `src/wm.c`). The restart, shutdown and USB icons are pictures, `files/System/Icons/*.png` (white; `pic_icon` colours and
+  shrinks them, `src/png.c` reads them with the browser's PNG code).
 
 ## Desktop and apps
 - The desktop is 1280x720 by default; the GRUB menu (Esc during the first 2 seconds) has one entry per resolution (`tools/patchres.py` patches the Multiboot header).

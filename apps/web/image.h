@@ -2,8 +2,10 @@
    Output is 32-bit 0xAARRGGBB, top-down. No floating point, only malloc/free/memcpy/memset. */
 #ifndef WEB_IMAGE_H
 #define WEB_IMAGE_H
+#ifndef IMAGE_PNG_ONLY                                /* (src/png.c: the kernel's icons; it brings its own malloc) */
 #include <stdlib.h>
 #include <string.h>
+#endif
 
 typedef struct { int w, h; unsigned *px; } wimg;
 #define IMG_MAXPIX (16 * 1000 * 1000)
@@ -185,6 +187,7 @@ static wimg *png_decode(const unsigned char *d, int n){
   free(raw); return im;
 }
 
+#ifndef IMAGE_PNG_ONLY
 /* ---------------- JPEG (baseline + progressive) ---------------- */
 struct jhuff { unsigned char bits[17], vals[256]; int maxcode[18], valptr[17], mincode[17]; unsigned char fast[512]; int ok; };
 struct jcomp { int id, h, v, tq, td, ta; int bw, bh; short *coef; int pred; };
@@ -470,4 +473,5 @@ static wimg *img_decode(const unsigned char *d, int n){
   if(n > 6 && d[0] == 'G' && d[1] == 'I' && d[2] == 'F') return gif_decode(d, n);
   return 0;
 }
+#endif
 #endif

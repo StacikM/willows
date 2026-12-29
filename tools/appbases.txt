@@ -31,3 +31,4 @@ latencytest.exe 29
 wificon.exe 30
 winstall.exe 31
 smptest.exe 32
+usbtest.exe 33

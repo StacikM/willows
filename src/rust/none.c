@@ -12,4 +12,8 @@ int wpa_parse_key(const u8 *msg, u32 len, struct wpa_key *out){ (void)msg; (void
 void wpa_parse_data(const u8 *data, u32 len, struct wpa_data *out){ (void)data; (void)len; memset(out,0,sizeof *out); }
 int parts_read(const u8 *head, u64 len, u64 total, void *out, u64 max){ (void)head; (void)len; (void)total; (void)out; (void)max; return -1; }   /* (the installer cannot say what is on a drive) */
 void parts_name(const u8 *b, u64 len, char *out, u64 max){ (void)b; (void)len; ksnprintf(out,(u32)max,"unknown"); }
+void *fat_open(int d, u64 base, u64 total, struct vnode *root){ (void)d; (void)base; (void)total; (void)root; return 0; }   /* (USB drives cannot be opened) */
+void fat_close(void *v){ (void)v; } void fat_label(void *v, char *out, u64 max){ (void)v; (void)max; *out=0; }
+int fat_list(void *v, const struct vnode *d, void *c, void (*each)(void*,const char*,int,u64,u64,const struct vnode*)){ (void)v; (void)d; (void)c; (void)each; return 0; }
+int fat_read(void *v, const struct vnode *f, u64 pos, void *b, u64 n){ (void)v; (void)f; (void)pos; (void)b; (void)n; return -1; }
 void rust_test_panic(void){ kernel_panic_regs("test panic (no Rust in this build)",0); }

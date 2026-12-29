@@ -325,7 +325,7 @@ static BOOL WINAPI i_CreateSymbolicLinkW(const u16 *l, const u16 *t, DWORD f){ (
 static BOOL WINAPI i_GetDiskFreeSpaceExW(const u16 *p, u64 *avail, u64 *total, u64 *free_){ char t[260]; if(p) w2a(p,t,260); BOOL (WINAPI *f)(const char*,u64*,u64*,u64*)=K32("GetDiskFreeSpaceExA"); return f? f(p? t : 0,avail,total,free_) : 0; }
 static DWORD final_path(u64 h, char *out, DWORD n, int wide){
   struct ramfile *f=fs_handle_file(h); if(!f){ win32_set_last_error(ERR_INVALID_HANDLE); return 0; }
-  char t[FS_PATH+8]; const char *pre="\\\\?\\C:\\"; int k=0; for(const char *q=pre;*q;) t[k++]=*q++; for(const char *q=f->name;*q;q++) t[k++]= *q=='/'? '\\' : *q; t[k]=0;
+  char t[FS_PATH+8]="\\\\?\\"; int k=4+fs_winpath(f->name,t+4,sizeof t-4);
   if(wide){ if(n<=(DWORD)k) return (DWORD)k+1; a2w(t,(u16*)out,(int)n); } else { if(n<=(DWORD)k) return (DWORD)k+1; memcpy(out,t,k+1); } return (DWORD)k;
 }
 static DWORD WINAPI i_GetFinalPathNameByHandleA(u64 h, char *out, DWORD n, DWORD fl){ (void)fl; return final_path(h,out,n,0); }
