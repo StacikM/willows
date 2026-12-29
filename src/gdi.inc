@@ -269,7 +269,7 @@ static u32 WINAPI w_GetOutlineTextMetricsA(u64 dc, u32 n, void *buf){ (void)dc; 
 static u32 WINAPI w_TranslateCharsetInfo(u32 *src, void *cs, u32 fl){ (void)src; (void)fl; if(cs) memset(cs, 0, 32); return 1; }
 static i32 WINAPI w_DrawFocusRect(u64 dc, const i32 *r){ struct wnd *s = dc_target(dc); if(!s) return 0; for(int x = r[0]; x < r[2]; x += 2){ px_put(s, x, r[1], 0); px_put(s, x, r[3] - 1, 0); } for(int y = r[1]; y < r[3]; y += 2){ px_put(s, r[0], y, 0); px_put(s, r[2] - 1, y, 0); } dirty = 1; return 1; }
 static i32 WINAPI w_DrawEdge(u64 dc, i32 *r, u32 edge, u32 flags){ (void)edge; (void)flags; wm_gdi_rect(dc, r[0], r[1], r[2] - r[0], 1, 0x808080); wm_gdi_rect(dc, r[0], r[1], 1, r[3] - r[1], 0x808080); wm_gdi_rect(dc, r[0], r[3] - 1, r[2] - r[0], 1, 0xFFFFFF); wm_gdi_rect(dc, r[2] - 1, r[1], 1, r[3] - r[1], 0xFFFFFF); return 1; }
-int win32_messagebox(const char *text, const char *caption, unsigned type);
+int win32_messagebox(u64 owner, const char *text, const char *caption, unsigned type);
 static u32 sys_color(int i){ static const u32 c[] = {0xC8C8C8,0x6B4A1F,0xFFFFFF,0xFFFFFF,0xF0F0F0,0xFFFFFF,0x646464,0,0,0,0xFFFFFF,0xFFFFFF,0xABABAB,0xD77800,0xFFFFFF,0xF0F0F0,0xA0A0A0,0x6D6D6D,0,0xF0F0F0}; return (unsigned)i < sizeof c / sizeof *c ? c[i] : 0xF0F0F0; }
 static u64 WINAPI w_GetSysColorBrush(i32 i){ static u64 sb[32]; if(i < 0 || i >= 32) i = 0; if(!sb[i]) sb[i] = mk_brush(cref(sys_color(i)), 0); return sb[i]; }
 
@@ -475,7 +475,8 @@ static u32 WINAPI w_MsgWaitForMultipleObjects(u32 n, const u64 *hs, i32 all, u32
 static u32 WINAPI w_MsgWaitForMultipleObjectsEx(u32 n, const u64 *hs, u32 ms, u32 mask, u32 fl){ return w_MsgWaitForMultipleObjects(n, hs, fl & 1, ms, mask); }
 static u32 WINAPI w_GetQueueStatus(u32 f){ return wm_has_msg() ? (f << 16) | f : 0; }
 static i32 WINAPI w_InitCommonControls(void){ return 1; }
-static i32 WINAPI w_MessageBoxIndirectW(const u8 *mb){ const u16 *t = *(const u16 **)(mb + 24), *c = *(const u16 **)(mb + 32); u32 style = *(const u32 *)(mb + 40); char a[400], b[100]; wd_to_a(t, a, sizeof a); wd_to_a(c, b, sizeof b); return win32_messagebox(a, b, style); }
+static i32 WINAPI w_MessageBoxW(u64 h, const u16 *text, const u16 *cap, u32 type){ char a[2000], b[100]; wd_to_a(text, a, sizeof a); wd_to_a(cap, b, sizeof b); return win32_messagebox(h, a, cap ? b : 0, type); }
+static i32 WINAPI w_MessageBoxIndirectW(const u8 *mb){ return w_MessageBoxW(*(const u64 *)(mb + 8), *(const u16 **)(mb + 24), *(const u16 **)(mb + 32), *(const u32 *)(mb + 40)); }
 /* ---- menus ---- */
 static u64 sysmenu_of[MAXW];
 static u64 mh(int i){ return 0x8100 + (u64)i * 4; }
@@ -562,7 +563,6 @@ static i32 WINAPI w_GetSystemMetrics(i32 i){
     case 76: case 77: return 0; case 78: return (i32)gfx_w; case 79: return (i32)gfx_h; case 80: return 1; case 81: return 1; default: return 0; }
 }
 
-static i32 WINAPI w_MessageBoxW(u64 h, const u16 *text, const u16 *cap, u32 type){ (void)h; char a[400], b[100]; wd_to_a(text, a, sizeof a); wd_to_a(cap, b, sizeof b); return win32_messagebox(a, b, type); }
 static u64 WINAPI w_GetActiveWindow(void){ return 0; }
 static u64 WINAPI w_GetProcessWindowStation(void){ return 1; }
 static i32 WINAPI w_GetUserObjectInformationW(u64 h, i32 idx, u32 *info, u32 len, u32 *need){ (void)h; (void)idx; if(need) *need = 12; if(len < 12) return 0; info[0] = 0; info[1] = 0; info[2] = 1; return 1; }

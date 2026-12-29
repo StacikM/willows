@@ -846,7 +846,7 @@ void wifi_ui_ask(int kind, const u8 *name, int n, const char *pass){     /* pass
   if(pass) for(int i=0;i<63 && pass[i];i++) ask.pass[i]=pass[i];
   wifi_ui.busy=kind; wifi_ui.err[0]=0; wifi_ui.since=ticks; wifi_ui.seq++;
   int pid=proc_spawn_cmd("wificon","wificon -job"); wifi_ui.pid=pid;
-  if(pid<=0){ wifi_ui.busy=0; ksnprintf(wifi_ui.err,sizeof wifi_ui.err,"wificon could not be started"); memset(&ask,0,sizeof ask); }
+  if(pid<=0){ wifi_ui.busy=0; ksnprintf(wifi_ui.err,sizeof wifi_ui.err,"too many programs are open to do this now"); memset(&ask,0,sizeof ask); }
 }
 void wifi_ui_poll(void){                                                 /* from the desktop: what changed by itself (connected at boot, lost, the program was closed) */
   static u32 t; if((u32)(ticks-t)<500) return;

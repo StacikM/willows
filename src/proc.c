@@ -94,7 +94,7 @@ static int slot_runnable(int q){
 /* Run the next runnable thread: slots 0..MAXPROC-1 are the processes' main threads, MAXPROC.. the extra threads (thread.c). */
 void schedule(void){
   slice_t0=alive_t=ticks;
-  const int N=MAXPROC+MAXTHR; int pos= cur_thr? MAXPROC+(int)(cur_thr-threads) : (int)(cur-procs);
+  const int N=MAXPROC+thr_top; int pos= cur_thr? MAXPROC+(int)(cur_thr-threads) : (int)(cur-procs);
   waits[pos]= pos && from_wait; from_wait=0;
   if(!pos){ desk_t=ticks; desk_ms=ticks-desk_in; if(desk_ms>50) desk_ms=50; }
   if(in_ring || wake_pending){ if(!sweep_left) sweep=pos; sweep_left=N; wake_pending=0; if(in_ring) ring_t=ticks; in_ring=0; }               /* (woken again during a sweep: it goes on from where it is, so that everybody gets a turn) */
@@ -184,7 +184,7 @@ void proc_set_next_exe(const char *canon){ unsigned k=0; if(canon) for(;canon[k]
 static int spawn_core(const char *display, const void *data, u64 size, const char *cmdline, const char *cwd){
   char exe[128]; memcpy(exe,next_exe,128); next_exe[0]=0;
   int slot=-1; for(int i=1;i<MAXPROC;i++) if(!procs[i].used){ slot=i; break; }
-  if(slot<0){ kputs("proc: too many processes\n"); return -1; }
+  if(slot<0){ kdbg("  [proc!] %s cannot start: %d programs are running already\n",display,MAXPROC-1); return -1; }
   struct proc *p=&procs[slot];
   con_quiet++; kprintf("\n> Starting %s (%u bytes)\n",display,(u32)size);
   struct pe_image img; dll_cleanup(slot); memcpy(procs[slot].exe,exe,128); pe_owner=slot; int bad=pe_load(data,size,&img); pe_owner=0; con_quiet--;

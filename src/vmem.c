@@ -24,7 +24,7 @@ extern u64 pdpt[], pml4[];
 #define MEM_RESET_UNDO 0x1000000
 
 struct vreg { u64 base, size; u32 prot; int owner; u8 lazy; };      /* lazy: a stack, committed on demand (vmem_grow_stack) */
-#define MAXVREG 8192
+#define MAXVREG 32768
 static struct vreg regs[MAXVREG]; static int nregs;            /* sorted by base, never overlapping */
 static u64 committed_pages;
 

@@ -282,7 +282,7 @@ static BOOL WINAPI_ t_CancelWaitableTimer(HANDLE h){ struct kobj *o=ko_get(h); i
 /* ================= I/O completion ports: a queue of (bytes, key, OVERLAPPED*) packets =================
    Handles associated with a port are remembered; Willows' file and pipe I/O completes synchronously, so packets come from
    PostQueuedCompletionStatus (and from future asynchronous I/O). */
-#define MAXASSOC 256
+#define MAXASSOC 1024
 static struct { HANDLE h, port; u64 key; } assoc[MAXASSOC];
 static int iocp_post(struct kobj *o, u32 bytes, u64 key, u64 ov){
   SCHED_WAKE();                                                    /* a thread may be in GetQueuedCompletionStatus for it (Firefox's IPC, AudioIPC) */
@@ -441,7 +441,7 @@ static BOOL WINAPI_ t_FlsSetValue(DWORD i, void *v){ if(i>=128 || !teb_now()){ s
 static BOOL WINAPI_ t_IsThreadAFiber(void){ return 0; }
 
 /* ================= threads ================= */
-static u32 next_tid=0x1000;
+static u32 next_tid=0x1000; int thr_top;
 static HANDLE thread_handle(int thr, u32 tid){
   struct kobj *o=ko_new(KO_THREAD); if(!o) return 0; o->thr=thr; o->tid=tid; return ko_handle(o);
 }
@@ -454,6 +454,7 @@ void thread_free_zombies(void){                                   /* stacks and 
     u64 *arr=(u64*)t->teb[0x58/8]; (void)arr;
     if(t->teb[0x1780/8]) heap_free((void*)t->teb[0x1780/8]);
     vmem_release(t->stack); vmem_release(t->teb); t->used=0; }
+  while(thr_top && !threads[thr_top-1].used) thr_top--;
 }
 void thread_kill_all(int pid){
   for(int i=0;i<MAXTHR;i++) if(threads[i].used && threads[i].pid==pid && !threads[i].done) thread_done(&threads[i],0xC000013A);
@@ -501,9 +502,9 @@ static HANDLE create_thread(u64 stk, u64 fn, u64 arg, DWORD fl, DWORD *tid){
   u64 sz= stk? stk : 0x100000; if(sz<0x40000) sz=0x40000; if(sz>0x800000) sz=0x800000; sz=(sz+0xFFFF)&~0xFFFFull;
   u8 *stack=vmem_alloc_stack(sz); u64 *teb=vmem_alloc(0x2000);       /* the stack grows on demand */
   if(!stack || !teb){ extern int vmem_nregions(void); int live=0; for(int i=0;i<MAXTHR;i++) if(threads[i].used) live++;
-    kdbg("  [thread] cannot create a thread: out of memory (%s failed, stack %u KB; %d of 8192 regions, %u MB reserved, %u MB committed; %d threads in use)\n",
+    kdbg("  [thread] cannot create a thread: out of memory (%s failed, stack %u KB; %d regions, %u MB reserved, %u MB committed; %d threads in use)\n",
       !stack? "stack" : "TEB",(u32)(sz>>10),vmem_nregions(),(u32)(vmem_reserved()>>20),(u32)(vmem_committed()>>20),live); if(stack) vmem_release(stack); if(teb) vmem_release(teb); set_err(8); return 0; }
-  struct thread *t=&threads[idx]; memset(t,0,sizeof *t);
+  struct thread *t=&threads[idx]; memset(t,0,sizeof *t); if(idx>=thr_top) thr_top=idx+1;
   t->used=1; t->pid=cur->pid; t->stack=stack; t->teb=teb; t->tid=next_tid; next_tid+=4; t->fn=fn; t->arg=arg; t->suspended=(fl&4)!=0;
   teb[0]=~0ull; teb[1]=(u64)stack+sz; teb[2]=(u64)stack; teb[0x30/8]=(u64)teb; teb[0x40/8]=cur->pid; teb[0x48/8]=t->tid; teb[0x60/8]=(u64)cur->peb;
   tls_init_thread(teb,cur->pid);

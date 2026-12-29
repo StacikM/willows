@@ -122,7 +122,7 @@ static int ctrl_type_for(const char *cls, u32 style){
 static int is_dialog_wnd(u64 h){ struct wnd *w = get(h); return w && w->kind == K_DIALOG; }
 static u64 make_ctrl(u64 parent, int ct, const char *text, u32 style, int x, int y, int w, int h, u64 id){
   int idx = -1; for(int i = 0; i < MAXW; i++) if(!W[i].used){ idx = i; break; } if(idx < 0) return 0;
-  struct wnd *c = &W[idx]; memset(c, 0, sizeof *c); c->used = 1; c->owner = cur->pid; c->kind = K_CTRL; c->ctype = (u8)ct; c->proc = B_CTRL;
+  struct wnd *c = &W[idx]; memset(c, 0, sizeof *c); c->used = 1; c->owner = cur->pid; c->tid = thread_cur_tid(); c->kind = K_CTRL; c->ctype = (u8)ct; c->proc = B_CTRL;
   c->style = style | WS_CHILD; c->parent = parent; c->id = id; c->x = x; c->y = y; c->w = w; c->h = h; c->seq = ++g_seq; c->disabled = (style & WS_DISABLED) ? 1 : 0;
   if(ct == CT_LIST || ct == CT_COMBO) lst_of(c)->sel = -1;
   if(ct == CT_CHECK || ct == CT_RADIO || ct == CT_PUSH || ct == CT_EDIT || ct == CT_STATIC || ct == CT_GROUP) settext(c, text ? text : "");
@@ -154,7 +154,7 @@ static u64 build_dialog(const u8 *t, u64 owner_hwnd, u64 dlgproc, i64 lparam, in
   if(style & 0x48){ p += 2; if(ext) p += 4; { const u16 *wf = (const u16 *)p; int n = 0; while(wf[n]) n++; p += (n + 1) * 2; } }    /* DS_SETFONT / DS_SHELLFONT */
   int cw = DLU_X(dcx), ch = DLU_Y(dcy);
   int idx = -1; for(int i = 0; i < MAXW; i++) if(!W[i].used){ idx = i; break; } if(idx < 0) return 0;
-  struct wnd *w = &W[idx]; memset(w, 0, sizeof *w); w->used = 1; w->owner = cur->pid; w->kind = K_DIALOG; w->proc = B_DIALOG; w->style = WS_CAPTION | WS_VISIBLE; w->seq = ++g_seq;
+  struct wnd *w = &W[idx]; memset(w, 0, sizeof *w); w->used = 1; w->owner = cur->pid; w->tid = thread_cur_tid(); w->kind = K_DIALOG; w->proc = B_DIALOG; w->style = WS_CAPTION | WS_VISIBLE; w->seq = ++g_seq;
   w->w = cw + 2 * FRAME; w->h = ch + FRAME + TITLE_H + FRAME; w->x = ((int)gfx_w - w->w) / 2 + 12 * nz; w->y = ((int)gfx_h - TB_H - w->h) / 2 - 10 + 12 * nz; if(w->x < 0) w->x = 0; if(w->y < 0) w->y = 0;
   settext(w, title); w->userdata = dlgproc;
   struct dlgst *d = kmalloc(sizeof *d, 16); d->modal = modal; d->defid = 1; w->ext = d; u64 h = hof(w);

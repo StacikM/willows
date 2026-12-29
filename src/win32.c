@@ -382,49 +382,16 @@ static BOOL WINAPI u_GetCursorPos(i32 *pt){ if(!pt) return 0; wm_cursor_pos(&pt[
 static int WINAPI u_ShowCursor(BOOL on){ static int cnt=0; cnt+= on?1:-1; gfx_cursor_show(cnt>=0); return cnt; }
 
 static int WINAPI u_MessageBoxA(HANDLE hwnd, const char *text, const char *caption, DWORD type){
-  (void)hwnd; if(!text) text=""; if(!caption) caption="";
+  extern int wm_messagebox(u64 owner, const char *text, const char *caption, u32 type);      /* boxes.inc */
+  if(!text) text=""; if(!caption) caption="Error";                         /* (as on Windows) */
+  if(gfx_ok) return wm_messagebox(hwnd,text,caption,type);
   DWORD b=type&0xF; int yesno=(b==4||b==3);
-  if(!gfx_ok){
-    kprintf("\n+--[ %s ]--\n| %s\n+--", caption, text);
-    kprintf(yesno ? " [Yes] [No] ->Yes\n" : b==1 ? " [OK] [Cancel] ->OK\n" : " [OK]\n");
-    return yesno? 6 : 1;
-  }
-  const char *ln[10]; int len[10], nl=0, maxw=(int)strlen(caption);
-  for(const char *p=text; nl<10; ){
-    int n=0; while(p[n] && p[n]!='\n') n++;
-    ln[nl]=p; len[nl]=n; if(n>maxw) maxw=n; nl++;
-    if(!p[n]) break; p+=n+1;
-  }
-  if(maxw>60) maxw=60;
-  int w=maxw*8+48, h=24+nl*16+80, x=((int)gfx_w-w)/2, y=((int)gfx_h-h)/2;
-  static u32 save[420*260]; if(w>420||h>260) return 0;
-  for(int j=0;j<h;j++) for(int i=0;i<w;i++) save[j*w+i]=gfx_get(x+i,y+j);
-  gfx_rect(x-2,y-2,w+4,h+4,0x000000); gfx_rect(x,y,w,h,0xD4D0C8);
-  gfx_rect(x,y,w,22,0x0A246A); gfx_text(x+8,y+3,caption,60,0xFFFFFF,0,0);
-  for(int i=0;i<nl;i++) gfx_text(x+24,y+36+i*16,ln[i],len[i]>60?60:len[i],0x000000,0,0);
-  int by=y+h-40;
-  const char *lab1=yesno?"Yes":"OK", *lab2=yesno?"No":(b==1?"Cancel":0);
-  int bx=x+(w-(lab2?170:80))/2;
-  gfx_rect(bx,by,80,26,0x404040); gfx_rect(bx+1,by+1,78,24,0xE8E8E8);
-  gfx_text(bx+40-(int)strlen(lab1)*4,by+5,lab1,10,0,0,0);
-  gfx_rect(bx-2,by-2,84,2,0x000000); gfx_rect(bx-2,by+26,84,2,0x000000);
-  if(lab2){ gfx_rect(bx+90,by,80,26,0x404040); gfx_rect(bx+91,by+1,78,24,0xE8E8E8);
-            gfx_text(bx+130-(int)strlen(lab2)*4,by+5,lab2,10,0,0,0); }
-  int res=yesno?6:1, prev=mouse_buttons&1; kb_flush();
-  for(;;){
-    { int vk,c; if(kb_event(&vk,&c)){ if(c==13||c==' ') break; if(vk==0x1B){ res=yesno?7:2; break; } } }
-    int down=mouse_buttons&1, mxp=mouse_x, myp=mouse_y;
-    if(prev && !down && myp>=by && myp<by+26){
-      if(mxp>=bx && mxp<bx+80) break;
-      if(lab2 && mxp>=bx+90 && mxp<bx+170){ res=yesno?7:2; break; }
-    }
-    prev=down; __asm__ volatile("hlt");
-  }
-  for(int j=0;j<h;j++) for(int i=0;i<w;i++) gfx_pixel(x+i,y+j,save[j*w+i]);
-  return res;
+  kprintf("\n+--[ %s ]--\n| %s\n+--", caption, text);
+  kprintf(yesno ? " [Yes] [No] ->Yes\n" : b==1 ? " [OK] [Cancel] ->OK\n" : " [OK]\n");
+  return yesno? 6 : 1;
 }
 
-int win32_messagebox(const char *text, const char *caption, unsigned type){ return u_MessageBoxA(0,text,caption,type); }
+int win32_messagebox(u64 owner, const char *text, const char *caption, unsigned type){ return u_MessageBoxA(owner,text,caption,type); }
 
 /* ---- msvcrt / ucrt (all ms_abi) ---- */
 static char iob[3*64];                                  /* FILE objects: stdin, stdout, stderr */

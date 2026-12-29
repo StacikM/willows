@@ -232,11 +232,12 @@ static void WINAPI x_RaiseFailFastException(const u32 *rec, void *ctx, DWORD fl)
 /* ---- vectored exception handlers. CPU faults in program code are offered to them (idt.c veh_redirect), and so is RaiseException.
    Windows keeps one list: first=1 puts a handler at the head, first=0 at the tail. Firefox needs this for WebAssembly (it catches
    its own out-of-bounds faults and resumes at a trap stub). ---- */
-#define MAXVEH 64
+#define MAXVEH 256
+#define VEH_EACH 64                                               /* of one process */
 struct veh { int pid; u64 fn; u32 seq; u8 used, first, cont; };
 static struct veh vehs[MAXVEH]; static u32 veh_seq;
 static u64 veh_add(u32 first, u64 fn, int cont){
-  if(!fn) return 0;
+  if(!fn) return 0; int mine=0; for(int i=0;i<MAXVEH;i++) mine+= vehs[i].used && vehs[i].pid==cur->pid; if(mine>=VEH_EACH) return 0;
   for(int i=0;i<MAXVEH;i++) if(!vehs[i].used){ vehs[i]=(struct veh){cur->pid,fn,++veh_seq,1,(u8)(first!=0),(u8)cont}; return (u64)&vehs[i]; }
   return 0;
 }
@@ -249,7 +250,7 @@ void veh_proc_exit(int pid){ for(int i=0;i<MAXVEH;i++) if(vehs[i].used && vehs[i
 int veh_count(int pid){ int n=0; for(int i=0;i<MAXVEH;i++) if(vehs[i].used && !vehs[i].cont && vehs[i].pid==pid) n++; return n; }
 /* call this process's exception handlers in list order; 1 = one of them answered EXCEPTION_CONTINUE_EXECUTION */
 int veh_call(void *ptrs){
-  struct veh l[MAXVEH]; int n=0;
+  struct veh l[VEH_EACH]; int n=0;
   for(int i=0;i<MAXVEH;i++) if(vehs[i].used && !vehs[i].cont && vehs[i].pid==cur->pid) l[n++]=vehs[i];
   for(int i=1;i<n;i++){ struct veh k=l[i]; int j=i-1;                     /* heads (newest first), then tails (oldest first) */
     while(j>=0 && ((k.first && (!l[j].first || l[j].seq<k.seq)) || (!k.first && !l[j].first && l[j].seq>k.seq))){ l[j+1]=l[j]; j--; } l[j+1]=k; }

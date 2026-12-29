@@ -17,7 +17,7 @@ static int load(const char *p){
 }
 static int save(void){
   if(!path[0]){                                                         /* Save As */
-    char name[260] = "Untitled.txt"; unsigned char ofn[160]; memset(ofn, 0, sizeof ofn); *(DWORD*)ofn = 152; *(char**)(ofn + 48) = name; *(DWORD*)(ofn + 56) = sizeof name;
+    char name[260] = "Untitled.txt"; unsigned char ofn[160]; memset(ofn, 0, sizeof ofn); *(DWORD*)ofn = 152; *(HANDLE*)(ofn + 8) = hwnd; *(char**)(ofn + 48) = name; *(DWORD*)(ofn + 56) = sizeof name;
     if(!API(comdlg32, GetSaveFileNameA)(ofn)) return 0; snprintf(path, sizeof path, "%s", name);
   }
   int n = API(user32, GetWindowTextLengthA)(hedit); char *b = malloc(n + 2); API(user32, GetWindowTextA)(hedit, b, n + 1);

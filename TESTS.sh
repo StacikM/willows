@@ -287,16 +287,25 @@ loadvm(){ v=$1 p=$2; shift 2; mkdir -p "build/dev/vm-$v"; mv build/dev/test.img 
   ( PC=$p VM=$v timeout 200 python3 tools/dev/drive.py --reuse "$@" >>"$OUT/drive-$v.log" 2>&1; echo $? >"$OUT/off-$v"; cp "build/dev/vm-$v/serial.txt" "$OUT/serial-$v.txt"
     python3 tools/dev/datafs.py "build/dev/vm-$v/test.img" extract "$OUT/disk-$v" >/dev/null 2>&1; rm -f "build/dev/vm-$v/test.img"; : >"$OUT/done-$v" ) & }   # loadvm VM PC STEPS: takes the test disk just made
 stood(){ sed '1,/desktop after/d' "$OUT/serial-$1.txt" | grep -q '\[stall\]\|held everything up\|\[freeze'; }
-mk "sleep 2" "latencytest load 8 > /Documents/load.txt" "shutdown" && loadvm load "" off:90
+mk "sleep 2" "latencytest load 8 > /Documents/load.txt" "latencytest programs > /Documents/programs.txt" "shutdown" && loadvm load "" off:90
 copies(){ rm -f build/dev/test.img; TESTDATA=$LOAD tools/dev/mktest.sh "sleep 4" "cp /Documents/big1.bin /Documents/copy1.bin" "sleep 4" "cp /Documents/big2.bin /Documents/copy2.bin" "sleep 4" "cp /Documents/big3.bin /Documents/copy3.bin" "shutdown" >>"$OUT/mktest.log" 2>&1; }
 slow="usb sata"; [ -z "$ovmf" ] && slow=sata
 for d in $slow; do case $d in usb) dev=stick pc=modern ;; *) dev=sata0 pc=sata ;; esac
   if copies; then loadvm slow$d $pc 'until:desktop after:60' "mon:block_set_io_throttle $dev 0 0 0 0 0 1" off:120; else fail "making the slow $d disk" "see $OUT/mktest.log"; fi; done
-for v in load $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+# a Save window and a message box stay open longer than FREEZE_MS (proc.c): a second terminal works meanwhile, and nothing is closed as "frozen"
+mk "notes" && loadvm save "" 'until:Starting notes:60' wait3 typehallo wait1 ctrl-s wait1 typebox.txt ctrl-shift-t wait2 'typeecho meanwhile > /Documents/while.txt' ret wait42 shot1 \
+  typeexit ret wait1 ret wait1 typex wait1 at831,87 mb1 wait0.3 mb0 wait1 shot2 y wait2 ctrl-shift-t wait2 typeshutdown ret off:30
+mk "hello > /Documents/hello.txt" "shutdown" && loadvm msgbox "" 'until:Starting hello:60' wait3 ctrl-shift-t wait2 'typeecho meanwhile > /Documents/while.txt' ret wait42 shot1 typeexit ret wait1 ret off:30
+for v in load save msgbox $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
 l=$(grep '^load:' "$OUT/disk-load/Documents/load.txt" 2>/dev/null); w=$(echo "$l" | sed -n 's/.*Sleep(10) \([0-9]*\) ms.*/\1/p'); share=$(echo "$l" | sed -n 's/.*between \([0-9]*\) and.*/\1/p')
 if [ -z "$l" ]; then fail "busy threads" "no report: see $OUT/serial-load.txt"
 elif stood load; then fail "busy threads: the desktop stood still" "see $OUT/serial-load.txt"
 elif [ "$w" -le 200 ] && [ "$share" -ge 25 ]; then pass "60 busy threads: the desktop goes on, everybody gets a turn (worst Sleep(10) $w ms)"; else fail "busy threads" "$l"; fi
+if grep -q '^programs: ok' "$OUT/disk-load/Documents/programs.txt" 2>/dev/null; then pass "40 programs at the same time"; else fail "40 programs at the same time" "see $OUT/disk-load/Documents/programs.txt and $OUT/serial-load.txt"; fi
+for v in save msgbox; do c="$OUT/disk-$v/Documents"; case $v in save) what="a Save window, then \"Save changes?\"" f=box.txt want=hallox ;; *) what="a message box" f=hello.txt want='not reached' ;; esac
+  if stood $v; then fail "$what: the desktop stood still" "see $OUT/serial-$v.txt"
+  elif grep -q meanwhile "$c/while.txt" 2>/dev/null && grep -q "$want" "$c/$f" 2>/dev/null && [ "$(cat "$OUT/off-$v")" = 0 ]; then pass "$what: other programs go on meanwhile"
+  else fail "$what" "see $c, $OUT/serial-$v.txt and build/dev/vm-$v/*.png"; fi; done
 for d in $slow; do s="$OUT/serial-slow$d.txt" c="$OUT/disk-slow$d/Documents"; same=1; for n in 1 2 3; do cmp -s "$LOAD/Documents/big$n.bin" "$c/copy$n.bin" || same=0; done
   if ! grep -q 'took [0-9]* ms to \(write\|empty\)' "$s"; then fail "reading from a slow disk ($d)" "the disk was not slow in this run, so nothing was tested: see $s"
   elif stood slow$d; then fail "slow disk ($d): the desktop stood still" "see $s"

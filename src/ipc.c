@@ -20,8 +20,8 @@ static int a2w(const char *a, u16 *w, int n){ int i=0; for(;a[i]&&i<n-1;i++) w[i
    Each ring grows as needed, so writes never block. Reads with an OVERLAPPED (IPC in Chromium-based programs and Firefox)
    are asynchronous: if no data is there they return ERROR_IO_PENDING and complete later (OVERLAPPED status, event,
    completion port packet) when the other side writes or closes. */
-#define MAXPIPE 96
-#define PIPE_BASE 0x7B00
+#define MAXPIPE 1024
+#define PIPE_BASE 0x50000
 #define RING0 65536u
 #define RINGMAX (256u<<20)
 #define PNAME 128
@@ -53,7 +53,7 @@ static u32 ring_take(struct pipe *p, int rg, u8 *d, u32 n){
 #define STATUS_PENDING 0x103
 #define STATUS_PIPE_BROKEN 0xC000014Bu
 #define STATUS_CANCELLED 0xC0000120u
-#define MAXPEND 192
+#define MAXPEND 1024
 static struct pend { u8 used, connect; int pid; u64 h; u8 *buf; u32 n; u8 *ov; } PD[MAXPEND];
 static void pipe_release_all(int pid);
 void pipe_proc_exit(int pid){                                                    /* a process ends: its pending reads (their buffers are gone), then its pipe ends */
@@ -206,9 +206,9 @@ static BOOL WINAPI i_GetNamedPipeServerProcessId(u64 h, DWORD *pid){ if(!pipe_is
 static BOOL WINAPI i_GetNamedPipeHandleStateA(u64 h, DWORD *st, DWORD *cur_, DWORD *maxc, DWORD *to, char *user, DWORD n){ (void)h;(void)maxc;(void)to;(void)user;(void)n; if(st) *st=0; if(cur_) *cur_=1; return 1; }
 
 /* ================= file mappings ================= */
-#define MAXMAP 224                                        /* handles 0x7A00..0x7ADF (pipes start at 0x7B00) */
-#define MAXVIEW 1024
-#define MAPBASE 0x7A00
+#define MAXMAP 4096                                       /* handles 0x40000.. (pipes start at 0x50000); LibreWolf with 13 processes has over 150 */
+#define MAXVIEW 8192
+#define MAPBASE 0x40000
 struct fmap { u8 used, write, borrowed, adopted; int refs, views;                /* borrowed: base is the file's own data (read-only mapping) */ char name[64]; u8 *base; u64 size; struct ramfile *f; };
 struct view { u8 *p; u64 len; int map; };
 static struct fmap M[MAXMAP]; static struct view V[MAXVIEW];

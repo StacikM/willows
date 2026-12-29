@@ -15,7 +15,11 @@ static u32 click_t; static int click_i=-1;
 enum { A_NEWDIR=1, A_NEWTXT, A_TERM, A_REFRESH, A_OPEN, A_RENAME, A_DELETE };
 extern void wm_dirty(void); extern void wm_app_icon(int x,int y,int sz,const char *name); extern void wm_shadow(int x,int y,int w,int h);
 extern void wm_panel(int x,int y,int w,int h,int r);
-extern int win32_messagebox(const char *text, const char *caption, unsigned type);
+/* "Delete ...?": a panel of the desktop's own. It cannot be a MessageBox: input is handled by whichever thread runs the window
+   manager at that moment, and that must not wait for an answer. */
+#define ASK_W 380
+#define ASK_H 150
+static int ask, ask_hover=-1; static char ask_path[128], ask_name[64];
 extern void fs_flush(void);
 static const struct font *ui(int style,int px){ return font_find(style,px); }
 static int ends(const char *s,const char *e){ int n=(int)strlen(s), m=(int)strlen(e); return n>m && !stricmp(s+n-m,e); }
@@ -101,9 +105,8 @@ static void do_action(int act){
     case A_REFRESH: scan(); break;
     case A_OPEN: open_icon(ctx_icon>=0? ctx_icon : dsel); break;
     case A_RENAME: start_rename(ctx_icon>=0? ctx_icon : dsel); break;
-    case A_DELETE: { int i=ctx_icon>=0? ctx_icon : dsel; if(i<0||i>=nic) break; char t[160]; snprintf_(t,sizeof t,"Delete \"%s\"?\nThis cannot be undone.",ic[i].name);
-      char path[128]; unsigned k=0; for(;ic[i].path[k];k++) path[k]=ic[i].path[k]; path[k]=0;
-      if(win32_messagebox(t,"Delete",4)==6){ fs_remove_tree(path); scan(); dsel=-1; } break; }
+    case A_DELETE: { int i=ctx_icon>=0? ctx_icon : dsel; if(i<0||i>=nic) break;
+      memcpy(ask_path,ic[i].path,sizeof ask_path); memcpy(ask_name,ic[i].name,sizeof ask_name); ask=1; ask_hover=-1; break; }
   }
   wm_dirty();
 }
@@ -119,7 +122,25 @@ static int ctx_item_at(int mx,int my){
   if(!ctx||mx<ctx_x||mx>=ctx_x+CW_||my<ctx_y||my>=ctx_y+ctx_h()) return -1;
   int y=ctx_y+6; for(int i=0;i<ctx_n;i++){ int h=ctx_lab[i]? 32 : 9; if(my>=y&&my<y+h) return ctx_lab[i]? i : -1; y+=h; } return -1;
 }
+static void ask_pos(int *x,int *y){ *x=((int)gfx_w-ASK_W)/2; *y=(tb_top()-ASK_H)/2; }
+static int ask_btn(int mx,int my){                                  /* 0 Delete, 1 Cancel, -1 neither */
+  int x,y; ask_pos(&x,&y); y+=ASK_H-50; x+=ASK_W-220; if(my<y||my>=y+34) return -1;
+  return mx>=x&&mx<x+96? 0 : mx>=x+106&&mx<x+202? 1 : -1;
+}
+static void ask_answer(int yes){ ask=0; wm_dirty(); if(yes){ fs_remove_tree(ask_path); scan(); dsel=-1; } }
+static void ask_draw(void){
+  int x,y; ask_pos(&x,&y); wm_shadow(x,y,ASK_W,ASK_H); wm_panel(x,y,ASK_W,ASK_H,12);
+  const struct font *f=ui(FS_REGULAR,14), *b=ui(FS_BOLD,14); char t[100]; int n=(int)strlen(ask_name);
+  snprintf_(t,sizeof t,"Delete \"%s\"?",ask_name);
+  while(n>1 && ui_width(b,t,(int)strlen(t))>ASK_W-40){ n--; char s[64]; memcpy(s,ask_name,(u64)n); s[n]=0; snprintf_(t,sizeof t,"Delete \"%s...\"?",s); }
+  ui_text(b,x+20,y+20,t,(int)strlen(t),0xF3F4F6); ui_text(f,x+20,y+48,"This cannot be undone.",22,0xC9CED6);
+  static const char *const lab[2]={"Delete","Cancel"};
+  for(int i=0;i<2;i++){ int bx=x+ASK_W-220+i*106, by=y+ASK_H-50, l=(int)strlen(lab[i]);
+    if(i==0) gfx_round_rect(bx,by,96,34,8,ask_hover==0? 0xEF4444 : 0xDC2626); else gfx_round_rect_alpha(bx,by,96,34,8,0xFFFFFF,ask_hover==1? 60 : 36);
+    ui_text(f,bx+48-ui_width(f,lab[i],l)/2,by+(34-ui_lineh(f))/2,lab[i],l,0xFFFFFF); }
+}
 void desktop_ctx_draw(void){
+  if(ask) ask_draw();
   if(!ctx) return; int h=ctx_h(); wm_shadow(ctx_x,ctx_y,CW_,h);
   wm_panel(ctx_x,ctx_y,CW_,h,12);                                     /* frosted glass, like the Start menu */
   const struct font *f=ui(FS_REGULAR,14); int y=ctx_y+6;
@@ -130,12 +151,14 @@ void desktop_ctx_draw(void){
   }
 }
 int desktop_ctx_click(int mx,int my){                               /* returns 1 if the click was consumed */
+  if(ask){ int b=ask_btn(mx,my); if(b>=0) ask_answer(b==0); return 1; }
   if(!ctx) return 0; int it=ctx_item_at(mx,my); ctx=0; wm_dirty();
   if(it>=0) do_action(ctx_act[it]);
   return 1;
 }
-int desktop_ctx_open(void){ return ctx; }
+int desktop_ctx_open(void){ return ctx || ask; }
 void desktop_hover(int mx,int my){
+  if(ask){ int b=ask_btn(mx,my); if(b!=ask_hover){ ask_hover=b; wm_dirty(); } return; }
   int nh=-1, nc=-1; if(ctx) nc=ctx_item_at(mx,my); else nh=icon_at(mx,my);
   if(nh!=dhov||nc!=ctx_hover){ dhov=nh; ctx_hover=nc; wm_dirty(); }
 }
@@ -146,13 +169,14 @@ void desktop_click(int mx,int my){
   wm_dirty();
 }
 void desktop_rclick(int mx,int my){
-  if(ren) commit_rename(); desk_focus=1; int i=icon_at(mx,my); dsel=i; ctx_setup(i);
+  if(ask) return; if(ren) commit_rename(); desk_focus=1; int i=icon_at(mx,my); dsel=i; ctx_setup(i);
   ctx_x=mx; ctx_y=my; int h=ctx_h(); if(ctx_x+CW_>(int)gfx_w-8) ctx_x=gfx_w-CW_-8; if(ctx_y+h>tb_top()) ctx_y=tb_top()-h-4; if(ctx_y<4) ctx_y=4;
   ctx=1; ctx_hover=-1; wm_dirty();
 }
 void desktop_defocus(void){ desk_focus=0; if(ren){ ren=0; } ctx=0; wm_dirty(); }
 int desktop_has_focus(void){ return desk_focus; }
 int desktop_key(int vk,int ch){                                      /* returns 1 if consumed */
+  if(ask){ if(ch==13||ch=='y') ask_answer(1); else if(vk==0x1B||ch=='n') ask_answer(0); return 1; }
   if(ren){
     if(ch==13) commit_rename();
     else if(ch==27||vk==0x1B){ ren=0; wm_dirty(); }

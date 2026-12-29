@@ -16,6 +16,8 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
 - Faults go through an IDT with a TSS; page faults and double faults use their own stack (IST1). CR0.WP is on.
 - Stacks are reserved and committed lazily (`vmem_alloc_stack` / `vmem_grow_stack`). Read-only pages of a DLL are shared between the
   processes that load it, with copy-on-write (`pe_cow_fault`).
+- Most tables have a fixed size and are shared by all programs: 63 programs (`MAXPROC`), 2560 threads, 4096 file mappings, 1024 open
+  files and 1024 pipes. LibreWolf alone uses a process per open site and half a dozen more. Running out is logged (`[proc!]` ...).
 - Per-process resources (heap blocks, pipes, kernel objects, sockets, GDI objects, environment, window classes, exception handlers)
   are owned by their process and released when it exits.
 
@@ -157,7 +159,9 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
   `WM_WINDOWPOSCHANGING/CHANGED` sequence, `WM_NCCALCSIZE`/`WM_NCHITTEST` (programs that draw their own title bar, like Firefox, get
   no Willows frame), owned popups kept above their owner, right-clicks (`WM_RBUTTONDOWN/UP`, `WM_CONTEXTMENU`), maximize/minimize.
 - Dialogs (`src/dialog.inc`, `src/dialog2.inc`): dialog templates from `.rsrc`, the standard controls (buttons, check/radio, group
-  boxes, labels, edits, list and combo boxes, a tree view), Tab/Enter/Esc, modal dialogs.
+  boxes, labels, edits, list and combo boxes, a tree view), Tab/Enter/Esc, modal dialogs. `MessageBox` and the Open / Save As
+  window (`src/boxes.inc`) are modal dialogs too: whatever waits for the user must run a message loop, because a program whose call
+  into the kernel never gives way for 40 s is closed (see [Kernel panics](#kernel-panics)).
 - GDI (`src/gdi.inc`, `src/gdi2.inc`): per-DC state, memory DCs, DIB sections, pens/brushes/fonts, `ExtTextOut`, `DrawText`,
   `BitBlt`, `AlphaBlend`, `TransparentBlt`, `GradientFill`, shapes (`Ellipse`, `RoundRect`, `Polygon`, `Arc`/`Pie`, Béziers),
   rectangle regions and clipping. Not done: paths, complex regions, viewport transforms, `MaskBlt`.

@@ -115,7 +115,7 @@ int win32_dll_is_builtin(const char *name);
 void *win32_resolve(const char *dll, const char *name);
 
 /* proc.c: cooperative multitasking. Processes switch only when they wait (GetMessage, Sleep, keyboard input). */
-#define MAXPROC 16
+#define MAXPROC 64                                              /* LibreWolf alone has a process for every site that is open, and 5 or 6 more (process handles are 0x8000+pid, menus start at 0x8100) */
 struct msg { u64 hwnd; u32 msg; u64 wp; i64 lp; u32 tid; };     /* tid: the thread whose message loop receives it (Windows queues are per thread) */
 #define MSGQ 256
 struct proc {
@@ -136,7 +136,8 @@ struct proc {
   u64 fls_cb[128];                                              /* FlsAlloc callbacks */
 };
 /* thread.c: extra threads of a process (the main thread is the proc itself). Same cooperative scheduling as processes. */
-#define MAXTHR 640                                              /* Firefox: ~60-100 threads in each of its processes */
+#define MAXTHR 2560                                             /* Firefox: 30 threads in each of its processes, over 100 in the first */
+extern int thr_top;                                             /* threads[thr_top] and later are free: what schedule() need not look at */
 struct thread { int used, pid; u64 rsp; u64 *teb; u8 *stack; u32 tid; u8 done, suspended, zombie; u32 code; u64 fn, arg; u64 apc_fn[8], apc_arg[8]; int napc; char name[32]; };   /* name: SetThreadDescription */
 extern struct thread threads[MAXTHR]; extern struct thread *cur_thr; extern u64 *cur_teb;   /* cur_thr: 0 while a main thread runs; cur_teb: TEB of the running thread */
 void thread_kill_all(int pid); int kobj_close(u64 h); int kobj_addref(u64 h); int kobj_addref_for(u64 h, int pid); int kobj_close_for(u64 h, int pid); void kobj_proc_exit(int pid); int kobj_is_handle(u64 h); int kobj_signaled(u64 h); u32 thread_cur_tid(void);

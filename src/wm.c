@@ -46,6 +46,8 @@ extern const unsigned char font8x16[128][16];
 #define B_STATIC 3
 #define B_CTRL 4
 #define B_DIALOG 5
+#define B_MSGBOX 6                                                  /* MessageBox, Open / Save As (boxes.inc) */
+#define B_FILEDLG 7
 #define HW(i) (0x10000ull+(u64)(i)*4)
 #define COL_FACE 0xD4D0C8
 static const struct font *mono_f; static int cell_w=8, cell_h=16;
@@ -87,7 +89,7 @@ int wm_active(void){ return created; }
 /* ---- window classes ---- */
 /* WNDCLASSA and WNDCLASSEXA have the same x64 layout from offset 8 on: proc 8, cbClsExtra 16, cbWndExtra 20, hInstance 24, hIcon 32,
    hCursor 40, hbrBackground 48, menu name 56, class name 64. A class name may also be given as the atom RegisterClass returned. */
-#define MAXCLS 256                                                  /* per-process classes: every Firefox process registers its own */
+#define MAXCLS 1024                                                 /* per-process classes: every Firefox process registers its own */
 struct cls { char name[64]; u64 proc, inst, icon, cursor, bg64; u32 bg, style; i32 clsextra, wndextra; int used, owner; };
 static struct cls classes[MAXCLS];
 static void cpy(char *d, const char *s, int n){ int i=0; for(;s[i]&&i<n-1;i++) d[i]=s[i]; d[i]=0; }
@@ -146,6 +148,7 @@ static void outer_origin(struct wnd *w, int *ox, int *oy){
 static i64 builtin_proc(int id, u64 h, u32 m, u64 wp, i64 lp);
 static i64 ctrl_proc(u64 h, u32 m, u64 wp, i64 lp);
 static i64 dlg_proc(u64 h, u32 m, u64 wp, i64 lp);
+static i64 box_proc(int id, u64 h, u32 m, u64 wp, i64 lp); static void box_draw(struct wnd *w, int cx, int cy);
 static i64 call_proc(u64 proc, u64 h, u32 m, u64 wp, i64 lp){
   if(proc<16) return builtin_proc((int)proc,h,m,wp,lp);
   return ((wndproc_t)proc)(h,m,wp,lp);
@@ -278,6 +281,7 @@ static void ed_click(struct wnd *w, int x, int y){
 static i64 builtin_proc(int id, u64 h, u32 m, u64 wp, i64 lp){
   if(id==B_CTRL) return ctrl_proc(h,m,wp,lp);
   if(id==B_DIALOG) return dlg_proc(h,m,wp,lp);
+  if(id==B_MSGBOX || id==B_FILEDLG) return box_proc(id,h,m,wp,lp);
   struct wnd *w=get(h); if(!w) return 0;
   if(id==B_EDIT){
     switch(m){
@@ -672,6 +676,7 @@ static void draw_wnd_inner(struct wnd *w, int ox, int oy){
   if(w->kind==K_APP && w->pix && w->alpha){ gfx_blit_alpha(cx,cy,w->pw<cw? w->pw : cw,w->ph<ch? w->ph : ch,w->pix,w->stride); draw_children(hof(w),cx,cy); return; }
   gfx_rect(cx,cy,cw,ch,((w->style&WS_CHILD)||w->kind==K_DIALOG)? CHROME_BG : 0xFFFFFF);
   if(w->kind==K_APP && w->pix) gfx_blit_stride(cx,cy,w->pw<cw? w->pw : cw,w->ph<ch? w->ph : ch,w->pix,w->stride);
+  if(w->kind==K_DIALOG && (w->proc==B_MSGBOX || w->proc==B_FILEDLG)) box_draw(w,cx,cy);
   draw_children(hof(w),cx,cy);
 }
 static void draw_wnd(struct wnd *w, int ox, int oy){
@@ -1365,107 +1370,9 @@ static i64 WINAPI w_DispatchMessageA(const u8 *msg){
   u64 h=*(u64*)msg; return send(h,*(u32*)(msg+8),*(u64*)(msg+16),*(i64*)(msg+24));
 }
 
-/* ---- common dialog: Open / Save As - browses the folders of the filesystem ---- */
-#define DW 640
-#define DH 440
-static u32 dsave[DW*DH];
-static int fd_cmp(struct ramfile *a, struct ramfile *b){ if(a->isdir!=b->isdir) return b->isdir-a->isdir; return stricmp(fs_leaf(a),fs_leaf(b)); }
-static int snprintf_dlg(char *o,u64 v,int kb){ char t[24]; int n=0; do{ t[n++]='0'+v%10; v/=10; }while(v); int k=0; while(n) o[k++]=t[--n]; o[k++]=' '; if(kb) o[k++]='K'; o[k++]='B'; o[k]=0; return k; }
-static i32 file_dialog(u8 *ofn, int saving){
-  if(!gfx_ok) return 0;
-  char *out=*(char**)(ofn+48); u32 maxn=*(u32*)(ofn+56); const char *title=*(const char**)(ofn+88);
-  if(!title) title=saving? "Save As" : "Open";
-  char dir[128]; const char *idir=*(const char**)(ofn+80);                  /* lpstrInitialDir (e.g. Downloads for a download), else the current folder */
-  if(idir && idir[0] && fs_isdir(idir)) fs_canon(idir,dir,sizeof dir); else fs_canon(".",dir,sizeof dir);
-  if(!dir[0] && !(idir && idir[0])) cpy(dir,"Documents",128);
-  int x=((int)gfx_w-DW)/2, y=((int)gfx_h-DH)/2;
-  for(int j=0;j<DH;j++) for(int i=0;i<DW;i++) dsave[j*DW+i]=gfx_get(x+i,y+j);
-  char name[64]; name[0]=0; int nlen=0, sel=-1, result=0, scroll=0; u32 lastclick=0; int lastsel=-2;
-  if(out && out[0]){ const char *b=out; for(const char *q=out;*q;q++) if(*q=='\\'||*q=='/') b=q+1; cpy(name,b,64); nlen=strlen(name); }
-  struct ramfile *ents[200]; int ne=0; int up=0;
-  int prevb=mouse_buttons&1; kb_flush();
-  const struct font *tf=ui(FS_REGULAR,13), *nf=ui(FS_REGULAR,14), *sf=ui(FS_REGULAR,12), *bf=ui(FS_BOLD,12);
-  int need=1;
-  for(;;){
-    if(need){                                                            /* (re)read the folder */
-      char adir[130]; adir[0]='/'; cpy(adir+1,dir,129);                   /* dir is canonical: list it from the root, not the program's current folder */
-      struct ramfile *raw[200]; int n=fs_list(adir,raw,200); ne=0; up=dir[0]!=0;
-      for(int i=0;i<n;i++){ int j=ne++; ents[j]=raw[i]; while(j>0 && fd_cmp(ents[j-1],ents[j])>0){ struct ramfile *t=ents[j]; ents[j]=ents[j-1]; ents[j-1]=t; j--; } }
-      sel=-1; scroll=0; need=0;
-    }
-    int rows=ne+(up?1:0), vis=10, RH=28;
-    shadow(x,y,DW,DH); gfx_round_rect(x,y,DW,DH,10,0x394152); gfx_round_rect(x+1,y+1,DW-2,DH-2,9,0xF5F6F8);
-    gfx_rect(x+1,y+1,DW-2,36,0xFFFFFF); gfx_rect(x+1,y+36,DW-2,1,0xE1E4E8); ui_text(nf,x+16,y+9,title,(int)strlen(title),TXT_DARK);
-    char pth[160]; int pn=0; pth[pn++]='C'; pth[pn++]=':'; pth[pn++]='\\'; for(const char *q=dir;*q&&pn<150;q++) pth[pn++]=*q=='/'? '\\' : *q; pth[pn]=0;
-    gfx_round_rect(x+16,y+48,DW-32,30,6,0xE9ECF0); ui_text(tf,x+26,y+54,pth,pn,TXT_DARK);
-    gfx_round_rect(x+16,y+88,DW-32,vis*RH+6,6,0xD8DCE2); gfx_round_rect(x+17,y+89,DW-34,vis*RH+4,5,0xFFFFFF);
-    for(int r=0;r<vis;r++){
-      int ri=r+scroll; if(ri>=rows) break; int ry=y+92+r*RH;
-      int isup=up && ri==0; struct ramfile *f= isup? 0 : ents[ri-(up?1:0)];
-      if(ri==sel) gfx_round_rect(x+22,ry,DW-44,RH-2,6,0xDDE8FB);
-      if(isup||f->isdir){ gfx_round_rect(x+32,ry+8,20,13,3,0xE9A33A); gfx_round_rect(x+32,ry+11,20,12,3,0xFFC857); }
-      else { gfx_round_rect(x+36,ry+5,14,18,3,0xC9CED6); gfx_round_rect(x+37,ry+6,12,16,2,0xFAFAFB); }
-      const char *nm= isup? ".." : fs_leaf(f); ui_text(nf,x+64,ry+(RH-ui_lineh(nf))/2,nm,(int)strlen(nm),TXT_DARK);
-      if(f && !f->isdir){ char sz[24]; u64 v=f->size; int k=0; if(v<1024){ k=snprintf_dlg(sz,v,0); } else k=snprintf_dlg(sz,v/1024,1); ui_text(sf,x+DW-130,ry+(RH-ui_lineh(sf))/2,sz,k,TXT_MUTED); }
-    }
-    if(!rows) ui_text(nf,x+36,y+100,"This folder is empty.",21,0x9CA3AF);
-    ui_text(tf,x+16,y+DH-92+4,"File name:",10,TXT_DARK);
-    gfx_round_rect(x+100,y+DH-96,DW-120,30,6,0x9CA3AF); gfx_round_rect(x+101,y+DH-95,DW-122,28,5,0xFFFFFF);
-    ui_text(nf,x+110,y+DH-96+4,name,nlen,TXT_DARK); { int cw=ui_width(nf,name,nlen); gfx_rect(x+110+cw,y+DH-96+6,1,18,ACCENT); }
-    int by=y+DH-52; const char *go=saving? "Save" : "Open";
-    gfx_round_rect(x+DW-232,by,100,34,7,ACCENT); ui_text(bf,x+DW-232+50-ui_width(bf,go,(int)strlen(go))/2,by+8,go,(int)strlen(go),0xFFFFFF);
-    gfx_round_rect(x+DW-120,by,100,34,7,0xD1D5DB); ui_text(bf,x+DW-120+50-ui_width(bf,"Cancel",6)/2,by+8,"Cancel",6,TXT_DARK);
-    int accept=0, cancel=0, vk, ch, redraw=0;
-    for(int spin=0; spin<10000 && !accept && !cancel && !redraw && !need; spin++){
-      while(kb_event(&vk,&ch)){
-        redraw=1;
-        if(vk==0x1B) cancel=1;
-        else if(ch==13){ if(sel>=0){ int isup=up&&sel==0; struct ramfile *f=isup?0:ents[sel-(up?1:0)]; if(isup||f->isdir) goto enter_sel; } accept=1; }
-        else if(ch==8){ if(nlen) name[--nlen]=0; }
-        else if(ch>=32 && ch<127 && nlen<62){ name[nlen++]=ch; name[nlen]=0; sel=-1; }
-        else if(vk==0x26 && rows){ sel= sel<=0? 0 : sel-1; goto picked; }
-        else if(vk==0x28 && rows){ sel= sel+1<rows? sel+1 : rows-1; goto picked; }
-        continue;
-        picked:
-        if(sel<scroll) scroll=sel; if(sel>=scroll+vis) scroll=sel-vis+1;
-        { int isup=up&&sel==0; struct ramfile *f=isup?0:ents[sel-(up?1:0)]; if(f && !f->isdir){ cpy(name,fs_leaf(f),64); nlen=strlen(name); } }
-        continue;
-        enter_sel: { int isup=up&&sel==0; if(isup){ int n=strlen(dir); while(n>0&&dir[n-1]!='/') n--; if(n>0) n--; dir[n]=0; } else { struct ramfile *f=ents[sel-(up?1:0)]; cpy(dir,f->name,128); } need=1; }
-      }
-      int b=mouse_buttons&1, mx=mouse_x, my=mouse_y;
-      if(prevb && !b){
-        if(my>=by&&my<by+34&&mx>=x+DW-232&&mx<x+DW-132) accept=1;
-        else if(my>=by&&my<by+34&&mx>=x+DW-120&&mx<x+DW-20) cancel=1;
-        else if(mx>=x+22&&mx<x+DW-22&&my>=y+92&&my<y+92+vis*RH){
-          int ri=(my-y-92)/RH+scroll; if(ri<rows){
-            sel=ri; int isup=up&&ri==0; struct ramfile *f=isup?0:ents[ri-(up?1:0)];
-            if(f && !f->isdir){ cpy(name,fs_leaf(f),64); nlen=strlen(name); }
-            if(ri==lastsel && ticks-lastclick<500){
-              if(isup){ int n=strlen(dir); while(n>0&&dir[n-1]!='/') n--; if(n>0) n--; dir[n]=0; need=1; }
-              else if(f->isdir){ cpy(dir,f->name,128); need=1; } else accept=1;
-            }
-            lastsel=ri; lastclick=ticks;
-          }
-        }
-        redraw=1;
-      }
-      prevb=b; if(!accept&&!cancel&&!redraw&&!need) __asm__ volatile("hlt");
-    }
-    if(accept && nlen){
-      char full[200]; int fn=0; full[fn++]='C'; full[fn++]=':'; full[fn++]='\\'; for(const char *q=dir;*q&&fn<150;q++) full[fn++]=*q=='/'? '\\' : *q; if(dir[0]) full[fn++]='\\'; for(int k=0;k<nlen&&fn<198;k++) full[fn++]=name[k]; full[fn]=0;
-      struct ramfile *f=fs_find(full);
-      if((f && !f->isdir) || (saving && !f)){ if(out && maxn>(u32)fn) memcpy(out,full,fn+1); result=1; break; }
-    }
-    if(cancel) break;
-  }
-  for(int j=0;j<DH;j++) for(int i=0;i<DW;i++) gfx_pixel(x+i,y+j,dsave[j*DW+i]);
-  return result;
-}
-static i32 WINAPI cd_GetOpenFileNameA(u8 *ofn){ return file_dialog(ofn,0); }
-static i32 WINAPI cd_GetSaveFileNameA(u8 *ofn){ return file_dialog(ofn,1); }
-
 #define U(n) {"user32", #n, w_##n}
 #include "dialog2.inc"
+#include "boxes.inc"
 #include "gdi.inc"
 #include "gdi2.inc"
 const struct export wm_exports[]={

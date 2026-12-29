@@ -5,7 +5,7 @@
    read from the disk when it is first needed (fs_load) and forgotten again when nobody has used it for a while (fs_forget). Changes
    are made in memory and written to the boot disk soon after (see fs_sync). */
 #define MAXFILES 8192                                                /* files and folders (Python's embeddable zip alone is 30; LibreWolf with a profile 400+) */
-#define MAXOPEN 200                                       /* file handles 0x5000.. (find handles start at 0x5100) */
+#define MAXOPEN 1024                                      /* file handles 0x5000.. (find handles start at 0x5800) */
 #define MAXTOMB 64
 #define SEEK_SET 0
 #define SEEK_CUR 1
@@ -765,7 +765,8 @@ static int glob_ci(const char *p, const char *s){
 }
 /* Directory listings. As on Windows, a folder other than the drive root lists "." and ".." first, so an empty folder is a
    successful listing, not an error (Firefox's storage code treats a failed listing of its empty storage\temporary as fatal). */
-#define MAXFIND 16
+#define MAXFIND 64
+#define H_FIND 0x5800
 #define FINDMAX 512
 static struct { u8 used, dots; int n, next; struct ramfile *list[FINDMAX]; } finds[MAXFIND];
 static int find_fill(int h, u8 *fd){
@@ -790,12 +791,12 @@ static u64 WINAPI k_FindFirstFileA(const char *pat, u8 *fd){
     int cnt=fs_list(dirp, finds[i].list, FINDMAX), m=0;
     for(int j=0;j<cnt;j++) if(glob_ci(leaf,fs_leaf(finds[i].list[j]))) finds[i].list[m++]=finds[i].list[j];
     finds[i].n=m;
-    if(find_fill(i,fd)) return 0x5100+i; finds[i].used=0; win32_set_last_error(2); return (u64)-1;  /* nothing matches: ERROR_FILE_NOT_FOUND */
+    if(find_fill(i,fd)) return H_FIND+i; finds[i].used=0; win32_set_last_error(2); return (u64)-1;  /* nothing matches: ERROR_FILE_NOT_FOUND */
   }
   win32_set_last_error(4); return (u64)-1;
 }
-static int WINAPI k_FindNextFileA(u64 h, u8 *fd){ if(h<0x5100||h>=0x5100+MAXFIND||!finds[h-0x5100].used) return 0; if(find_fill((int)(h-0x5100),fd)) return 1; win32_set_last_error(18); return 0; }
-static int WINAPI k_FindClose(u64 h){ if(h>=0x5100&&h<0x5100+MAXFIND) finds[h-0x5100].used=0; return 1; }
+static int WINAPI k_FindNextFileA(u64 h, u8 *fd){ if(h<H_FIND||h>=H_FIND+MAXFIND||!finds[h-H_FIND].used) return 0; if(find_fill((int)(h-H_FIND),fd)) return 1; win32_set_last_error(18); return 0; }
+static int WINAPI k_FindClose(u64 h){ if(h>=H_FIND&&h<H_FIND+MAXFIND) finds[h-H_FIND].used=0; return 1; }
 static int WINAPI k_CopyFileA(const char *src, const char *dst, int failIfExists){
   struct ramfile *a=fs_find(src); if(!a||a->isdir){ win32_set_last_error(2); return 0; }
   struct ramfile *ex=fs_find(dst); if(ex && (failIfExists||ex->isdir)){ win32_set_last_error(80); return 0; }

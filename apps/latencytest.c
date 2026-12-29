@@ -48,8 +48,30 @@ static int load(int seconds){
   printf("load: %d hand-offs a second, worst Sleep(10) %d ms, computing threads got between %d and %d %% of the most any got\n", (int)(all / (unsigned)seconds), (int)(worst / 1000), (int)(most ? least * 100 / most : 0), 100);
   printf("latencytest: done\n"); return 0;
 }
+/* latencytest programs: 40 programs at the same time, three times over (LibreWolf starts one for every site that is open) */
+IMP(kernel32, HANDLE, CreateSemaphoreA, (void*, int, int, const char*))
+IMP(kernel32, BOOL, ReleaseSemaphore, (HANDLE, int, int*))
+IMP(kernel32, BOOL, ResetEvent, (HANDLE))
+IMP(kernel32, BOOL, GetExitCodeProcess, (HANDLE, DWORD*))
+static int programs(int child){
+  HANDLE go = API(kernel32, CreateEventA)(0, 1, 0, "latencytest-go"), here = API(kernel32, CreateSemaphoreA)(0, 0, 100, "latencytest-here");
+  if(child){ API(kernel32, ReleaseSemaphore)(here, 1, 0); return API(kernel32, WaitForSingleObject)(go, 30000) == 0 ? 7 : 1; }
+  int bad = 0;
+  for(int round = 0; round < 3; round++){
+    HANDLE p[40]; int started = 0, together = 0, ended = 0; API(kernel32, ResetEvent)(go);
+    for(int i = 0; i < 40; i++){ unsigned long long si[13] = {104}; PROCESS_INFORMATION pi; char cmd[] = "latencytest.exe child"; p[i] = 0;
+      if(API(kernel32, CreateProcessA)(0, cmd, 0, 0, 0, 0, 0, 0, si, &pi)){ p[i] = *(HANDLE*)&pi; started++; } }
+    while(together < started && API(kernel32, WaitForSingleObject)(here, 10000) == 0) together++;
+    API(kernel32, SetEvent)(go);
+    for(int i = 0; i < 40; i++){ DWORD code = 0; if(p[i] && API(kernel32, WaitForSingleObject)(p[i], 10000) == 0 && API(kernel32, GetExitCodeProcess)(p[i], &code) && code == 7) ended++; }
+    if(started != 40 || together != 40 || ended != 40) bad = 1;
+    printf("programs: %d started, %d ran at the same time, %d ended well\n", started, together, ended);
+  }
+  printf("programs: %s\n", bad ? "FAILED" : "ok"); return bad;
+}
 int main(int argc, char **argv){
   API(kernel32, QueryPerformanceFrequency)(&freq);
+  if(argc > 1 && (argv[1][0] == 'p' || argv[1][0] == 'c')) return programs(argv[1][0] == 'c');
   if(argc > 1 && argv[1][0] == 'l') return load(argc > 2 ? argv[2][0] - '0' : 8);
   long long t0 = now_us(); for(int i = 0; i < 50; i++) API(kernel32, Sleep)(1);
   printf("%-44s average %5lld us\n", "Sleep(1)", (now_us() - t0) / 50);

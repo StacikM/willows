@@ -46,7 +46,7 @@ typedef DWORD (WINAPI *handler_fn)(struct rec *, u64 frame, u8 *ctx, struct dctx
 static int in_kernel(u64 pc){ return pc>=0x100000 && pc<(u64)kernel_text_end; }
 
 /* ---------------------------------------------------------------- function tables */
-#define MAXDYN 64
+#define MAXDYN 512
 static struct dyn { int used, pid; struct rtf *tab; u32 count, max; u64 base, lo, hi; struct rtf *(WINAPI *cb)(u64 pc, void *ctx); void *cbctx; } dyns[MAXDYN];
 static struct rtf *search(struct rtf *t, u32 n, u32 rva){
   u32 lo=0, hi=n; while(lo<hi){ u32 m=(lo+hi)/2; if(rva<t[m].begin) hi=m; else if(rva>=t[m].end) lo=m+1; else return &t[m]; }

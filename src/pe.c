@@ -127,7 +127,7 @@ static void *soft_stub_for(const char *dll, const char *fn){       /* imports by
   return s;
 }
 extern u64 kernel_end_addr, mod_lo, mod_hi;
-#define MAXMAPPED 512
+#define MAXMAPPED 2048
 struct share;
 static struct { u64 base, span; struct share *sh; } mapped[MAXMAPPED]; static int nmapped; int pe_owner; static u64 next_va=0x200000000ull;
 static void add_mapped(u64 base, u64 span, struct share *sh){ if(nmapped<MAXMAPPED){ mapped[nmapped].base=base; mapped[nmapped].span=span; mapped[nmapped].sh=sh; nmapped++; } }
@@ -163,6 +163,17 @@ static void share_pages(struct share *s, u8 *img, const struct section *sec, int
   }
 }
 static int overlaps(u64 b, u64 n){ for(int i=0;i<nmapped;i++) if(b<mapped[i].base+mapped[i].span && b+n>mapped[i].base) return 1; return 0; }
+/* addresses for an image that cannot have its own: 8 to 48 GB (the RAM above 4 GB is mapped from there on, mm.c), going round and using
+   again what ended programs left. (Never reused, they ran out after about 170 processes of LibreWolf, which starts one for every site.) */
+#define IMG_LO 0x200000000ull
+#define IMG_HI 0xC00000000ull
+static u64 free_range(u64 span){
+  for(int pass=0;pass<2;pass++) for(u64 va= pass? IMG_LO : next_va; va+span<=IMG_HI;){
+    u64 past=0; for(int i=0;i<nmapped;i++) if(va<mapped[i].base+mapped[i].span+0x200000 && va+span+0x200000>mapped[i].base){ past=mapped[i].base+mapped[i].span; break; }
+    if(!past){ next_va=va+span+0x200000; return va; }
+    va=((past+0x1FFFFF)&~0x1FFFFFull)+0x200000; }                        /* (2 MB stay free between two images) */
+  return 0;
+}
 
 void pe_unload(u64 base){                                          /* free the virtual range when a process exits */
   for(int i=0;i<nmapped;i++) if(mapped[i].base==base){
@@ -213,7 +224,7 @@ int pe_load_ex(const void *file, u64 size, struct pe_image *out, int isdll){
     if(overlaps(want,span)){                                          /* another copy already lives there */
       if(!can_reloc){ kdbg("  [pe!] image for %p (%u KB) has no relocations and its base address is taken: a second copy cannot run\n",(void*)want,o->imagesz>>10);
         kputs("pe: its base address is taken and it has no relocations, so a second copy cannot run\n"); return -1; }
-      va=next_va; next_va+=span+0x200000;
+      va=free_range(span); if(!va){ kputs("pe: no addresses left for it\n"); return -1; }
     }
     u64 need=(o->imagesz+0xFFF)&~0xFFFull;                            /* the 2 MB-aligned span only reserves addresses; pages are mapped as needed */
     for(u64 off=0; off<need; off+=4096){                              /* zeroed pages from the common pool (vmem.c), given back by pe_unload */

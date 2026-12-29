@@ -4,7 +4,7 @@
 #include "kernel.h"
 struct mod { int used, owner, refs, inited; char key[40], path[128]; u64 base, entry; u32 exp_rva, exp_size, size;
   int tls_idx; u64 tls_start, tls_end, tls_cb; u32 tls_zero; };                   /* tls_idx: slot in ThreadLocalStoragePointer (0 = no TLS) */
-#define MAXMOD 256
+#define MAXMOD 1024                                              /* LibreWolf: 10 in each process */
 static struct mod mods[MAXMOD]; static int depth;
 static int lower(int c){ return c>='A'&&c<='Z'? c+32 : c; }
 static void normalize(const char *name, char *out, int max){                        /* "C:\x\Foo.DLL" -> "foo" */
