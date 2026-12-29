@@ -265,7 +265,7 @@ ES modules, Web Workers, canvas, media, iframes.
 - **System queries** (`src/nt.c`): `NtQuerySystemInformation`, `NtQueryInformationProcess/Token`, `NtQueryObject`, version queries.
 
 ## Test programs
-`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 39
+`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 40
 checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `nettest` checks HTTP, `dlltest`
 the DLL loader, `jstest "1+2"` QuickJS.
 

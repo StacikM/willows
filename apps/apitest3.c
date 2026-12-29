@@ -124,6 +124,7 @@ static int veh_hits, raised; static U64 veh_addr; static U32 veh_code;
 static long WINAPI on_exception(void **ptrs){
   unsigned char *rec = ptrs[0], *ctx = ptrs[1]; U32 code = *(U32*)rec;
   if(code == 0xE0001234){ raised++; return -1; }
+  if(code == 0xC000001D && *(unsigned short*)*(U64*)(ctx + 0xf8) == 0x0b0f){ *(U64*)(ctx + 0xf8) += 2; *(U64*)(ctx + 0x78) = 43; return -1; }      /* skip "ud2" */
   if(code != 0xC0000005) return 0;
   veh_code = code; veh_addr = ((U64*)(rec + 0x20))[1]; veh_hits++;
   *(U64*)(ctx + 0xf8) += 3;      /* Rip: skip "mov rax, [rcx]" (48 8b 01) */
@@ -142,6 +143,7 @@ static void exception_checks(void){
   check("fault handled, execution resumes with the handler's registers", rax_out == 42 && veh_hits == 1);
   check("exception record: access violation reading address 0", veh_code == 0xC0000005 && veh_addr == 0);
   check("SSE registers survive the exception", xmm_out == in);
+  { U64 ud; __asm__ volatile("xor %%eax, %%eax\n\t ud2" : "=a"(ud) : : "memory", "cc"); check("an illegal instruction goes to the handler too", ud == 43); }
   API(kernel32, RaiseException)(0xE0001234, 0, 0, 0); check("RaiseException reaches the handler and continues", raised == 1);
   check("RemoveVectoredExceptionHandler", API(kernel32, RemoveVectoredExceptionHandler)(h) != 0);
 }

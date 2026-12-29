@@ -129,7 +129,10 @@ static int veh_redirect(struct regs *r, u64 cr2){
   if(r->vec>=32 || !ok[r->vec] || cur==&procs[0] || cur->img.is32 || !cur_teb) return 0;
   if(r->rip<(u64)kernel_text_end) return 0;                               /* inside the kernel (a Windows API): not the program's fault to handle */
   if(veh_skip_take()) return 0;                                           /* (every program fault goes to dispatch: its frames may handle it) */
-  u64 base=(r->rsp-128-(0x4d0+0x98+16+0x80))&~0xFull;                    /* CONTEXT, EXCEPTION_RECORD, EXCEPTION_POINTERS, call frame */
+  /* Only page faults run on a stack of their own: for the others, this very function is running just below r->rsp, and has to write below
+     itself (1 KB: what it calls). Its frames are gone when the thread resumes. */
+  u64 top=r->rsp, here; __asm__ volatile("mov %%rsp,%0":"=r"(here)); if(here<top && top-here<8192) top=here-1024;
+  u64 base=(top-128-(0x4d0+0x98+16+0x80))&~0xFull;                       /* CONTEXT, EXCEPTION_RECORD, EXCEPTION_POINTERS, call frame */
   for(u64 p=base&~0xFFFull; p<r->rsp; p+=4096){ vmem_grow_stack(p); if(!readable(p)) return 0; }
   u8 *ctx=(u8 *)base; memset(ctx,0,0x4d0+0x98+16);
   u8 *rec=ctx+0x4d0; u64 *ptrs=(u64 *)(rec+0x98); ptrs[0]=(u64)rec; ptrs[1]=(u64)ctx;
