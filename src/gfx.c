@@ -1,17 +1,28 @@
 #include "kernel.h"
 #include "font.h"
 extern const unsigned char font8x16[128][16];
-int gfx_ok; u32 gfx_w, gfx_h; static u8 *fb; static u32 pitch;
-static u8 *real_fb, *bb;
+int gfx_ok; u32 gfx_w, gfx_h;
+/* Drawing goes to a canvas (fb): the screen itself (scr), the frame being composed (bb), or a picture in memory (gfx_canvas) */
+static u8 *fb, *scr, *bb; static u32 pitch, spitch, can_w, can_h;
+/* front: what is on the screen, without the mouse pointer. Video memory is very slow to read, and a frame usually changes little of it:
+   gfx_present compares with this copy and writes only what is new. front_ok: 0 after something was drawn straight onto the screen */
+static u8 *front; static int front_ok;
 
-/* ---- software mouse cursor: saves the pixels under it, and hides itself while anything draws over it ---- */
+/* ---- software mouse cursor ----
+   With a front copy (the desktop) the pointer is mixed in whenever something is written to the screen, so it is never missing, and it moves
+   while a frame is being composed. Before that it saves the pixels under it and hides itself while anything draws over it. */
 static inline u32 blend(u32 d, u32 sc, int a);
 #define CW 26
 #define CH 32
-static int cur_en, cur_vis, cur_on=1, cur_x, cur_y, mx, my, busy, hot_x=1, hot_y=1, cur_kind;
-static u32 under[CW*CH];
-static u32 curbmp[2][CW*CH];                      /* ARGB: vector cursors rendered once with 4x4 supersampling */
-static int cursors_ready;
+#define CMAX 3                                    /* the largest size */
+static int cur_en, cur_vis, cur_on=1, cur_x, cur_y, busy, cur_kind, cur_shown, cur_size=1; static volatile int mx, my, cur_lock;
+#define CSW (CW*cur_size)
+#define CSH (CH*cur_size)
+#define HOT_X ((cur_kind? 8 : 1)*cur_size)
+#define HOT_Y cur_size
+static u32 under[CW*CH*CMAX*CMAX];
+static u32 curbmp[2][CW*CH*CMAX*CMAX];            /* ARGB: vector cursors rendered once with 4x4 supersampling */
+static int cursors_ready;                         /* the size they were made for */
 
 /* shapes are defined in 1/8 pixel units */
 static int in_rr(int x,int y,int rx,int ry,int rw,int rh,int rr){            /* rounded rect, all in 1/8 px */
@@ -29,7 +40,7 @@ static int in_shape(int kind,int x,int y){
 static int shape_cov(int kind,int ox,int oy,int px,int py,int dilate){      /* coverage 0..16 of pixel (px,py) of the shape shifted by (ox,oy) 1/8px */
   int n=0;
   for(int a=0;a<4;a++) for(int b=0;b<4;b++){
-    int sx=px*8+a*2+1-ox, sy=py*8+b*2+1-oy, hit=0;
+    int sx=(px*8+a*2+1)/cur_size-ox, sy=(py*8+b*2+1)/cur_size-oy, hit=0;
     if(!dilate) hit=in_shape(kind,sx,sy);
     else for(int d=0; d<8 && !hit; d++){ static const int D[8][2]={{8,0},{-8,0},{0,8},{0,-8},{6,6},{-6,6},{6,-6},{-6,-6}}; hit=in_shape(kind,sx+D[d][0],sy+D[d][1]); }
     n+=hit;
@@ -43,61 +54,97 @@ static void over(u32 *p,u32 c,int a){                                        /* 
   *p=((u32)ra<<24)|(r<<16)|(g<<8)|b;
 }
 static void make_cursors(void){
-  if(cursors_ready) return;
-  for(int k=0;k<2;k++) for(int j=0;j<CH;j++) for(int i=0;i<CW;i++){
-    u32 *p=&curbmp[k][j*CW+i]; *p=0;
+  if(cursors_ready==cur_size) return;
+  for(int k=0;k<2;k++) for(int j=0;j<CSH;j++) for(int i=0;i<CSW;i++){
+    u32 *p=&curbmp[k][j*CSW+i]; *p=0;
     over(p,0x000000,shape_cov(k,12,20,i,j,1)*70/16);                         /* soft shadow */
     over(p,0x000000,shape_cov(k,0,0,i,j,1)*255/16);                          /* outline */
     over(p,0xFFFFFF,shape_cov(k,0,0,i,j,0)*255/16);                          /* fill */
   }
-  cursors_ready=1;
+  cursors_ready=cur_size;
 }
-static void rawput(int x,int y,u32 c){ if((u32)x<gfx_w && (u32)y<gfx_h) *(u32*)(fb+(u64)y*pitch+(u64)x*4)=c; }
-static u32  rawget(int x,int y){ return ((u32)x<gfx_w && (u32)y<gfx_h)? *(u32*)(fb+(u64)y*pitch+(u64)x*4) : 0; }
+static void rawput(int x,int y,u32 c){ if((u32)x<can_w && (u32)y<can_h) *(u32*)(fb+(u64)y*pitch+(u64)x*4)=c; }
+static u32  rawget(int x,int y){ return ((u32)x<can_w && (u32)y<can_h)? *(u32*)(fb+(u64)y*pitch+(u64)x*4) : 0; }
+/* front copy: write a part of it to the screen, with the pointer where it is over it */
+static void put_rows(int x0,int y0,int x1,int y1){
+  if(x0<0) x0=0; if(y0<0) y0=0; if(x1>(int)gfx_w) x1=gfx_w; if(y1>(int)gfx_h) y1=gfx_h; if(x0>=x1) return;
+  for(int y=y0;y<y1;y++){
+    const u32 *s=(const u32*)(front+(u64)y*spitch); u32 *d=(u32*)(scr+(u64)y*spitch); int cy=y-cur_y;
+    if(!cur_vis || cy<0 || cy>=CSH || x1<=cur_x || x0>=cur_x+CSW){ memcpy(d+x0,s+x0,(u64)(x1-x0)*4); continue; }
+    const u32 *b=curbmp[cur_shown]+cy*CSW;
+    for(int x=x0;x<x1;x++){ u32 c=s[x]; int cx=x-cur_x; if(cx>=0 && cx<CSW){ int a=b[cx]>>24; if(a) c= a==255? b[cx]&0xFFFFFF : blend(c,b[cx]&0xFFFFFF,a); } d[x]=c; }
+  }
+}
+static int cur_stale(void){ int want=cur_en&&cur_on; return want!=cur_vis || (want && (cur_x!=mx-HOT_X || cur_y!=my-HOT_Y || cur_shown!=cur_kind)); }
+static void cur_apply(void){                                          /* bring the pointer on the screen up to date; also from the mouse's interrupt */
+  while(cur_stale()){
+    if(cur_lock) return;                                              /* (that interrupt came during an update, which looks again when it is done) */
+    cur_lock=1; int was=cur_vis, ox=cur_x, oy=cur_y;
+    cur_vis=cur_en&&cur_on; cur_shown=cur_kind; cur_x=mx-HOT_X; cur_y=my-HOT_Y; int nx=cur_x, ny=cur_y;
+    if(was && cur_vis && nx<ox+CSW && ox<nx+CSW && ny<oy+CSH && oy<ny+CSH)      /* both places in one go: nothing flickers */
+      put_rows(nx<ox? nx : ox,ny<oy? ny : oy,(nx>ox? nx : ox)+CSW,(ny>oy? ny : oy)+CSH);
+    else { if(was) put_rows(ox,oy,ox+CSW,oy+CSH); if(cur_vis) put_rows(nx,ny,nx+CSW,ny+CSH); }
+    __asm__ volatile("":::"memory"); cur_lock=0;
+  }
+}
 static void cur_hide(void){
-  if(!cur_vis) return;
-  for(int j=0;j<CH;j++) for(int i=0;i<CW;i++) rawput(cur_x+i,cur_y+j,under[j*CW+i]);
+  if(!cur_vis || fb!=scr) return;
+  for(int j=0;j<CSH;j++) for(int i=0;i<CSW;i++) rawput(cur_x+i,cur_y+j,under[j*CSW+i]);
   cur_vis=0;
 }
 static void cur_show(void){
-  if(!cur_en||!cur_on||cur_vis) return;
-  cur_x=mx-hot_x; cur_y=my-hot_y;
-  for(int j=0;j<CH;j++) for(int i=0;i<CW;i++) under[j*CW+i]=rawget(cur_x+i,cur_y+j);
+  if(!cur_en||!cur_on||cur_vis||fb!=scr) return;
+  cur_x=mx-HOT_X; cur_y=my-HOT_Y; cur_shown=cur_kind;
+  for(int j=0;j<CSH;j++) for(int i=0;i<CSW;i++) under[j*CSW+i]=rawget(cur_x+i,cur_y+j);
   const u32 *bmp=curbmp[cur_kind];
-  for(int j=0;j<CH;j++) for(int i=0;i<CW;i++){
-    u32 c=bmp[j*CW+i]; int a=c>>24; if(!a) continue;
-    if((u32)(cur_x+i)>=gfx_w||(u32)(cur_y+j)>=gfx_h) continue;
-    rawput(cur_x+i,cur_y+j, a==255? (c&0xFFFFFF) : blend(under[j*CW+i],c&0xFFFFFF,a));
+  for(int j=0;j<CSH;j++) for(int i=0;i<CSW;i++){
+    u32 c=bmp[j*CSW+i]; int a=c>>24; if(!a) continue;
+    rawput(cur_x+i,cur_y+j, a==255? (c&0xFFFFFF) : blend(under[j*CSW+i],c&0xFFFFFF,a));
   }
   cur_vis=1;
 }
+static void front_leave(void){                                        /* something draws straight onto the screen: the pointer goes back to the old way */
+  int on=cur_on; cur_on=0; cur_lock=0; cur_apply(); cur_on=on; front_ok=0;
+}
 static void begin(int x,int y,int w,int h){
-  busy++;
-  if(cur_vis && x<cur_x+CW && x+w>cur_x && y<cur_y+CH && y+h>cur_y) cur_hide();
+  busy++; if(fb!=scr) return;
+  if(front_ok) front_leave();
+  if(cur_vis && x<cur_x+CSW && x+w>cur_x && y<cur_y+CSH && y+h>cur_y) cur_hide();
 }
 static void end(void){
-  if(--busy==0 && cur_en){ if(cur_vis && (cur_x!=mx-hot_x||cur_y!=my-hot_y)) cur_hide(); cur_show(); }
+  if(--busy==0 && cur_en && fb==scr){ if(cur_vis && (cur_x!=mx-HOT_X||cur_y!=my-HOT_Y)) cur_hide(); cur_show(); }
 }
+static void cur_redraw(void){ if(front_ok) cur_apply(); else if(cur_en && !busy){ cur_hide(); cur_show(); } }
 void gfx_cursor_shape(int kind){                                      /* 0 arrow, 1 hand */
   kind= kind==1? 1 : 0; if(kind==cur_kind) return;
-  if(cur_en && !busy) cur_hide();
-  cur_kind=kind; hot_x= kind? 8 : 1; hot_y=1;
-  if(cur_en && !busy) cur_show();
+  cur_kind=kind; cur_redraw();
 }
-void gfx_cursor_enable(int x,int y){ if(!gfx_ok) return; make_cursors(); mx=x; my=y; cur_en=1; cur_show(); }
-void gfx_cursor_move(int x,int y){ mx=x; my=y; if(!cur_en||busy) return; cur_hide(); cur_show(); }
-void gfx_cursor_show(int on){ cur_on=on; if(!on) cur_hide(); else if(!busy) cur_show(); }
+void gfx_cursor_size(int s){                                          /* 1 to CMAX times the normal size */
+  if(s<1) s=1; if(s>CMAX) s=CMAX; if(s==cur_size) return;
+  int en=cur_en; cur_en=0; if(front_ok) cur_apply(); else cur_hide();
+  cur_size=s; if(en){ make_cursors(); cur_en=1; cur_redraw(); }
+}
+void gfx_cursor_enable(int x,int y){ if(!gfx_ok) return; make_cursors(); mx=x; my=y; cur_en=1; cur_redraw(); }
+void gfx_cursor_move(int x,int y){ mx=x; my=y; if(cur_en) cur_redraw(); }
+void gfx_cursor_show(int on){ cur_on=on; if(front_ok) cur_apply(); else if(!on) cur_hide(); else if(!busy) cur_show(); }
 
 int gfx_init(struct mb_info *m){
   if(!(m->flags&(1<<12)) || m->fb_type!=1 || m->fb_bpp!=32) return 0;
   u64 a=m->fb_addr_lo|((u64)m->fb_addr_hi<<32);                          /* above 4 GB on some PCs with UEFI (a graphics card's big BAR) */
-  fb=mm_map_dev(a,(u64)m->fb_pitch*m->fb_h,1); if(!fb) return 0;          /* video memory: write-combining */
-  pitch=m->fb_pitch; gfx_w=m->fb_w; gfx_h=m->fb_h; gfx_ok=1;
+  scr=mm_map_dev(a,(u64)m->fb_pitch*m->fb_h,1); if(!scr) return 0;        /* video memory: write-combining */
+  fb=scr; pitch=spitch=m->fb_pitch; can_w=gfx_w=m->fb_w; can_h=gfx_h=m->fb_h; gfx_ok=1;
   return 1;
 }
+/* Draw into a picture in memory instead (0xRRGGBB, w pixels per row) until gfx_canvas_end */
+static struct { u8 *fb; u32 pitch, w, h; } can_prev;
+void gfx_canvas(u32 *px,int w,int h){ busy++; can_prev.fb=fb; can_prev.pitch=pitch; can_prev.w=can_w; can_prev.h=can_h; fb=(u8*)px; pitch=(u32)w*4; can_w=(u32)w; can_h=(u32)h; }
+void gfx_canvas_end(void){ fb=can_prev.fb; pitch=can_prev.pitch; can_w=can_prev.w; can_h=can_prev.h; busy--; }
+/* from here on, the size of what is drawn on */
+#define gfx_w can_w
+#define gfx_h can_h
 void gfx_pixel(int x,int y,u32 c){ begin(x,y,1,1); rawput(x,y,c); end(); }
 u32 gfx_get(int x,int y){
-  if(cur_vis && x>=cur_x && x<cur_x+CW && y>=cur_y && y<cur_y+CH) return under[(y-cur_y)*CW+(x-cur_x)];
+  if(!front_ok && fb==scr && cur_vis && x>=cur_x && x<cur_x+CSW && y>=cur_y && y<cur_y+CSH) return under[(y-cur_y)*CSW+(x-cur_x)];
   return rawget(x,y);
 }
 void gfx_rect(int x,int y,int w,int h,u32 c){
@@ -126,20 +173,36 @@ void gfx_scroll_up(int px,u32 bg){
   end();
 }
 
-/* Draw a whole frame off-screen, then copy it to the display in one go (no flicker). */
-static void cur_hide_x(void){ cur_hide(); }
 /* a kernel panic draws straight onto the visible screen: leave any half-drawn off-screen frame and stop drawing the mouse cursor */
-void gfx_panic_mode(void){ if(bb && fb==bb && real_fb) fb=real_fb; cur_en=0; busy=0; }
+#undef gfx_w
+#undef gfx_h
+void gfx_panic_mode(void){
+  if(!scr) return;
+  fb=scr; pitch=spitch; can_w=gfx_w; can_h=gfx_h; cur_en=0; busy=0;
+  if(front_ok) front_leave();
+}
+/* Draw a whole frame off-screen, then bring what is new in it onto the display in one go (no flicker). */
 int gfx_offscreen_begin(void){
-  if(!bb) bb=kmalloc((u64)pitch*gfx_h,4096);
-  if(!bb) return 0;
-  cur_hide_x(); busy++; real_fb=fb; fb=bb; return 1;
+  if(!bb) bb=kmalloc((u64)spitch*gfx_h,4096);
+  if(bb && !front) front=kmalloc((u64)spitch*gfx_h,4096);
+  if(!bb || !front) return 0;
+  if(!front_ok) cur_hide();
+  busy++; fb=bb; return 1;
 }
 void gfx_present(void){
   if(!bb||fb!=bb) return;
-  fb=real_fb; { u64 q=((u64)pitch*gfx_h)/8; void *d=real_fb; const void *sp=bb; __asm__ volatile("rep movsq":"+D"(d),"+S"(sp),"+c"(q)::"memory"); }
-  busy--; if(!busy && cur_en) cur_show();
+  cur_lock=1;                                                            /* the mouse's interrupt only notes where the pointer is now */
+  int n=(int)(gfx_w+1)/2;                                                  /* in pairs of pixels (a row is at least that long) */
+  for(u32 y=0;y<gfx_h;y++){
+    const u64 *a=(const u64*)(bb+(u64)y*spitch); u64 *b=(u64*)(front+(u64)y*spitch); int l=0, r=n;
+    if(front_ok){ while(l<n && a[l]==b[l]) l++; if(l==n) continue; while(a[r-1]==b[r-1]) r--; }
+    memcpy(b+l,a+l,(u64)(r-l)*8); put_rows(l*2,(int)y,r*2,(int)y+1);
+  }
+  fb=scr; front_ok=1; busy--; __asm__ volatile("":::"memory"); cur_lock=0;
+  cur_apply();
 }
+#define gfx_w can_w
+#define gfx_h can_h
 
 void gfx_blit(int x,int y,int w,int h,const u32 *src){
   begin(x,y,w,h);
@@ -149,6 +212,7 @@ void gfx_blit(int x,int y,int w,int h,const u32 *src){
 }
 
 /* ---- text ---- */
+int text_sharp=1;
 static int utf8(const char *s, int n, u32 *cp){                    /* decode one code point; returns bytes used */
   u8 c=(u8)s[0];
   if(c<0x80){ *cp=c; return 1; }
@@ -191,16 +255,31 @@ void ui_text_to(const struct font *f, u32 *dst, int stride, int dw, int dh, int 
     }
     return;
   }
-  int x16=x*16;
+  /* Sharp: each colour stripe of a pixel gets its own coverage, and a letter can start at any stripe, which triples the resolution across.
+     The coverage is spread over the neighbouring stripes (FreeType's default filter), or the edges would look coloured. Soft: whole
+     pixels only, all three colours alike. */
+  int x16=x*16, sharp=text_sharp; u8 row[3+255+6];
   for(int i=0;i<n&&s[i];){
     u32 cp; i+=utf8(s+i,n-i,&cp); const struct fglyph *g=glyph_of(f,cp); if(!g) continue;
-    int gx=(x16+8)>>4, gy=y+f->ascent;
-    for(int j=0;j<g->h;j++) for(int k=0;k<g->w;k++){
-      int a=f->bits[g->off+j*g->w+k]; if(!a) continue;
-      int px=gx+g->xoff+k, py=gy+g->yoff+j; if((u32)px>=(u32)dw||(u32)py>=(u32)dh) continue;
-      u32 *d=&dst[(u64)py*stride+px]; *d= a==255? fg : blend(*d,fg,a);
+    int s3= (sharp? (x16*3+8)>>4 : ((x16+8)>>4)*3)+g->xoff, w=g->w, gy=y+f->ascent+g->yoff; x16+=g->adv16; if(!w) continue;
+    int p0=s3-2, p1=s3+w+1; p0= p0>=0? p0/3 : -((2-p0)/3); p1= p1>=0? p1/3 : -1;                  /* the pixels it touches */
+    if(p0<0) p0=0; if(p1>=dw) p1=dw-1; if(p0>p1) continue;
+    for(int j=0;j<g->h;j++){
+      int py=gy+j; if((u32)py>=(u32)dh) continue;
+      const u8 *b=f->bits+g->off; u32 at=(u32)j*(u32)w; memset(row,0,3); for(int k=0;k<w;k++,at++) row[3+k]=(u8)(((b[at>>1]>>((at&1)*4))&15)*17); memset(row+3+w,0,6);
+      u32 *d=&dst[(u64)py*stride+p0];
+      for(int p=p0;p<=p1;p++,d++){
+        int a[3];
+        #define AT(q) (((u32)((q)+3)<(u32)(w+6))? row[(q)+3] : 0)
+        if(sharp) for(int c=0;c<3;c++){ int q=p*3+c-s3; a[c]=font_ink[(8*(AT(q-2)+AT(q+2))+77*(AT(q-1)+AT(q+1))+86*AT(q))>>8]; }
+        else { int q=p*3-s3; a[0]=a[1]=a[2]=font_ink[(AT(q)+AT(q+1)+AT(q+2))/3]; }
+        #undef AT
+        if(!(a[0]|a[1]|a[2])) continue;
+        if((a[0]&a[1]&a[2])==255){ *d=fg; continue; }
+        u32 o=*d; int r=(o>>16)&255, gr=(o>>8)&255, bl=o&255;
+        *d=((u32)((((fg>>16)&255)*a[0]+r*(255-a[0]))/255)<<16)|((u32)((((fg>>8)&255)*a[1]+gr*(255-a[1]))/255)<<8)|(u32)(((fg&255)*a[2]+bl*(255-a[2]))/255);
+      }
     }
-    x16+=g->adv16;
   }
 }
 void ui_text(const struct font *f, int x, int y, const char *s, int n, u32 fg){

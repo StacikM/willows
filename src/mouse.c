@@ -54,7 +54,21 @@ void mouse_byte(u8 b){                                /* from the controller's i
   int dx=pk[1]-((pk[0]<<4)&0x100), dy=pk[2]-((pk[0]<<3)&0x100);
   if(pk[0]&0x40) dx=(pk[0]&0x10)? -255 : 255;          /* overflow: moved further than a packet can say */
   if(pk[0]&0x80) dy=(pk[0]&0x20)? -255 : 255;
-  mouse_motion(dx,-dy,pk[0]&7,z);
+  mouse_rel(dx,-dy,pk[0]&7,z);
+}
+static int speed=100, swapped, wheel_back;                          /* Settings > Mouse & touchpad; speed in percent */
+int mouse_setting(const char *k, int v){
+  if(!stricmp(k,"mouse_speed")) speed= v<20? 20 : v>400? 400 : v; else if(!stricmp(k,"mouse_swap")) swapped=v!=0; else if(!stricmp(k,"mouse_reverse")) wheel_back=v!=0;
+  else if(!stricmp(k,"pointer_size")) gfx_cursor_size(v);
+  else if(!stricmp(k,"touchpad_speed")) tp_speed= v<20? 20 : v>400? 400 : v; else if(!stricmp(k,"touchpad_reverse")) tp_reverse=v!=0; else if(!stricmp(k,"touchpad_tap")) tp_tap=v!=0;
+  else return 0;
+  return 1;
+}
+void mouse_rel(int dx, int dy, int buttons, int wheel){
+  static int rx, ry;                                                 /* what is left of a pixel, so that slow movements are not lost */
+  rx+=dx*speed; ry+=dy*speed; dx=rx/100; dy=ry/100; rx-=dx*100; ry-=dy*100;
+  if(swapped) buttons=(buttons&~3)|((buttons&1)<<1)|((buttons>>1)&1);
+  mouse_motion(dx,dy,buttons,wheel_back? -wheel : wheel);
 }
 /* a movement (screen direction: +y is down), the buttons held (bit 0 left, 1 right, 2 middle) and wheel steps: from the PS/2 mouse
    or a USB one (usb.c) */

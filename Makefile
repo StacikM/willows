@@ -77,7 +77,7 @@ apps/%.o: apps/%.c apps/win.h
 apps/%.exe: apps/%.o tools/mkpe.py
 	python3 tools/mkpe.py $< $@
 # programs that use the libc shim (stdio/stdlib/string) instead of apps/win.h
-apps/terminal.exe apps/notes.exe apps/files.exe apps/settings.exe apps/dlgtest.exe apps/dlltest.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe apps/fstest.exe apps/soundtest.exe apps/latencytest.exe apps/smptest.exe apps/wificon.exe apps/winstall.exe: apps/%.exe: apps/%.c apps/winui.h $(wildcard apps/web/*.h) apps/shim/shim.c tools/buildc.sh tools/mkpe.py
+apps/terminal.exe apps/notes.exe apps/files.exe apps/settings.exe apps/dlgtest.exe apps/dlltest.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe apps/fstest.exe apps/soundtest.exe apps/latencytest.exe apps/smptest.exe apps/wificon.exe apps/winstall.exe: apps/%.exe: apps/%.c apps/winui.h apps/draw.h $(wildcard apps/web/*.h) apps/shim/shim.c tools/buildc.sh tools/mkpe.py
 	./tools/buildc.sh apps/$*.c $@
 
 # programs that embed the QuickJS engine (the browser also embeds apps/web/prelude.js, its DOM layer)

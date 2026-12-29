@@ -216,13 +216,13 @@ else fail "making the sound test disk" "see $OUT/mktest.log"; fi
 echo "Laptop"
 if mk "sleep 1"; then
   QEMU_EXTRA="-machine kernel-irqchip=split -acpitable file=$PWD/tools/dev/battery.aml" boot 'until:acpi. battery 0:40' wait1 'mon:o /b 0x21 0xfa' 'mon:o /b 0xa1 0xff' \
-    'typeecho typed without interrupts > /Documents/ps2.txt' ret wait1 at610,686 mb1 wait0.3 mb0 wait1 at591,524 mb1 wait0.3 mb0 wait4 shot1 mon:system_powerdown off:20; off=$?
-  cp build/dev/serial.txt "$OUT/serial-laptop.txt"; cp build/dev/1.png "$OUT/laptop.png" 2>/dev/null
+    'typeecho typed without interrupts > /Documents/ps2.txt' ret wait1 at610,686 mb1 wait0.3 mb0 wait1 at591,524 mb1 wait0.3 mb0 wait4 shot1 mon:system_powerdown wait1.5 shot2 mon:system_powerdown off:20; off=$?
+  cp build/dev/serial.txt "$OUT/serial-laptop.txt"; cp build/dev/1.png "$OUT/laptop.png" 2>/dev/null; cp build/dev/2.png "$OUT/laptop-power.png" 2>/dev/null
   python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk-laptop" >/dev/null 2>&1; l="$OUT/disk-laptop/Documents/system-log.txt"
   if grep -q 'interrupt was missed' "$OUT/serial-laptop.txt" && grep -q 'typed without interrupts' "$OUT/disk-laptop/Documents/ps2.txt" 2>/dev/null; then pass "PS/2 keyboard and mouse survive missed interrupts"; else fail "PS/2 keyboard and mouse after a missed interrupt" "see $OUT/serial-laptop.txt"; fi
   if grep -q 'battery 0: state 1, 3200 left of 5000' "$OUT/serial-laptop.txt"; then pass "battery read through ACPI ($OUT/laptop.png)"; else fail "battery" "see $OUT/serial-laptop.txt"; fi
   if grep -aq '^Willows ' "$l" 2>/dev/null && grep -aq 'battery 0: state 1' "$l"; then pass "System log (dmesg) shows and saves the kernel log"; else fail "System log" "no kernel log in $l"; fi
-  if [ $off = 0 ] && grep -q 'acpi. power button' "$OUT/serial-laptop.txt"; then pass "the power button shuts down"; else fail "power button" "see $OUT/serial-laptop.txt"; fi
+  if [ $off = 0 ] && [ "$(grep -c 'acpi. power button' "$OUT/serial-laptop.txt")" = 2 ]; then pass "the power button shuts down when pressed twice"; else fail "power button" "see $OUT/serial-laptop.txt"; fi
   if grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-laptop.txt"; then fail "no crash on the laptop" "see $OUT/serial-laptop.txt"; else pass "no crash on the laptop"; fi
 fi
 
@@ -233,7 +233,7 @@ TRAY=build/dev/testdata-tray; rm -rf "$TRAY"; mkdir -p "$TRAY/System"; echo on >
 if TESTDATA=$TRAY tools/dev/mktest.sh "sleep 1" >>"$OUT/mktest.log" 2>&1; then
   QEMU_EXTRA="-acpitable file=$PWD/tools/dev/battery.aml" boot 'until:screen brightness:40' wait1 at1220,686 mb1 wait0.2 mb0 'until:pretend job 1. done:10' wait0.5 \
     at1050,520 mb1 wait0.2 mb0 wait0.5 typewrongpass ret 'until:job 2. the access point:10' wait0.5 typepassword ret 'until:job 2. done:10' wait0.5 shot1 \
-    'until:LCDP reports 86:15' wait0.5 at1000,394 mb1 wait0.3 mb0 wait0.5 esc volumeup wait3 mon:system_powerdown off:20
+    'until:LCDP reports 86:15' wait0.5 at1000,394 mb1 wait0.3 mb0 wait0.5 esc volumeup wait3 mon:system_powerdown wait1 mon:system_powerdown off:20
   T="$OUT/serial-tray.txt"; cp build/dev/serial.txt "$T"; cp build/dev/1.png "$OUT/tray.png" 2>/dev/null
   python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk-tray" >/dev/null 2>&1
   if grep -q 'job 2: the access point does not accept' "$T" && grep -q 'job 2: done' "$T"; then pass "Wi-Fi list: a wrong password is reported, the right one connects ($OUT/tray.png)"; else fail "Wi-Fi list" "see $T"; fi
@@ -296,6 +296,16 @@ for d in $slow; do case $d in usb) dev=stick pc=modern ;; *) dev=sata0 pc=sata ;
 mk "notes" && loadvm save "" 'until:Starting notes:60' wait3 typehallo wait1 ctrl-s wait1 typebox.txt ctrl-shift-t wait2 'typeecho meanwhile > /Documents/while.txt' ret wait42 shot1 \
   typeexit ret wait1 ret wait1 typex wait1 at831,87 mb1 wait0.3 mb0 wait1 shot2 y wait2 ctrl-shift-t wait2 typeshutdown ret off:30
 mk "hello > /Documents/hello.txt" "shutdown" && loadvm msgbox "" 'until:Starting hello:60' wait3 ctrl-shift-t wait2 'typeecho meanwhile > /Documents/while.txt' ret wait42 shot1 typeexit ret wait1 ret off:30
+# Settings: a picture as the wallpaper, an accent colour and a 12-hour clock chosen with the mouse; all of it must still be there after a restart (shot2)
+LOOK=build/dev/testdata-look; rm -rf "$LOOK"; mkdir -p "$LOOK/Documents"; rm -f build/dev/test.img
+ffmpeg -v error -y -f lavfi -i color=c=0xC8283C:s=1600x450 -f lavfi -i color=c=0x143CB4:s=1600x450 -filter_complex vstack -frames:v 1 "$LOOK/Documents/photo.jpg"
+if TESTDATA=$LOOK tools/dev/mktest.sh "settings" >>"$OUT/mktest.log" 2>&1; then mkdir -p build/dev/vm-look; mv build/dev/test.img build/dev/vm-look/test.img
+  ( d="timeout 200 python3 tools/dev/drive.py --reuse"; export VM=look
+    $d 'until:Starting settings:60' wait3 at413,630 mb1 wait0.3 mb0 wait1 typephoto.jpg ret wait3 wheel-1 wheel-1 wheel-1 wheel-1 wheel-1 wheel-1 wheel-1 wheel-1 wheel-1 wheel-1 wait0.5 at771,419 mb1 wait0.3 mb0 wait0.5 shot1 \
+      down down down down down wait0.5 at904,300 mb1 wait0.3 mb0 wait0.5 ctrl-shift-t wait2 typeshutdown ret off:30 >>"$OUT/drive-look.log" 2>&1; echo $? >"$OUT/off-look"; cp build/dev/vm-look/serial.txt "$OUT/serial-look1.txt"
+    $d 'until:Starting settings:60' wait3 shot2 >>"$OUT/drive-look.log" 2>&1; cp build/dev/vm-look/serial.txt "$OUT/serial-look.txt"; cp build/dev/vm-look/2.png "$OUT/settings.png"
+    python3 tools/dev/datafs.py build/dev/vm-look/test.img extract "$OUT/disk-look" >/dev/null 2>&1; rm -f build/dev/vm-look/test.img; : >"$OUT/done-look" ) &
+else fail "making the Settings test disk" "see $OUT/mktest.log"; fi
 # more CPU cores (smp.c): all of them start and run programs, on a BIOS PC and on a UEFI one, and everything else works as before
 CORES=build/dev/testdata-cores; rm -rf "$CORES"; mkdir -p "$CORES/System"; echo all >"$CORES/System/cores.cfg"
 cores(){ rm -f build/dev/test.img; TESTDATA=$CORES tools/dev/mktest.sh "sleep 2" "smptest > /Documents/c0.txt" "apitest > /Documents/c1.txt" "apitest2 > /Documents/c2.txt" "apitest3 > /Documents/c3.txt" "cxxtest > /Documents/c4.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1; }
@@ -306,7 +316,7 @@ for v in $corevms; do case $v in cores4) pc= ;; *) pc=modern ;; esac
 GATES=build/dev/testdata-gates; rm -rf "$GATES"; mkdir -p "$GATES/System"; echo gates >"$GATES/System/cores.cfg"; rm -f build/dev/test.img
 if TESTDATA=$GATES tools/dev/mktest.sh "sleep 2" "apitest > /Documents/g1.txt" "apitest2 > /Documents/g2.txt" "apitest3 > /Documents/g3.txt" "cxxtest > /Documents/g4.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1
 then loadvm gates "" off:120; else fail "making the disk for the gates" "see $OUT/mktest.log"; fi
-for v in load save msgbox gates $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+for v in load save msgbox look gates $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
 l=$(grep '^load:' "$OUT/disk-load/Documents/load.txt" 2>/dev/null); w=$(echo "$l" | sed -n 's/.*Sleep(10) \([0-9]*\) ms.*/\1/p'); share=$(echo "$l" | sed -n 's/.*between \([0-9]*\) and.*/\1/p')
 if [ -z "$l" ]; then fail "busy threads" "no report: see $OUT/serial-load.txt"
 elif stood load; then fail "busy threads: the desktop stood still" "see $OUT/serial-load.txt"
@@ -320,6 +330,11 @@ for v in $corevms; do n=${v#cores} s="$OUT/serial-$v.txt" c="$OUT/disk-$v/Docume
 s="$OUT/serial-gates.txt" c="$OUT/disk-gates/Documents"
 if grep -q 'gates on' "$s" && [ "$(cat "$c"/g[1-4].txt 2>/dev/null | grep -c 'ALL TESTS PASSED')" = 4 ] && grep -q '^load:' "$c/load.txt" && [ "$(cat "$OUT/off-gates")" = 0 ] && ! grep -q '\*\*\* PANIC\|\[smp!\]' "$s"
 then pass "the kernel's lock and gates: all API suites"; else fail "the kernel's lock and gates" "see $s and $c/g*.txt"; fi
+pixel(){ ffmpeg -v error -i "$1" -vf "crop=1:1:$2:$3" -f rawvideo -pix_fmt rgb24 - 2>/dev/null | od -An -tu1; }            # pixel PICTURE X Y: "r g b"
+near(){ [ $# = 6 ] && [ $(( ($1-$4)*($1-$4) + ($2-$5)*($2-$5) + ($3-$6)*($3-$6) )) -le 300 ]; }
+c="$OUT/disk-look/System/settings.cfg"
+if [ "$(cat "$OUT/off-look")" = 0 ] && [ "$(grep -c '^theme=100$\|^accent=2$\|^clock=12$\|^layout=us$' "$c" 2>/dev/null)" = 4 ] && near $(pixel "$OUT/settings.png" 1200 100) 200 40 60 && near $(pixel "$OUT/settings.png" 1200 600) 20 60 180 \
+  && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-look1.txt" "$OUT/serial-look.txt"; then pass "Settings: a picture as wallpaper, colour and clock survive a restart ($OUT/settings.png)"; else fail "Settings" "see $c and $OUT/settings.png"; fi
 for v in save msgbox; do c="$OUT/disk-$v/Documents"; case $v in save) what="a Save window, then \"Save changes?\"" f=box.txt want=hallox ;; *) what="a message box" f=hello.txt want='not reached' ;; esac
   if stood $v; then fail "$what: the desktop stood still" "see $OUT/serial-$v.txt"
   elif grep -q meanwhile "$c/while.txt" 2>/dev/null && grep -q "$want" "$c/$f" 2>/dev/null && [ "$(cat "$OUT/off-$v")" = 0 ]; then pass "$what: other programs go on meanwhile"

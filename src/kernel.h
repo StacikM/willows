@@ -46,7 +46,7 @@ int WINAPI kvsnprintf(char *buf, u32 n, const char *fmt, margs ap); int WINAPI k
 u32 klog_read(char *buf, u32 n);                                  /* the kernel log kept in memory (dmesg) */ void klog_service(void); void klog_write(void); void hda_log_state(void); extern volatile int klog_save; void usb_log_state(void);
 /* acpi.c: the battery, read through the firmware's ACPI code */
 struct battery { int present, percent, charging, ac; };           /* percent: -1 unknown; ac: 1 on mains power, 0 not, -1 unknown */
-extern struct battery battery; void acpi_service(void);           /* acpi_service: called by the main loop */
+extern struct battery battery; void acpi_service(void); int acpi_power_button(void);           /* acpi_service: called by the main loop */
 /* backlight.c: the brightness of a laptop's screen, 1..100, or -1: cannot be changed here. The acpi_ ones: through the firmware (acpi.c) */
 void backlight_init(void); int backlight_get(void); void backlight_set(int p); int acpi_backlight_get(void); void acpi_backlight_set(int p);
 void tray_brightness_key(int dir);                                /* wm.c: a brightness key was pressed (some only report it through ACPI) */
@@ -58,7 +58,7 @@ void gfx_pixel(int x,int y,u32 rgb); void gfx_rect(int x,int y,int w,int h,u32 r
 void gfx_char(int x,int y,char c,u32 fg,u32 bg,int opaque); void gfx_text(int x,int y,const char*s,int n,u32 fg,u32 bg,int opaque);
 void gfx_blit(int x,int y,int w,int h,const u32 *src); void gfx_scroll_up(int px,u32 bg); u32 gfx_get(int x,int y);
 int gfx_offscreen_begin(void); void gfx_present(void);
-void gfx_cursor_enable(int x,int y); void gfx_cursor_shape(int kind);
+void gfx_cursor_enable(int x,int y); void gfx_cursor_shape(int kind); void gfx_cursor_size(int s); void gfx_canvas(u32 *px,int w,int h); void gfx_canvas_end(void);
 void ui_text_to(const struct font *f,u32 *dst,int stride,int dw,int dh,int x,int y,const char *s,int n,u32 fg); void gfx_blit_stride(int x,int y,int w,int h,const u32 *src,int stride); void gfx_blit_alpha(int x,int y,int w,int h,const u32 *src,int stride); void gfx_cursor_move(int x,int y); void gfx_cursor_show(int on);
 /* text (font.c / gfx.c): proportional, anti-aliased when fontdata.c exists; y is the top of the line box */
 struct font;
@@ -71,7 +71,13 @@ void gfx_glass(int x,int y,int w,int h,int r,const u32 *bg,int bgstride,u32 tint
 void gfx_gradient(int x,int y,int w,int h,u32 top,u32 bottom,int horizontal);
 void gfx_line_aa(int x0,int y0,int x1,int y1,int thick16,u32 c); int gfx_corner_cov(int r,int i,int j);
 u32 gfx_blend(u32 d,u32 s,int a); u32 gfx_raw_get(int x,int y); void gfx_raw_put(int x,int y,u32 c);
+/* the settings the Settings app changes (settings.c) */
+int wm_setting(const char *k, int v); u32 wm_accent(void); int mouse_setting(const char *k, int v); int kb_setting(const char *k, int v); int power_setting(const char *k, int v);
+void settings_service(void); void settings_flush(void); void power_button(void); extern int clock_adjust;     /* rtc.c: minutes */
+extern int tp_speed, tp_reverse, tp_tap;                          /* touchpad.c: percent; scrolling the other way round; a tap clicks */
 /* mouse.c */
+void mouse_rel(int dx, int dy, int buttons, int wheel);           /* a mouse's own counts: the pointer speed and swapped buttons apply. mouse_motion: pixels */
+extern u32 kb_rep_delay, kb_rep_every;                            /* how held keys repeat, in ms (usb.c does it for USB keyboards) */
 int mouse_init(void); int mouse_has_wheel(void); extern volatile int mouse_x, mouse_y, mouse_buttons, mouse_wheel;
 void mouse_motion(int dx, int dy, int buttons, int wheel); void mouse_absolute(int ax, int ay, int buttons, int wheel); void mouse_attach_usb(void);
 /* touchpad.c: Synaptics and Elan touchpads on the PS/2 port; mouse.c lends it the port */

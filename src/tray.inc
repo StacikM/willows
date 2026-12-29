@@ -11,34 +11,53 @@
 enum { T_NONE=-1, T_PANEL=0, T_MUTE, T_VOL, T_BRIGHT, T_RESCAN, T_JOIN, T_FORGET, T_LEAVE, T_NET=100 };
 static int tray_open, tray_drag, tray_hover, tray_scroll, tray_sel=-1, tray_save; static u32 tray_save_t, osd_t; static int osd_kind;
 static char tray_pw[64]; static int tray_pwn; static u32 tray_seq;
-static int isin(int t); static void arc(int cx,int cy,int r,int a0,int a1,int thick16,u32 c);
+static void power_icon(int cx,int cy,int kind,u32 c); static int isin(int t); static void arc(int cx,int cy,int r,int a0,int a1,int thick16,u32 c);
 static int tray_w(void){ return 104+TRAY_ICONS+(battery.present? TRAY_BAT : 0); }
 static int in_tray(int mx,int my){ return my>=tb_y() && mx>=(int)gfx_w-12-tray_w(); }
 
-static void wifi_icon(int cx,int cy,int bars,u32 c,u32 off){         /* a fan of arcs; bars 0..3 are lit */
-  gfx_round_rect(cx-2,cy+4,4,4,2,bars>0? c : off);
-  arc(cx,cy+6,7,-512,512,30,bars>1? c : off); arc(cx,cy+6,12,-512,512,30,bars>2? c : off);
+/* the icons are drawn four times as large as they are shown (smooth, in wm.c): all sizes here in quarter pixels, 96 x 96 */
+static void wifi_draw(int w,int h,const char *k,u32 c,u32 off,int bars){  /* a fan of arcs; bars 0..3 are lit */
+  (void)w;(void)h;(void)k; gfx_round_rect(41,65,14,14,7,bars>0? c : off);
+  arc(48,72,26,-512,512,112,bars>1? c : off); arc(48,72,46,-512,512,112,bars>2? c : off);
 }
+static void wifi_icon(int cx,int cy,int bars,u32 c,u32 off){ smooth(cx-12,cy-12,24,24,"",c,off,bars,wifi_draw); }
 static int wifi_bars(int dbm){ return dbm>-62? 3 : dbm>-74? 2 : 1; }
-static void volume_icon(int cx,int cy,int v,u32 c){                  /* a speaker, with a cross at 0 */
-  gfx_rect(cx-9,cy-3,5,7,c); for(int i=0;i<6;i++) gfx_rect(cx-4+i,cy-3-i,1,7+2*i,c);
-  if(v<=0){ gfx_line_aa(cx+5,cy-3,cx+11,cy+3,26,c); gfx_line_aa(cx+11,cy-3,cx+5,cy+3,26,c); return; }
-  gfx_line_aa(cx+5,cy-3,cx+6,cy,26,c); gfx_line_aa(cx+6,cy,cx+5,cy+3,26,c);
-  if(v>50){ gfx_line_aa(cx+8,cy-6,cx+10,cy-2,26,c); gfx_line_aa(cx+10,cy-2,cx+10,cy+2,26,c); gfx_line_aa(cx+10,cy+2,cx+8,cy+6,26,c); }
+static void volume_draw(int w,int h,const char *k,u32 c,u32 c2,int level){   /* a speaker; level 0: with a cross, 1, 2: sound waves */
+  (void)w;(void)h;(void)k;(void)c2;
+  gfx_round_rect(10,36,22,26,5,c); for(int i=0;i<24;i++) gfx_rect(24+i,36-i*3/4,1,26+i*3/4*2,c);
+  if(!level){ gfx_line_aa(62,38,84,60,100,c); gfx_line_aa(84,38,62,60,100,c); return; }
+  arc(46,49,17,620,1428,100,c); if(level>1) arc(46,49,32,620,1428,100,c);
 }
-static void sun_icon(int cx,int cy,u32 c){
-  gfx_round_rect(cx-4,cy-4,8,8,4,c);
-  for(int k=0;k<8;k++){ int a=k*512; gfx_line_aa(cx+isin(a)*7/1024,cy-isin(a+1024)*7/1024,cx+isin(a)*9/1024,cy-isin(a+1024)*9/1024,26,c); }
+static void volume_icon(int cx,int cy,int v,u32 c){ smooth(cx-12,cy-12,24,24,"",c,0,v<=0? 0 : v>50? 2 : 1,volume_draw); }
+static void sun_draw(int w,int h,const char *k,u32 c,u32 c2,int v){
+  (void)w;(void)h;(void)k;(void)c2;(void)v; gfx_round_rect(32,32,32,32,16,c);
+  for(int i=0;i<8;i++){ int a=i*512; gfx_line_aa(48+isin(a)*28/1024,48-isin(a+1024)*28/1024,48+isin(a)*36/1024,48-isin(a+1024)*36/1024,104,c); }
 }
-static void lock_icon(int x,int y,u32 c){ gfx_round_rect(x,y+5,9,7,2,c); arc(x+4,y+5,3,-1024,1024,22,c); }
+static void sun_icon(int cx,int cy,u32 c){ smooth(cx-12,cy-12,24,24,"",c,0,0,sun_draw); }
+static void lock_draw(int w,int h,const char *k,u32 c,u32 c2,int v){ (void)w;(void)h;(void)k;(void)c2;(void)v; gfx_round_rect(2,22,36,28,7,c); arc(20,22,12,-1024,1024,88,c); }
+static void lock_icon(int x,int y,u32 c){ smooth(x,y,10,13,"",c,0,0,lock_draw); }
+static void cable_draw(int w,int h,const char *k,u32 c,u32 c2,int up){       /* a little screen, with a green dot when connected */
+  (void)w;(void)h;(void)k;(void)c2;
+  gfx_round_rect(12,16,72,50,9,c); gfx_round_rect(20,24,56,34,4,0x161B28); gfx_rect(43,66,10,8,c); gfx_round_rect(30,74,36,7,3,c); if(up) gfx_round_rect(60,48,32,32,16,0x4ADE80);
+}
 static int volume_now(void){ return audio_muted? 0 : audio_master; }
 static void volume_set(int v){ audio_master= v<0? 0 : v>100? 100 : v; audio_muted=0; tray_save=1; tray_save_t=ticks; dirty=1; }
 static void osd(int kind){ osd_kind=kind; osd_t=ticks|1; dirty=1; }
 static void volume_key(int vk){ if(vk==0xAD){ audio_muted=!audio_muted; dirty=1; } else volume_set(volume_now()+(vk==0xAF? 5 : -5)); osd(0); }
 void tray_brightness_key(int dir){ int b=backlight_get(); if(b<0) return; backlight_set(b+dir*10); osd(1); }
 
-static void slider(int x,int y,int w,int v,int hot){                 /* centred on y */
-  gfx_round_rect_alpha(x,y-2,w,5,2,0xFFFFFF,46); int k=(w-14)*v/100; if(k+7>4) gfx_round_rect(x,y-2,k+7,5,2,0x4ADE80);
+/* The PC's power button: 0 a second press within 5 s turns the PC off (the button is easily pressed by accident), 1 at once, 2 nothing */
+static int power_mode; void power_off(void);
+int power_setting(const char *k, int v){ if(stricmp(k,"power_button")) return 0; power_mode= v==1 || v==2? v : 0; return 1; }
+#define OSD_TIME (osd_kind==2? 5000 : 1500)
+void power_button(void){
+  static u32 first;                                                  /* the first press (not osd_t: a volume or brightness key in between shows its own message) */
+  if(power_mode==2) return;
+  if(power_mode==1 || !wm_on || (first && (u32)(ticks-first)<5000)) power_off();
+  first=ticks|1; osd(2);
+}
+static void slider(int x,int y,int w,int v,int hot){                /* centred on y */
+  gfx_round_rect_alpha(x,y-2,w,4,2,0xFFFFFF,46); int k=(w-14)*v/100; if(k+7>4) gfx_round_rect(x,y-2,k+7,4,2,0x4ADE80);
   gfx_round_rect(x+k,y-7,14,14,7,0xF9FAFB); if(hot) gfx_round_rect(x+k+4,y-3,6,6,3,0x22C55E);
 }
 static int same_name(const u8 *a,int an,const u8 *b,int bn){ return an && an==bn && !memcmp(a,b,(u64)an); }
@@ -144,7 +163,8 @@ static void tray_wheel(int at,int d){                                /* at: from
 }
 static void tray_service(void){
   if(tray_save && !tray_drag && (u32)(ticks-tray_save_t)>1500){ tray_save=0; char v[8]; ksnprintf(v,sizeof v,"%d",audio_master); settings_set("volume",v); }     /* once things calm down: every save writes to the disk */
-  if(osd_t && (u32)(ticks-osd_t)>1500){ osd_t=0; dirty=1; }
+  settings_service();
+  if(osd_t && (u32)(ticks-osd_t)>OSD_TIME){ osd_t=0; dirty=1; }
   wifi_ui_poll(); if(tray_seq!=wifi_ui.seq){ tray_seq=wifi_ui.seq; dirty=1; if(tray_sel>=wifi_ui.n) tray_sel=-1; }
   static int link=-1; int l=(net_up()? 1 : 0)|(wifi_link()? 2 : 0); if(l!=link){ link=l; dirty=1; }
   if(tray_typing()){ static u32 bl; if((ticks/500)!=bl){ bl=ticks/500; dirty=1; } }
@@ -154,12 +174,14 @@ static void draw_tray(int by,int H){                                 /* the pill
   gfx_shadow(tx,by,tw,H,18,22,90,6); panel(tx,by,tw,H,18,140); if(tray_open) gfx_round_rect_alpha(tx+5,by+5,tw-10,H-10,13,0xFFFFFF,26);
   int up=net_up();
   if(wifi_present() && (wifi_link() || wifi_ui.linked_len || !up)){ int s=-90, c; u8 nm[32]; if(wifi_status(nm,&c,&s)<=0) s= wifi_ui.linked_len? -50 : -90; wifi_icon(tx+24,cy-4,wifi_link() || wifi_ui.linked_len? wifi_bars(s) : 0,0xE5E7EB,0x64748B); }
-  else { u32 c= up? 0xE5E7EB : 0x64748B; gfx_round_rect(tx+16,cy-7,17,12,2,c); gfx_rect(tx+18,cy-5,13,8,0x161B28); gfx_rect(tx+23,cy+5,3,2,c); gfx_rect(tx+19,cy+7,11,2,c); if(up) gfx_round_rect(tx+28,cy+1,7,7,3,0x4ADE80); }   /* a cable: a little screen, green when connected */
+  else smooth(tx+13,cy-12,24,24,"",up? 0xE5E7EB : 0x64748B,0,up,cable_draw);
   volume_icon(tx+56,cy,volume_now(),volume_now()? 0xE5E7EB : 0x94A3B8);
   gfx_rect_alpha(tx+TRAY_ICONS-4,by+14,1,H-28,0xFFFFFF,40);
 }
 static void draw_tray_popups(void){
   if(tray_open) tray_ui(1,-1,-1);
+  if(osd_t && osd_kind==2){ const char *s="Press the power button again to turn off"; const struct font *f=ui(FS_BOLD,15); int n=(int)strlen(s), w=ui_width(f,s,n)+80, h=56, x=((int)gfx_w-w)/2, y=dock_y()-h-14;
+    gfx_shadow(x,y,w,h,16,22,90,6); panel(x,y,w,h,16,190); power_icon(x+32,y+h/2,1,0xF87171); ui_text(f,x+58,y+(h-ui_lineh(f))/2,s,n,0xF9FAFB); return; }
   if(!osd_t || tray_open) return;
   int w=260, h=48, x=((int)gfx_w-w)/2, y=dock_y()-h-14, v= osd_kind? backlight_get() : volume_now(); char t[8]; const struct font *f=ui(FS_BOLD,13);
   gfx_shadow(x,y,w,h,16,22,90,6); panel(x,y,w,h,16,175); if(osd_kind) sun_icon(x+28,y+h/2,0xF3F4F6); else volume_icon(x+27,y+h/2,v,0xF3F4F6);

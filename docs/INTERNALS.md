@@ -85,7 +85,8 @@ without the file it uses one core and leaves the others asleep.
 - Battery: `src/acpi.c` reads it through the firmware's ACPI code, which uACPI (`third_party/uacpi`) interprets: `_BST`, `_BIX` or
   `_BIF`, `_PSR`, every 10 s from the System process's loop. It includes an embedded controller driver (polled; the ACPI interrupt
   stays masked). PCs whose tables mention no battery (PNP0C0A) are left alone: uACPI is not started and ACPI mode stays off. Once
-  ACPI mode is on, the power button is watched too and shuts Willows down properly. The tray and `GetSystemPowerStatus` show `battery`.
+  ACPI mode is on, the power button is watched too: a second press within 5 s shuts Willows down properly (`power_button` in
+  `src/tray.inc`; Settings can change that). The tray and `GetSystemPowerStatus` show `battery`.
 - Screen brightness: `src/backlight.c` sets the backlight's duty in the chipset registers of Intel graphics (8 to 200 series, as
   Linux's i915 does); other laptops go through ACPI (`_BCL`, `_BCM`, `_BQC` in `src/acpi.c`). ACPI also reports the brightness keys
   (Notify 0x86 and 0x87). It is not saved. Not tried on real hardware yet.
@@ -196,9 +197,14 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
   rectangle regions and clipping. Not done: paths, complex regions, viewport transforms, `MaskBlt`.
 - The common file dialogs exist both as `GetOpenFileName`/`GetSaveFileName` and as COM objects (`CoCreateInstance` of
   `FileOpenDialog`/`FileSaveDialog`, with `IShellItem`), all drawn by Willows' own dialog.
-- Text goes through one font API (`ui_text`, `ui_width`; `src/font.c`); `src/fontdata.c` holds Open Sans and Hack, anti-aliased.
-  `src/dwrite.c` serves DirectWrite to programs that use it. Regenerate the glyph bitmaps with
-  `gcc -O2 -o /tmp/mkfont tools/host/mkfont.c -Itools/host -lm && /tmp/mkfont > src/fontdata.c`.
+- Text goes through one font API (`ui_text`, `ui_width`; `src/font.c`); `src/fontdata.c` holds Open Sans and Hack with three
+  coverage values per pixel, one for each of its red, green and blue parts (`text_sharp`; Settings > Display > Soft averages them).
+  `src/dwrite.c` serves DirectWrite to programs that use it. Regenerate the glyph bitmaps (needs FreeType) with
+  `gcc -O2 -o build/mkfont tools/host/mkfont.c $(pkg-config --cflags --libs freetype2) -lm && build/mkfont > src/fontdata.c`.
+- A frame is composed in `bb` and shown by `gfx_present` (`src/gfx.c`), which compares it with `front`, a copy of what is on the screen,
+  and writes only what differs: video memory is slow. The mouse pointer is mixed in on the way there and moves on its own between
+  frames, so it neither flickers nor waits for one. Icons in the dock and menus are drawn once at four times their size, shrunk and
+  kept (`smooth()` in `src/wm.c`).
 
 ## Desktop and apps
 - The desktop is 1280x720 by default; the GRUB menu (Esc during the first 2 seconds) has one entry per resolution (`tools/patchres.py` patches the Multiboot header).
@@ -209,8 +215,12 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
   delete).
 - Built-in apps (all ordinary Windows programs in `apps/`): **Files** (file manager: path bar, search, list/grid views, sorting,
   context menu), **Terminal** (shell with pipes, redirection, history, Tab completion; `help` lists the commands), **Notes**,
-  **Settings** (system info, keyboard layout US/AZERTY, wallpaper themes; saved to `System\settings.cfg`), **Browser** (Willows'
-  own web engine, below), plus demos and tests under "Demos & tests".
+  **Settings** (wallpaper, colours, brightness, text, volume, mouse, touchpad, keyboard, clock, power button, CPU cores, system info),
+  **Browser** (Willows' own web engine, below), plus demos and tests under "Demos & tests". Files and Settings draw with `apps/draw.h`.
+- Settings are `key=value` lines in `System\settings.cfg` (`src/settings.c`). A change goes to the part of the kernel that knows the key
+  (`wm_setting`, `mouse_setting`, `kb_setting`, `power_setting`), applies at once and is saved 0.7 s after the last one. To add one,
+  handle its key there and give it a line in `opt[]` and on a page of `apps/settings.c`. The user's own wallpaper is
+  `System\wallpaper.bin`: "WWP1", width, height and the pixels, made by the Settings app (theme 100).
 - `getlibrewolf` (Terminal, or Start → Get LibreWolf) downloads the newest official LibreWolf portable build, checks its published
   SHA-256, unpacks it to `C:\Programs\LibreWolf` and adds a shortcut.
 

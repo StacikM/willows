@@ -481,7 +481,9 @@ static i32 WINAPI w_UpdateWindow(u64 h){                          /* paint now i
 
 /* ---- painting ---- */
 /* ---- theme ---- */
-#define ACCENT      0x3B82F6
+static const u32 accents[]={0x3B82F6,0x8B5CF6,0xEC4899,0xEF4444,0xF97316,0x16A34A,0x0D9488,0x64748B};      /* Settings > Appearance (apps/settings.c has the same list) */
+static u32 accent=0x3B82F6; static int look_glass=1, look_shadow=1, look_anim=1, clock_12h;
+#define ACCENT      accent
 #define TXT_DARK    0x111827
 #define TXT_MUTED   0x6B7280
 #define CHROME_BG   0xF5F6F8
@@ -521,16 +523,40 @@ static void app_display(const char *n, char *out, int max){
   for(unsigned i=0;i<sizeof known/sizeof *known;i++) if(!strcmp(k,known[i][0])){ int j=0; for(;known[i][1][j]&&j<max-1;j++) out[j]=known[i][1][j]; out[j]=0; return; }
   int j=0; for(;k[j]&&j<max-1;j++) out[j]=k[j]; out[j]=0; if(out[0]>='a'&&out[0]<='z') out[0]-=32;
 }
+/* Small icons are drawn four times as large and averaged down, which gives every edge 16 steps whatever it is made of; drawing them at their
+   size put lines and corners on whole pixels. Drawn once over black and once over white, the difference is how much shows through. The
+   results are kept. draw: paints the icon at 0,0, w4 x h4 pixels. */
+static void smooth(int x,int y,int w,int h,const char *key,u32 c1,u32 c2,int v,void (*draw)(int w4,int h4,const char *key,u32 c1,u32 c2,int v)){
+  static struct { char key[32]; void *fn; int w,h,v; u32 c1,c2; u32 *px; } keep[128]; static int next;
+  for(unsigned i=0;i<sizeof keep/sizeof *keep;i++) if(keep[i].px && keep[i].fn==(void*)draw && keep[i].w==w && keep[i].h==h && keep[i].v==v && keep[i].c1==c1 && keep[i].c2==c2 && !strcmp(keep[i].key,key)){
+    gfx_blit_alpha(x,y,w,h,keep[i].px,w); return; }
+  u64 n=(u64)w*h*16; u32 *px=heap_alloc((u64)w*h*4), *a=heap_alloc(n*4), *b=heap_alloc(n*4);
+  if(px && a && b){
+    memset(a,0,n*4); for(u64 i=0;i<n;i++) b[i]=0xFFFFFF;
+    gfx_canvas(a,w*4,h*4); draw(w*4,h*4,key,c1,c2,v); gfx_canvas_end(); gfx_canvas(b,w*4,h*4); draw(w*4,h*4,key,c1,c2,v); gfx_canvas_end();
+    for(int j=0;j<h;j++) for(int i=0;i<w;i++){
+      u32 r=0, g=0, l=0, t=0;                                       /* t: how much of the white shows, summed over 16 dots x 3 colours */
+      for(int q=0;q<16;q++){ u64 at=(u64)(j*4+q/4)*(u32)w*4+(u32)(i*4+q%4); u32 p=a[at], s=b[at];
+        r+=(p>>16)&255; g+=(p>>8)&255; l+=p&255; t+=((s>>16)&255)-((p>>16)&255)+((s>>8)&255)-((p>>8)&255)+(s&255)-(p&255); }
+      px[j*w+i]=((255-(t+24)/48)<<24)|(((r+8)/16)<<16)|(((g+8)/16)<<8)|((l+8)/16); }
+    gfx_blit_alpha(x,y,w,h,px,w);
+    if(keep[next].px) heap_free(keep[next].px);
+    keep[next].fn=(void*)draw; keep[next].w=w; keep[next].h=h; keep[next].v=v; keep[next].c1=c1; keep[next].c2=c2; keep[next].px=px; cpy(keep[next].key,key,32); next=(next+1)%(int)(sizeof keep/sizeof *keep);
+  } else heap_free(px);
+  heap_free(a); heap_free(b);
+}
+static void pill_draw(int w,int h,const char *k,u32 c,u32 c2,int v){ (void)k;(void)c2;(void)v; gfx_round_rect(0,0,w,h,(w<h? w : h)/2,c); }
+static void pill(int x,int y,int w,int h,u32 c){ smooth(x,y,w,h,"",c,0,0,pill_draw); }      /* small dots and bars with round ends */
 #define L16(x0,y0,x1,y1,t,c) gfx_line_aa(x+(x0)*sz/64,y+(y0)*sz/64,x+(x1)*sz/64,y+(y1)*sz/64,(t)*sz/24,c)
-static void app_icon(int x,int y,int sz,const char *name,int selected){
-  char k[32]; app_key(name,k,32); (void)selected;
+static void icon_draw(int sz,int h4,const char *k,u32 c1,u32 c2,int v){
+  int x=0, y=0; (void)h4; (void)c1; (void)c2; (void)v;
   #define S(v) ((v)*sz/64)
   if(!strcmp(k,"terminal")||!strcmp(k,"console")||!strcmp(k,"cmd")||!strcmp(k,"powershell")){
-    gfx_round_rect(x,y,sz,sz,sz/4,0x3A4256); gfx_round_rect(x+1,y+1,sz-2,sz-2,sz/4,0x161B26);
+    gfx_round_rect(x,y,sz,sz,sz/4,0x3A4256); gfx_round_rect(x+4,y+4,sz-8,sz-8,sz/4-4,0x161B26);
     L16(16,22,28,32,40,0x4ADE80); L16(28,32,16,42,40,0x4ADE80); L16(32,43,48,43,40,0xE5E7EB); return; }
   if(!strcmp(k,"files")||!strcmp(k,"explorer")){
     gfx_round_rect(x+S(4),y+S(10),S(26),S(14),S(5),0xDB9628); gfx_round_rect(x+S(4),y+S(14),S(56),S(42),S(6),0xE3A233);
-    gfx_round_rect(x+S(4),y+S(22),S(56),S(34),S(6),0xFFC94D); gfx_rect_alpha(x+S(9),y+S(23),S(46),1,0xFFFFFF,120); return; }
+    gfx_round_rect(x+S(4),y+S(22),S(56),S(34),S(6),0xFFC94D); gfx_rect_alpha(x+S(9),y+S(24),S(46),4,0xFFFFFF,120); return; }
   if(!strcmp(k,"browser")){
     gfx_round_rect(x,y,sz,sz,sz/4,0x0EA5E9); int c=sz/2, r=S(21);
     gfx_round_rect(x+c-r,y+c-r,2*r,2*r,r,0xFFFFFF); gfx_round_rect(x+c-r+S(4),y+c-r+S(4),2*r-S(8),2*r-S(8),r-S(4),0x0EA5E9);
@@ -542,7 +568,7 @@ static void app_icon(int x,int y,int sz,const char *name,int selected){
   if(!strcmp(k,"settings")||!strcmp(k,"control")){
     gfx_round_rect(x,y,sz,sz,sz/4,0x64748B); int c=sz/2;
     static const int dx[8]={0,14,20,14,0,-14,-20,-14}, dy[8]={-20,-14,0,14,20,14,0,-14};
-    for(int i=0;i<8;i++) gfx_line_aa(x+c,y+c,x+c+dx[i]*sz/64,y+c+dy[i]*sz/64,sz*9/24,0xF1F5F9);
+    for(int i=0;i<8;i++) gfx_line_aa(x+c,y+c,x+c+dx[i]*sz/64,y+c+dy[i]*sz/64,sz*2,0xF1F5F9);          /* the gear's teeth */
     gfx_round_rect(x+c-S(16),y+c-S(16),S(32),S(32),S(16),0xF1F5F9); gfx_round_rect(x+c-S(7),y+c-S(7),S(14),S(14),S(7),0x64748B); return; }
   if(!strcmp(k,"winstall")){                                       /* an arrow into a drive */
     gfx_round_rect(x,y,sz,sz,sz/4,0x2563EB); gfx_round_rect(x+S(12),y+S(38),S(40),S(14),S(4),0xDBEAFE); gfx_round_rect(x+S(42),y+S(43),S(5),S(4)>0? S(4) : 1,S(2),0x2563EB);
@@ -563,11 +589,16 @@ static void app_icon(int x,int y,int sz,const char *name,int selected){
   if(!strcmp(k,"getlibrewolf")){                                  /* download arrow: "Get LibreWolf" */
     gfx_round_rect(x,y,sz,sz,sz/2,0x16A34A); L16(32,16,32,44,48,0xFFFFFF); L16(20,32,32,44,48,0xFFFFFF); L16(44,32,32,44,48,0xFFFFFF); L16(18,50,46,50,40,0xBBF7D0); return; }
   if(!strcmp(k,"librewolf")){
-    gfx_round_rect(x,y,sz,sz,sz/2,0x1D74D8); gfx_round_rect(x+S(6),y+S(6),sz-S(12),sz-S(12),(sz-S(12))/2,0x2E8FF0);
-    const struct font *f=ui(FS_BOLD,sz*9/16); ui_text(f,x+(sz-ui_width(f,"L",1))/2,y+(sz-ui_lineh(f))/2,"L",1,0xFFFFFF); return; }
+    gfx_round_rect(x,y,sz,sz,sz/2,0x1D74D8); gfx_round_rect(x+S(6),y+S(6),sz-S(12),sz-S(12),(sz-S(12))/2,0x2E8FF0); return; }
   #undef S
   gfx_round_rect(x,y,sz,sz,sz/4,name_color(k));
-  char l[2]={*k>='a'&&*k<='z'? *k-32 : *k? *k : '?',0}; const struct font *f=ui(FS_BOLD,sz*5/9);
+}
+static void app_icon(int x,int y,int sz,const char *name,int selected){
+  char k[32]; app_key(name,k,32); (void)selected;
+  smooth(x,y,sz,sz,k,0,0,0,icon_draw);
+  static const char *const drawn[]={"terminal","console","cmd","powershell","files","explorer","browser","notes","notepad","settings","control","winstall","snake","paint","putty","fastfetch","syslog","getlibrewolf"};
+  for(unsigned i=0;i<sizeof drawn/sizeof *drawn;i++) if(!strcmp(k,drawn[i])) return;
+  char l[2]={*k>='a'&&*k<='z'? *k-32 : *k? *k : '?',0}; const struct font *f=ui(FS_BOLD,sz*5/9);             /* the others: a letter (text is smooth already) */
   ui_text(f,x+(sz-ui_width(f,l,1))/2,y+(sz-ui_lineh(f))/2,l,1,0xFFFFFF);
 }
 #undef L16
@@ -684,7 +715,7 @@ static void draw_wnd(struct wnd *w, int ox, int oy){
   if(!has_frame(w) || w->kind==K_EDIT || w->kind==K_BUTTON || w->kind==K_STATIC || w->kind==K_CTRL){ draw_wnd_inner(w,ox,oy); return; }
   int R= w->maximized? 0 : 10; u32 sv[4][100];
   { int active=(hof(w)==top_visible());                                          /* the active window floats higher: a deeper shadow */
-    if(!w->maximized) gfx_shadow(ox,oy,w->w,w->h,R,active? 30 : 18,active? 120 : 70,active? 10 : 5); }
+    if(!w->maximized && look_shadow) gfx_shadow(ox,oy,w->w,w->h,R,active? 30 : 18,active? 120 : 70,active? 10 : 5); }
   int cxs[4]={ox, ox+w->w-R, ox, ox+w->w-R}, cys[4]={oy, oy, oy+w->h-R, oy+w->h-R};
   if(R) for(int k=0;k<4;k++) for(int j=0;j<R;j++) for(int i=0;i<R;i++) sv[k][j*R+i]=gfx_raw_get(cxs[k]+i,cys[k]+j);
   draw_wnd_inner(w,ox,oy);
@@ -799,17 +830,13 @@ static int tb_button_at(int mx,int my){
   int t=dock_tile(n), x=dock_x(n)+8+t+10; for(int i=0;i<n;i++,x+=t) if(mx>=x&&mx<x+t) return i;
   return -1;
 }
-static int rtc(int reg){ outb(0x70,reg); return inb(0x71); }
-static void clock_text(char *out){
-  int tries=0; while((rtc(0x0A)&0x80) && tries++<1000);
-  int h=rtc(4), m=rtc(2), b=rtc(0x0B);
-  if(!(b&4)){ h=(h&0x0F)+((h>>4)&0x0F)*10; m=(m&0x0F)+(m>>4)*10; }
-  out[0]='0'+h/10; out[1]='0'+h%10; out[2]=':'; out[3]='0'+m/10; out[4]='0'+m%10; out[5]=0;
+static void clock_text(char *out){                                /* at most 9 characters with the 0 */
+  int y,mo,d,h,m,s,wd; unix_to_civil(time_now(),&y,&mo,&d,&h,&m,&s,&wd);
+  if(clock_12h) ksnprintf(out,9,"%d:%02d %s",h%12? h%12 : 12,m,h<12? "AM" : "PM"); else ksnprintf(out,9,"%02d:%02d",h,m);
 }
 /* The Willows logo: a weeping willow - a trunk and drooping fronds drawn as smooth curves. */
-void willow_logo(int x,int y,int s,u32 c1,u32 c2){
+static void logo_draw(int x,int y,int s,int lw,u32 c1,u32 c2){                 /* lw: the lines' thickness in 1/16 px */
   int cx=x+s/2, crown=y+s*26/100, base=y+s-1;
-  int lw= s>60? s*24/60 : 24;                                                   /* 1/16 px: thicker when drawn large (the boot screen) */
   gfx_line_aa(cx,base,cx,crown+s/8,lw+2,0xC4B49A);                             /* trunk */
   for(int k=-3;k<=3;k++){
     int ak=k<0? -k : k;
@@ -820,11 +847,13 @@ void willow_logo(int x,int y,int s,u32 c1,u32 c2){
   }
   gfx_round_rect(cx-s/9,crown-s/9,2*(s/9),2*(s/9),s/9,c1);                       /* crown */
 }
+void willow_logo(int x,int y,int s,u32 c1,u32 c2){ logo_draw(x,y,s,s>60? s*24/60 : 24,c1,c2); }      /* thicker when drawn large (the boot screen) */
+static void logo4_draw(int w,int h,const char *k,u32 c1,u32 c2,int v){ (void)k;(void)v; logo_draw((w-h)/2,0,h,88,c1,c2); }      /* (the fronds reach out wider than it is high) */
 /* a frosted-glass panel: a faint light outline, the blurred wallpaper tinted dark, a highlight along the top edge */
 static u32 *wp_blur;
 static void panel(int x,int y,int w,int h,int r,int tint_a){
   gfx_round_rect_alpha(x,y,w,h,r,0xFFFFFF,34);
-  if(wp_blur) gfx_glass(x+1,y+1,w-2,h-2,r-1,wp_blur,gfx_w,0x0C101C,tint_a); else gfx_round_rect(x+1,y+1,w-2,h-2,r-1,0x161B28);
+  if(wp_blur && look_glass) gfx_glass(x+1,y+1,w-2,h-2,r-1,wp_blur,gfx_w,0x0C101C,tint_a); else gfx_round_rect(x+1,y+1,w-2,h-2,r-1,0x161B28);
   gfx_rect_alpha(x+r,y+1,w-2*r,1,0xFFFFFF,30);
 }
 void wm_panel(int x,int y,int w,int h,int r){ panel(x,y,w,h,r,165); }        /* (desktop.c: context menus) */
@@ -841,7 +870,7 @@ static void draw_taskbar(void){
   /* Start: the willow on a tile that lights up */
   int sx=bx+8, iy=by+(H-(t-6))/2;
   if(start_open) gfx_round_rect_alpha(sx+1,iy,t-2,t-6,12,0xFFFFFF,46); else if(hover_tb==-2) gfx_round_rect_alpha(sx+1,iy,t-2,t-6,12,0xFFFFFF,26);
-  { int ls=t-20; willow_logo(sx+(t-ls)/2,by+(H-ls)/2-1,ls,0x5EEAD4,0x4ADE80); }
+  { int ls=t-18; smooth(sx+(t-ls)/2-5,by+(H-ls)/2-1,ls+10,ls,"",0x5EEAD4,0x4ADE80,0,logo4_draw); }
   if(n){
     gfx_rect_alpha(sx+t+4,by+14,1,H-28,0xFFFFFF,40);                              /* separator */
     int x=sx+t+10, is=t-18; const char *tip=0; int tipx=0;
@@ -851,20 +880,20 @@ static void draw_taskbar(void){
       const char *on=w->kind==K_CONSOLE? "Console" : owner_name(w);
       app_icon(x+(t-is)/2,by+(H-is)/2-2,is,on,0);
       if(w->minimized) gfx_round_rect_alpha(x+(t-is)/2,by+(H-is)/2-2,is,is,is/4,0x0C101C,90);   /* minimized: dimmed */
-      if(act) gfx_round_rect(x+t/2-8,by+H-7,16,3,1,ACCENT); else gfx_round_rect(x+t/2-2,by+H-7,4,3,1,0x9CA3AF);
+      if(act) pill(x+t/2-8,by+H-7,16,3,ACCENT); else pill(x+t/2-2,by+H-8,4,4,0x9CA3AF);
       if(hov){ static char dn[48]; app_display(on,dn,sizeof dn); tip= w->text&&w->text[0]? w->text : dn; tipx=x+t/2; }
     }
     if(tip) tooltip(tipx,by-8,tip);
   } else if(hover_tb==-2 && !start_open) tooltip(sx+t/2,by-8,"Start");
   /* the tray pill: network and volume (tray.inc), battery, clock and date */
   int tw=tray_w(), tx=(int)gfx_w-12-tw; draw_tray(by,H);
-  char clk[8]; clock_text(clk); int y2,mo,d,h,mi,s,wd; unix_to_civil(time_now(),&y2,&mo,&d,&h,&mi,&s,&wd);
+  char clk[12]; clock_text(clk); int cn=(int)strlen(clk), y2,mo,d,h,mi,s,wd; unix_to_civil(time_now(),&y2,&mo,&d,&h,&mi,&s,&wd);
   static const char *const mon[12]={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
   static const char *const wdn[7]={"Sun","Mon","Tue","Wed","Thu","Fri","Sat"};
   char date[24]; int dn=0; for(int i=0;i<3;i++) date[dn++]=wdn[wd%7][i]; date[dn++]=' '; if(d>=10) date[dn++]='0'+d/10; date[dn++]='0'+d%10; date[dn++]=' '; for(int i=0;i<3;i++) date[dn++]=mon[mo-1][i]; date[dn]=0;
   const struct font *cf=ui(FS_BOLD,15), *df=ui(FS_REGULAR,11);
   int cx=tx+tw-14-88, ch=ui_lineh(cf)+ui_lineh(df), cy=by+(H-ch)/2;
-  ui_text(cf,cx+(88-ui_width(cf,clk,5))/2,cy,clk,5,0xF9FAFB); ui_text(df,cx+(88-ui_width(df,date,dn))/2,cy+ui_lineh(cf),date,dn,0xA5B4CB);
+  ui_text(cf,cx+(88-ui_width(cf,clk,cn))/2,cy,clk,cn,0xF9FAFB); ui_text(df,cx+(88-ui_width(df,date,dn))/2,cy+ui_lineh(cf),date,dn,0xA5B4CB);
   if(battery.present){                                                  /* a battery that fills up, a bolt while charging, and the percentage */
     int p=battery.percent, x=cx-TRAY_BAT+4, y=by+H/2-6; char t[8]; int n= p<0? ksnprintf(t,sizeof t,"?") : ksnprintf(t,sizeof t,"%d%%",p); const struct font *bf=ui(FS_REGULAR,12);
     u32 c= p>=0 && p<=10 && !battery.charging? 0xF87171 : p>=0 && p<=20 && !battery.charging? 0xFBBF24 : 0x4ADE80;
@@ -878,14 +907,17 @@ static void arc(int cx,int cy,int r,int a0,int a1,int thick16,u32 c){     /* an 
   int lx=cx+isin(a0)*r/1024, ly=cy-isin(a0+1024)*r/1024;
   for(int a=a0+128;a<=a1;a+=128){ int x=cx+isin(a)*r/1024, y=cy-isin(a+1024)*r/1024; gfx_line_aa(lx,ly,x,y,thick16,c); lx=x; ly=y; }
 }
-static void power_icon(int cx,int cy,int kind,u32 c){            /* line icons: 0 restart (circular arrow), 1 shut down */
-  if(kind){ arc(cx,cy,8,560,4096-560,30,c); gfx_line_aa(cx,cy-10,cx,cy-2,30,c); }
-  else { arc(cx,cy,8,700,4096,30,c); gfx_line_aa(cx+1,cy-8,cx-3,cy-12,30,c); gfx_line_aa(cx+1,cy-8,cx-3,cy-4,30,c); }   /* clockwise, the arrow at the top points on */
+static void power_draw(int w,int h,const char *k,u32 c,u32 c2,int kind){    /* line icons, in quarter pixels: 0 restart (circular arrow), 1 shut down */
+  (void)w;(void)h;(void)k;(void)c2;
+  if(kind){ arc(56,56,32,560,4096-560,120,c); gfx_line_aa(56,16,56,48,120,c); }
+  else { arc(56,56,32,700,4096,120,c); gfx_line_aa(60,24,44,8,120,c); gfx_line_aa(60,24,44,40,120,c); }   /* clockwise, the arrow at the top points on */
 }
-static void grid_glyph(int x,int y,int s,u32 bg){                 /* the "Demos & tests" tile: a rounded square with four dots */
-  gfx_round_rect(x,y,s,s,s/4,bg); int d=s/5, g=s/10;
-  for(int k=0;k<4;k++) gfx_round_rect(x+s/2-d-g/2+(k&1)*(d+g),y+s/2-d-g/2+(k>>1)*(d+g),d,d,d/3,0xFFFFFF);
+static void power_icon(int cx,int cy,int kind,u32 c){ smooth(cx-14,cy-14,28,28,"",c,0,kind,power_draw); }
+static void grid_draw(int s,int h,const char *n,u32 bg,u32 c2,int v){    /* the "Demos & tests" tile: a rounded square with four dots */
+  (void)h;(void)n;(void)c2;(void)v; gfx_round_rect(0,0,s,s,s/4,bg); int d=s/5, g=s/10;
+  for(int k=0;k<4;k++) gfx_round_rect(s/2-d-g/2+(k&1)*(d+g),s/2-d-g/2+(k>>1)*(d+g),d,d,d/3,0xFFFFFF);
 }
+static void grid_glyph(int x,int y,int s,u32 bg){ smooth(x,y,s,s,"",bg,0,0,grid_draw); }
 static void draw_start_menu(void){
   if(!start_open) return;
   menu_build();
@@ -909,7 +941,7 @@ static void draw_start_menu(void){
   }
   /* footer: who is signed in, and the power buttons */
   int fy=y0+mh-SM_FOOT; gfx_rect_alpha(x0+1,fy,MW-2,SM_FOOT-1,0x000000,40); gfx_rect_alpha(x0+1,fy,MW-2,1,0xFFFFFF,22);
-  { int ax=x0+SM_PAD+8, ay=fy+(SM_FOOT-32)/2; gfx_round_rect(ax,ay,32,32,16,0x3B82F6); gfx_round_rect(ax+11,ay+6,10,10,5,0xE0ECFF); gfx_round_rect(ax+6,ay+18,20,12,6,0xE0ECFF);
+  { int ax=x0+SM_PAD+8, ay=fy+(SM_FOOT-32)/2; gfx_round_rect(ax,ay,32,32,16,ACCENT); gfx_round_rect(ax+11,ay+6,10,10,5,0xE0ECFF); gfx_round_rect(ax+6,ay+18,20,12,6,0xE0ECFF);
     const struct font *uf=ui(FS_BOLD,13); ui_text(uf,ax+42,fy+(SM_FOOT-ui_lineh(uf))/2,"user",4,0xF3F4F6); }
   static const char *const pw[2]={"Restart","Shut down"};
   for(int k=0;k<2;k++){
@@ -928,21 +960,43 @@ static const struct { u32 top, bot, g0, g1, g2; } themes[]={
   {0x05060A,0x10131C,0x475569,0x334155,0x1E3A8A},   /* Midnight */
   {0x06192B,0x0B3A5C,0x0EA5E9,0x14B8A6,0x3B82F6},   /* Ocean */
   {0x1A1A1D,0x2B2B31,0x9CA3AF,0x6B7280,0x4B5563},   /* Graphite */
+  {0x2A1230,0x7A3560,0xF472B6,0xFDA4AF,0xC084FC},   /* Blossom */
+  {0x0B2447,0x9A4B2E,0xFBBF24,0xFB7185,0x38BDF8},   /* Dawn */
+  {0x04150F,0x06283A,0x34D399,0xA3E635,0x22D3EE},   /* Aurora */
 };
-#define NTHEMES 6
+#define NTHEMES 9
+#define THEME_PICTURE 100                            /* the user's own picture: C:\System\wallpaper.bin, written by the Settings app */
 static int wp_stale;
-void wm_set_theme(int t){ if(t<0||t>=NTHEMES) t=0; if(t==wp_theme && wallpaper) return; wp_theme=t; wp_stale=1; dirty=1; }   /* (rebuilt in place) */
+void wm_set_theme(int t){ if(t<0||(t>=NTHEMES && t!=THEME_PICTURE)) t=0; if(t==wp_theme && wallpaper && t!=THEME_PICTURE) return; wp_theme=t; wp_stale=1; dirty=1; }   /* (rebuilt in place) */
 int wm_get_theme(void){ return wp_theme; }
+/* Settings > Appearance and Date & time. Returns 0 for a setting that is not the window manager's */
+int wm_setting(const char *k, int v){
+  if(!stricmp(k,"accent")) accent=accents[v>=0 && v<(int)(sizeof accents/sizeof *accents)? v : 0];
+  else if(!stricmp(k,"glass")) look_glass=v!=0; else if(!stricmp(k,"shadows")) look_shadow=v!=0; else if(!stricmp(k,"animations")) look_anim=v!=0;
+  else if(!stricmp(k,"clock")) clock_12h= v==12;
+  else return 0;
+  dirty=1; return 1;
+}
+u32 wm_accent(void){ return accent; }
+/* wallpaper.bin: "WWP1", width, height, then the pixels (0xRRGGBB, top row first). It was made for one screen size; on another it is
+   scaled (bilinear) and cut to fill */
+static int picture_load(void){
+  struct ramfile *f=fs_find("/System/wallpaper.bin"); if(!f || f->isdir || !fs_load(f) || f->size<12) return 0;
+  const u32 *p=(const u32*)f->data; u32 w=p[1], h=p[2]; if(p[0]!=0x31505757 || w<2 || h<2 || w>8192 || h>8192 || f->size<12+(u64)w*h*4) return 0;
+  p+=3; if(w==gfx_w && h==gfx_h){ for(u64 i=0;i<(u64)w*h;i++) wallpaper[i]=p[i]&0xFFFFFF; return 1; }
+  u64 step= (u64)w*gfx_h<(u64)h*gfx_w? ((u64)(w-1)<<16)/gfx_w : ((u64)(h-1)<<16)/gfx_h, ox=(((u64)(w-1)<<16)-step*(gfx_w-1))/2, oy=(((u64)(h-1)<<16)-step*(gfx_h-1))/2;
+  for(u32 y=0;y<gfx_h;y++) for(u32 x=0;x<gfx_w;x++){
+    u64 sx=ox+x*step, sy=oy+y*step; u32 ix=(u32)(sx>>16), iy=(u32)(sy>>16); int fx=(int)(sx>>8)&255, fy=(int)(sy>>8)&255;
+    if(ix>w-2) ix=w-2; if(iy>h-2) iy=h-2;
+    const u32 *q=p+(u64)iy*w+ix; wallpaper[(u64)y*gfx_w+x]=gfx_blend(gfx_blend(q[0],q[1],fx),gfx_blend(q[w],q[w+1],fx),fy); }
+  return 1;
+}
 /* ---- the wallpaper: a deep gradient, soft colour glows and two aurora ribbons (rays streaming upwards), a vignette and a little
    dither against banding. Integer maths only (no floating point in the kernel). Rendered once per theme, with a blurred copy
    (wp_blur) that the frosted-glass panels show through. ---- */
 static int isin(int t){                                                  /* sine of t/4096 of a turn, as -1024..1024 (Bhaskara's approximation) */
   t&=4095; int neg=t>=2048; if(neg) t-=2048;
   i64 p=(i64)t*(2048-t); int s=(int)(1024*16*p/(5ll*2048*2048-4*p)); return neg? -s : s;
-}
-static u32 lerp_rgb(u32 a,u32 b,int t){                                  /* t: 0..256 */
-  int r=(int)((a>>16)&255)+(((int)((b>>16)&255)-(int)((a>>16)&255))*t>>8), g=(int)((a>>8)&255)+(((int)((b>>8)&255)-(int)((a>>8)&255))*t>>8), c=(int)(a&255)+(((int)(b&255)-(int)(a&255))*t>>8);
-  return ((u32)r<<16)|((u32)g<<8)|(u32)c;
 }
 static void blur_pass(const u32 *src,u32 *dst,int W_,int H_,int r,int vert){   /* box blur along rows or columns (running sums) */
   int n= vert? H_ : W_, lines= vert? W_ : H_; int span=2*r+1;
@@ -962,39 +1016,44 @@ static void wallpaper_build(void){
   int W_=gfx_w, H_=gfx_h; u64 n=(u64)W_*H_;
   if(!wallpaper) wallpaper=heap_alloc(n*4);
   if(!wallpaper) return;
-  u32 T=themes[wp_theme].top, B=themes[wp_theme].bot, c0=themes[wp_theme].g0, c1=themes[wp_theme].g1, c2=themes[wp_theme].g2;
+  int th_= wp_theme<NTHEMES? wp_theme : 0; u32 T=themes[th_].top, B=themes[th_].bot, c0=themes[th_].g0, c1=themes[th_].g1, c2=themes[th_].g2;
   struct { int cx, cy, r; u32 col; int amax; } g[3]={ {W_*12/100,H_*8/100,W_*45/100,c0,90}, {W_*92/100,H_*20/100,W_*42/100,c1,70}, {W_*55/100,H_*112/100,W_*62/100,c2,120} };
   /* the ribbons: per column, the centre line (two summed waves) and a ray pattern that makes the curtain look */
-  static i16 yc[2][4096]; static u8 ray[2][4096]; int nx= W_<4096? W_ : 4096;
+  static i32 yc[2][4096]; static u8 ray[2][4096]; int nx= W_<4096? W_ : 4096;           /* yc: in 1/16 pixel */
   for(int k=0;k<2;k++) for(int x=0;x<nx;x++){
     int base= k? H_*52/100 : H_*36/100, amp= k? H_/12 : H_/9;
-    int wv=isin(x*4096/(W_*(k? 9 : 11)/10)+(k? 1300 : 300))*amp/1024 + isin(x*4096/(W_*3/10)+(k? 700 : 2100))*amp/5/1024;
-    yc[k][x]=(i16)(base+wv);
+    int wv=isin(x*4096/(W_*(k? 9 : 11)/10)+(k? 1300 : 300))*amp/64 + isin(x*4096/(W_*3/10)+(k? 700 : 2100))*amp/5/64;
+    yc[k][x]=base*16+wv;
     int r1=isin(x*4096/37+k*900), r2=isin(x*4096/91+k*1700), r3=isin(x*4096/(W_/3)+k*500);  /* fine rays, broader bands, slow fade along x */
     int v=512+(r1>>2)+(r2>>1); if(v<0) v=0; if(v>1024) v=1024; int f=(r3+1024)>>3; ray[k][x]=(u8)(v*f>>10);
   }
-  for(int y=0;y<H_;y++){
-    u32 base=lerp_rgb(T,B,y*256/H_);
+  /* colours and opacities carry 16 bits after the point; the last step rounds to 8 bits with a fine regular pattern (Bayer's), so that dark
+     gradients have neither bands nor grain */
+  static const u8 bayer[8][8]={{0,32,8,40,2,34,10,42},{48,16,56,24,50,18,58,26},{12,44,4,36,14,46,6,38},{60,28,52,20,62,30,54,22},{3,35,11,43,1,33,9,41},{51,19,59,27,49,17,57,25},{15,47,7,39,13,45,5,37},{63,31,55,23,61,29,53,21}};
+  #define CH_(c,s) ((i64)(((c)>>(s))&255)<<16)
+  #define TO(c,s,to,a) c[s]+=((to)-c[s])*(a)>>16
+  if(wp_theme==THEME_PICTURE && !picture_load()){ wp_theme=0; wallpaper_build(); return; }
+  if(wp_theme!=THEME_PICTURE) for(int y=0;y<H_;y++){
     for(int x=0;x<W_;x++){
-      u32 c=base;
+      i64 c[3]; for(int s=0;s<3;s++) c[s]=CH_(T,s*8)+(CH_(B,s*8)-CH_(T,s*8))*y/H_;
       for(int k=0;k<3;k++){
         int dx=x-g[k].cx, dy=y-g[k].cy; i64 d2=(i64)dx*dx+(i64)dy*dy, R2=(i64)g[k].r*g[k].r; if(d2>=R2) continue;
-        i64 t=(R2-d2)*256/R2; c=gfx_blend(c,g[k].col,(int)((t*t>>8)*g[k].amax>>8));
+        i64 t=(R2-d2)*65536/R2, a=(t*t>>16)*g[k].amax/256; for(int s=0;s<3;s++) TO(c,s,CH_(g[k].col,s*8),a);
       }
       if(x<nx) for(int k=0;k<2;k++){                                      /* aurora: a soft glowing band; rays stream up out of it */
-        int d=y-yc[k][x], th= d<0? H_*(k? 18 : 24)/100 : H_*(k? 7 : 9)/100; int ad= d<0? -d : d; if(ad>=th) continue;
-        int t=(th-ad)*256/th; int a=t*t>>8;                               /* smooth falloff on both sides */
-        if(d<0){ int far=256-t; int m=256-(far*(192-ray[k][x]*3/4)>>8); a=a*m>>8; }   /* rays only away from the core: near it, an even glow */
-        a=a*(k? 110 : 140)>>8; if(a<=0) continue;
-        c=gfx_blend(c,lerp_rgb(k? c1 : c0, k? c2 : c1, x*256/W_),a);
+        int d=y*16-yc[k][x], th=16*(d<0? H_*(k? 18 : 24)/100 : H_*(k? 7 : 9)/100); int ad= d<0? -d : d; if(ad>=th) continue;
+        i64 t=(i64)(th-ad)*65536/th, a=t*t>>16;                           /* smooth falloff on both sides */
+        if(d<0) a=a*(65536-((65536-t)*(192-ray[k][x]*3/4)>>8))>>16;       /* rays only away from the core: near it, an even glow */
+        a=a*(k? 110 : 140)>>8; u32 p= k? c1 : c0, q= k? c2 : c1;
+        for(int s=0;s<3;s++) TO(c,s,CH_(p,s*8)+(CH_(q,s*8)-CH_(p,s*8))*x/W_,a);
       }
-      { i64 dx=(x-W_/2)*256/(W_/2), dy=(y-H_/2)*256/(H_/2); int v=(int)((dx*dx+dy*dy)>>9); if(v>255) v=255; c=gfx_blend(c,0,v*90>>8); }   /* vignette */
-      { u32 h=(u32)(x*73856093u)^(u32)(y*19349663u); h^=h>>13; h*=0x5bd1e995u; int dz=(int)((h>>28)&3)-1;                      /* dither: +-1 */
-        int r=(int)((c>>16)&255)+dz, gg=(int)((c>>8)&255)+dz, b=(int)(c&255)+dz; r=r<0?0:r>255?255:r; gg=gg<0?0:gg>255?255:gg; b=b<0?0:b>255?255:b;
-        c=((u32)r<<16)|((u32)gg<<8)|(u32)b; }
-      wallpaper[(u64)y*W_+x]=c;
+      { i64 dx=(i64)(x-W_/2)*65536/W_, dy=(i64)(y-H_/2)*65536/H_, v=(dx*dx+dy*dy)>>15; if(v>65535) v=65535; for(int s=0;s<3;s++) TO(c,s,0,v*90>>8); }   /* vignette */
+      u32 o=0; for(int s=0;s<3;s++){ i64 v=(c[s]+(((i64)bayer[y&7][x&7]*2+1)<<9))>>16; o|=(u32)(v<0? 0 : v>255? 255 : v)<<(s*8); }
+      wallpaper[(u64)y*W_+x]=o;
     }
   }
+  #undef TO
+  #undef CH_
   /* the frosted-glass background: three box blurs (close to a Gaussian), r=20 */
   if(!wp_blur) wp_blur=heap_alloc(n*4);
   u32 *tmp=heap_alloc(n*4);
@@ -1013,7 +1072,7 @@ static void wm_paint(void){
   for(int i=0;i<nz;i++){ struct wnd *w=get(Z[i]); if(w && !w->minimized){ int ox,oy; outer_origin(w,&ox,&oy); draw_wnd(w,ox,oy); } }
   desktop_ctx_draw();
   { int p=(int)(ticks-start_t0)*256/200; if(p>256) p=256; if(p<0) p=0; int q=256-p; int ease=256-(int)((long)q*q*q>>16);   /* ease-out cubic */
-    menu_dy= start_open? (256-ease)*(menu_h()+16)/256 : 0; }
+    menu_dy= start_open && look_anim?(256-ease)*(menu_h()+16)/256 : 0; }
   draw_start_menu(); draw_taskbar(); draw_tray_popups();
   if(off) gfx_present();
 }
@@ -1287,7 +1346,7 @@ void wm_service(void){
   pump_input(); timers_service(); ws_async_poll(); tray_service();
   struct wnd *f=get(g_focus);
   if(((ticks/500)&1)!=blink && f && (f->kind==K_EDIT||f->kind==K_CONSOLE)){ blink=(ticks/500)&1; dirty=1; }
-  if(ticks/1000!=clk_sec){ clk_sec=ticks/1000; dirty=dirty||0; char c[8]; static char last[8]; clock_text(c); if(strcmp(c,last)){ memcpy(last,c,8); dirty=1; } }
+  if(ticks/1000!=clk_sec){ clk_sec=ticks/1000; dirty=dirty||0; char c[12]; static char last[12]; clock_text(c); if(strcmp(c,last)){ memcpy(last,c,12); dirty=1; } }
   { static struct battery shown; if(memcmp(&shown,&battery,sizeof shown)){ shown=battery; dirty=1; } }
   if(start_open && (u32)(ticks-start_t0)<260) dirty=1;                 /* keep repainting while the menu slides in */
   static u32 last_paint;

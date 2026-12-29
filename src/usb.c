@@ -100,7 +100,7 @@ static void hid_keys(struct hidif *k, const u8 *now){                   /* what 
   for(int up=1;up>=0;up--) for(int u=4;u<0x66;u++){
     int was=(k->keys[u>>3]>>(u&7))&1, is=(now[u>>3]>>(u&7))&1; if(was==is || is==up) continue;
     u16 c=hid2sc[u]; sc_emit(c,up);
-    if(up){ if(c==rep_code) rep_code=0; } else if(c){ rep_code=c; rep_next=ticks+500; } }
+    if(up){ if(c==rep_code) rep_code=0; } else if(c){ rep_code=c; rep_next=ticks+kb_rep_delay; } }
   memcpy(k->keys,now,32);
 }
 static void hid_report(struct hidif *k, const u8 *r, u32 n){
@@ -114,7 +114,7 @@ static void hid_report(struct hidif *k, const u8 *r, u32 n){
   }
   if(ev.has_btn) k->btn=ev.btn&7;
   if(ev.abs==3) mouse_absolute(ev.x,ev.y,(int)k->btn,-ev.wheel);
-  else if(ev.has_btn || ev.has_move) mouse_motion(ev.abs? 0 : ev.x,ev.abs? 0 : ev.y,(int)k->btn,-ev.wheel);   /* (a PS/2 wheel counts the other way) */
+  else if(ev.has_btn || ev.has_move) mouse_rel(ev.abs? 0 : ev.x,ev.abs? 0 : ev.y,(int)k->btn,-ev.wheel);   /* (a PS/2 wheel counts the other way) */
 }
 
 /* ---- events ---- */
@@ -149,7 +149,7 @@ void usb_poll(void){
   if(!nhc || in_poll) return;
   u64 fl; __asm__ volatile("pushf; pop %0; cli":"=r"(fl)); in_poll=1;
   for(int i=0;i<nhc;i++) hc_poll(&hcs[i]);
-  if(rep_code && (i32)(ticks-rep_next)>=0){ sc_emit(rep_code,0); rep_next=ticks+33; }   /* typematic repeat: 500 ms, then 30 per second */
+  if(rep_code && (i32)(ticks-rep_next)>=0){ sc_emit(rep_code,0); rep_next=ticks+kb_rep_every; }   /* typematic repeat: 500 ms, then 30 per second, or as set in Settings */
   in_poll=0; if(fl&0x200) __asm__ volatile("sti");
 }
 static int wait_flag(volatile int *f, u32 ms){

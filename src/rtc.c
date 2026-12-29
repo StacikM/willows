@@ -18,10 +18,11 @@ u64 rtc_unix(void){
   return (u64)(days*86400+a[2]*3600+a[1]*60+a[0]);
 }
 /* current Unix time, advanced by the timer between RTC reads */
+int clock_adjust;                                 /* minutes (Settings > Date & time): the PC's own clock may run on another zone's time, UTC after Linux */
 u64 time_now(void){
   static u64 base; static u32 t0;
   if(!base){ base=rtc_unix(); t0=ticks; }
-  return base+(ticks-t0)/1000;
+  return base+(ticks-t0)/1000+(u64)((i64)clock_adjust*60);
 }
 void unix_to_civil(u64 t, int *y, int *mo, int *d, int *h, int *mi, int *s, int *wd){
   i64 days=t/86400; u32 rem=t%86400; *h=rem/3600; *mi=(rem%3600)/60; *s=rem%60; *wd=(int)((days+4)%7);

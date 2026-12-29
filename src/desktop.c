@@ -67,7 +67,7 @@ void desktop_draw(void){
   const struct font *f=ui(FS_REGULAR,12);
   for(int i=0;i<nic;i++){
     int x,y; cell_pos(i,&x,&y); struct dicon *d=&ic[i];
-    if(i==dsel){ gfx_round_rect_alpha(x+4,y+2,ICON_W-8,ICON_H-6,12,0xFFFFFF,70); gfx_round_rect_alpha(x+5,y+3,ICON_W-10,ICON_H-8,11,0x3B82F6,110); }   /* translucent, over the wallpaper */
+    if(i==dsel){ gfx_round_rect_alpha(x+4,y+2,ICON_W-8,ICON_H-6,12,0xFFFFFF,70); gfx_round_rect_alpha(x+5,y+3,ICON_W-10,ICON_H-8,11,wm_accent(),110); }   /* translucent, over the wallpaper */
     else if(i==dhov) gfx_round_rect_alpha(x+4,y+2,ICON_W-8,ICON_H-6,12,0xFFFFFF,34);
     icon_graphic(x+(ICON_W-56)/2,y+8,d);
     if(ren && ren_idx==i){                                         /* in-place rename box */

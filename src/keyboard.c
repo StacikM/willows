@@ -55,6 +55,26 @@ static int ps2_drain(void){
   }
   return n;
 }
+/* How held keys repeat (Settings > Keyboard). A PS/2 keyboard does it itself and is told with command 0xF3; for USB ones usb.c does it */
+u32 kb_rep_delay=500, kb_rep_every=33;
+static int kbd_send(u8 v){                               /* 1 when the keyboard acknowledged it; interrupts are off */
+  for(int i=0;i<20000 && (inb(0x64)&2);i++); outb(0x60,v);
+  for(int i=0;i<40000;i++){                              /* (reading a port takes about 1 us: up to 40 ms) */
+    u8 s=inb(0x64); if(!(s&1) || s==0xFF) continue;
+    u8 b=inb(0x60); if(s&0x20) mouse_byte(b); else if(b==0xFA) return 1; else if(b==0xFE) return 0; else keyboard_scancode(b); }
+  return 0;
+}
+int kb_setting(const char *k, int v){
+  u32 d=kb_rep_delay, e=kb_rep_every;
+  if(!stricmp(k,"key_delay")) kb_rep_delay= v<200? 200 : v>1000? 1000 : (u32)v; else if(!stricmp(k,"key_rate")) kb_rep_every=1000/(v<2? 2 : v>30? 30 : (u32)v); else return 0;
+  if(!ps2_on || (d==kb_rep_delay && e==kb_rep_every)) return 1;
+  static const u16 every[]={33,37,42,46,50,54,58,63,67,75,83,92,100,109,116,125,133,149,167,182,200,217,233,250,270,303,333,370,400,435,476,500};     /* the 32 rates it knows, in ms */
+  u8 r=0; while(r<31 && every[r]<kb_rep_every) r++;
+  u32 w=(kb_rep_delay+125)/250; w= w<1? 1 : w>4? 4 : w;
+  u64 fl; __asm__ volatile("pushf; pop %0; cli":"=r"(fl)); int ok=kbd_send(0xF3) && kbd_send((u8)(r|(w-1)<<5)); if(fl&0x200) __asm__ volatile("sti");
+  if(!ok) kdbg("  [kbd] the keyboard does not take a repeat rate\n");
+  return 1;
+}
 void ps2_irq(void){ ps2_alive=1; ps2_full=0; ps2_drain(); }
 void ps2_tick(void){                                     /* every millisecond, from the timer interrupt */
   if(!ps2_on) return;

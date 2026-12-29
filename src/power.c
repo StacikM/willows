@@ -77,7 +77,7 @@ static void shutdown_screen(const char *title, const char *step){
 }
 void power_off(void){
   freeze_watch(0); shutdown_screen("Shutting down","Saving your files and settings...");
-  fs_hold(0); klog_write(); reg_flush(); fs_flush(); disk_drain();               /* changes not saved yet (saving is deferred up to 2 s), and what is still on its way to the disk */
+  fs_hold(0); klog_write(); settings_flush(); reg_flush(); fs_flush(); disk_drain();   /* changes not saved yet (saving is deferred up to 2 s), and what is still on its way to the disk */
   shutdown_screen("Shutting down","Turning off...");
   ahci_off();                                                                    /* (hard disks park; needs the clock, so before cli) */
   smp_quiet(); __asm__ volatile("cli"); wifi_off();
@@ -89,7 +89,7 @@ void power_off(void){
 }
 void power_restart(void){
   freeze_watch(0); shutdown_screen("Restarting","Saving your files and settings...");
-  fs_hold(0); klog_write(); reg_flush(); fs_flush(); disk_drain();
+  fs_hold(0); klog_write(); settings_flush(); reg_flush(); fs_flush(); disk_drain();
   shutdown_screen("Restarting","See you in a moment...");
   smp_quiet(); __asm__ volatile("cli"); wifi_off();                               /* (its chip must not write into the next system's memory) */
   const u8 *t=find_fadt();                                           /* the ACPI reset register (what Windows uses) */

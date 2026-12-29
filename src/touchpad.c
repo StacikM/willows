@@ -126,6 +126,7 @@ const char *tp_name(void){ return pad==PAD_SYN? "Synaptics touchpad" : pad==PAD_
 enum { TAP_NONE, TAP_HOLD, TAP_DRAG, TAP_AGAIN, TAP_PULSE };
 static struct { int n, nmax, hw, phys, far, clicked, typed, moving, scroll; u32 ids, t0, tm; int ax, ay, lx, ly, thr, rx, ry, rs, v; } g;
 static int tap, tapbtn, sent; static u32 tapt; static volatile u32 typed_at;
+int tp_speed=100, tp_reverse, tp_tap=1;                                   /* Settings > Mouse & touchpad (mouse_setting) */
 
 static int abs_(int v){ return v<0? -v : v; }
 static int dist(int dx, int dy){ dx=abs_(dx); dy=abs_(dy); return dx>dy? dx+dy/2 : dy+dx/2; }
@@ -159,7 +160,7 @@ static void fingers(int n, u32 ids, const int *fx, const int *fy, int hw){
   g.hw=hw;
   if(!n){
     if(g.n){
-      int quick= now-g.t0<220 && !g.far && !g.clicked && !g.typed;
+      int quick= tp_tap && now-g.t0<220 &&!g.far && !g.clicked && !g.typed;
       if(!quick) tap=TAP_NONE;
       else if(g.nmax>1){ tap=TAP_PULSE; tapbtn= g.nmax==2? 2 : 4; tapt=now+80; }
       else if(tap==TAP_DRAG){ tap=TAP_AGAIN; tapt=now+50; }                /* the second tap of a double click: let go first */
@@ -184,12 +185,12 @@ static void fingers(int n, u32 ids, const int *fx, const int *fy, int hw){
   int dx=sx-g.lx, dy=sy-g.ly, dt=(int)(now-g.tm); g.lx=sx; g.ly=sy; g.tm=now;
   if(dist(dx,dy)>2000*k){ out(0,0,0); return; }                            /* no finger is that fast: the pad mixed up two of them */
   if(g.scroll){                                                           /* the page follows the fingers, as on Windows; a wheel step is 6 mm */
-    g.rs-=dy; int z=g.rs/1200; g.rs-=z*1200; out(0,0,z); return;
+    g.rs-=dy; int z=g.rs/1200; g.rs-=z*1200; out(0,0,tp_reverse? -z : z); return;
   }
   if(dt<8) dt=8; if(dt>40) dt=40;
   g.v=(g.v+dist(dx,dy)*10/dt)/2;                                          /* mm/s */
   int gain= g.v<=20? 500 : g.v>=250? 1800 : 500+(g.v-20)*1300/230;         /* 1/100 pixel per mm on a screen 1366 wide: 5 slowly, 18 fast */
-  gain=gain*(gfx_ok? (int)gfx_w : 1366)/1366;
+  gain=gain*(gfx_ok? (int)gfx_w : 1366)/1366*tp_speed/100;
   g.rx+=dx*gain; g.ry+=dy*gain; int px=g.rx/10000, py=g.ry/10000; g.rx-=px*10000; g.ry-=py*10000;
   out(px,py,0);
 }

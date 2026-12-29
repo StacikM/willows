@@ -204,6 +204,7 @@ static int mentions_battery(void){                                      /* the I
   return hit;
 }
 static u16 pm1_sts;                                                     /* the power button's status register */
+int acpi_power_button(void){ return pm1_sts!=0; }                       /* a press comes to us; without ACPI mode the PC cuts the power by itself */
 static int acpi_start(void){
   static u8 early[4096] __attribute__((aligned(16)));
   uacpi_status r=uacpi_setup_early_table_access(early,sizeof early); if(r!=UACPI_STATUS_OK){ kdbg("  [acpi] no usable ACPI tables: %s\n",uacpi_status_to_string(r)); return -1; }
@@ -230,7 +231,7 @@ void acpi_service(void){
   if((i32)(ticks-next_ev)<0) return;
   if(!state){ if(ticks<3000) return; state=-1; state= acpi_start()? -1 : 1; if(state<0 && !pm1_sts) return; state=1; next=ticks; }   /* once the desktop is up */
   next_ev=ticks+250;
-  if(pm1_sts){ u16 s; __asm__ volatile("inw %1,%0":"=a"(s):"Nd"(pm1_sts)); if(s!=0xFFFF && (s&0x100)){ kdbg("  [acpi] power button\n"); power_off(); } }
+  if(pm1_sts){ u16 s; __asm__ volatile("inw %1,%0":"=a"(s):"Nd"(pm1_sts)); if(s!=0xFFFF && (s&0x100)){ kdbg("  [acpi] power button\n"); __asm__ volatile("outw %0,%1"::"a"((u16)0x100),"Nd"(pm1_sts)); power_button(); } }
   ec_events(); uacpi_kernel_wait_for_work_completion();
   if(nbat && (i32)(ticks-next)>=0){ next=ticks+10000; battery_poll(); }
 }
