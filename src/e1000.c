@@ -23,7 +23,7 @@ int e1000_init(u8 mac[6]){
   if(!found) return 0;
   u32 cmd=pci_r(B,D,F,4); pci_w(B,D,F,4,cmd|0x6);                    /* memory space + bus master */
   u32 bar=pci_r(B,D,F,0x10)&~0xFu; if(!bar || bar>=0x100000000ull) return 0;
-  mmio=(volatile u8*)(u64)bar;
+  if(!(mmio=mm_map_dev(bar,0x20000,0))) return 0;
   wr(0xD8,0xFFFFFFFF); wr(0x100,0); wr(0x400,0);                      /* interrupts off, rx/tx off */
   wr(0x0,rd(0x0)|(1u<<26)); wait_ms(20);                              /* reset */
   wr(0xD8,0xFFFFFFFF);

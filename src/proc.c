@@ -66,7 +66,7 @@ static void freeze_check(const u64 *fr){                                 /* fr: 
   static struct panic_regs r; r.rip=fr[10]; r.rsp=fr[13]; r.rbp=fr[0];
   if(prog){                                                              /* (interrupts stay off here, as after a crash in a kernel function) */
     kdbg("  [freeze!] %s is closed: its call into the kernel does not end (k%x)\n",cur->name,(u32)r.rip);
-    for(u64 *s=(u64*)r.rsp, *e=s+512, n=0; s<e && ((u64)s&~4095ull)==(r.rsp&~4095ull) && n<16; s++) if(*s>=0x100000 && *s<(u64)kernel_text_end){ kdbg(" k%x",(u32)*s); n++; }
+    for(u64 *s=(u64*)r.rsp, *e=s+512, n=0; s<e && ((u64)s&~4095ull)==(r.rsp&~4095ull) && n<16; s++) if(IN_KERNEL(*s)){ kdbg(" k%x",(u32)*s); n++; }
     kdbg("\n"); alive_t=ticks; proc_terminate(0xCFFFFFFF); }               /* (the code Windows gives a program that hung) */
   watching=0; kernel_panic_regs("the kernel is stuck in a loop: nothing else has run for 40 seconds",&r);
 }
@@ -238,9 +238,9 @@ void proc_exit(int code){
   heap_free_process(p->pid);                          /* its HeapAlloc / malloc memory it never freed */
   kobj_proc_exit(p->pid);                             /* and the events, mutexes, threads ... it still had handles to */
   { extern void veh_proc_exit(int); veh_proc_exit(p->pid); seh_proc_exit(p->pid); }   /* its exception handlers, function tables and filter */
-  pe_unload(p->img.base);
+  pe_unload(p->img.base); if(p->cr3){ p->cr3=0; mm_space_use(0); mm_space_free(p->pid); }
   p->used=0;
-  for(;;) schedule();                                 /* never resumed */
+  for(;;) schedule();                                /* never resumed */
 }
 
 void proc_terminate(int code){ cur->crashed=1; proc_exit(code); }   /* end the program without running its DLLs' detach code (crashes, fail-fast) */
@@ -252,7 +252,7 @@ void proc_kill(int pid){                             /* close button on a window
   if(!p->used || p->killer!=-1) return;                                   /* (it ended by itself meanwhile) */
   release_pipes(p);
   con_quiet++; kprintf("\n< %s closed\n",p->name); con_quiet--;
-  wm_cleanup(pid); p->used=0; thread_kill_all(pid); dll_cleanup(pid); vmem_cleanup(pid); heap_free_process(pid); kobj_proc_exit(pid); { extern void veh_proc_exit(int); veh_proc_exit(pid); seh_proc_exit(pid); } pe_unload(p->img.base);
+  wm_cleanup(pid); p->used=0; thread_kill_all(pid); dll_cleanup(pid); vmem_cleanup(pid); heap_free_process(pid); kobj_proc_exit(pid); { extern void veh_proc_exit(int); veh_proc_exit(pid); seh_proc_exit(pid); } pe_unload(p->img.base); if(p->cr3){ p->cr3=0; mm_space_free(pid); }
 }
 
 static int name_matches(const char *app, const char *want){             /* "notepad" matches "notepad.exe" */
@@ -267,14 +267,16 @@ static int spawn_core(const char *display, const void *data, u64 size, const cha
   if(slot<0){ kdbg("  [proc!] %s cannot start: %d programs are running already\n",display,MAXPROC-1); return -1; }
   struct proc *p=&procs[slot];
   con_quiet++; kprintf("\n> Starting %s (%u bytes)\n",display,(u32)size);
-  struct pe_image img; dll_cleanup(slot); memcpy(procs[slot].exe,exe,sizeof exe); pe_owner=slot; int bad=pe_load(data,size,&img); pe_owner=0; con_quiet--;
-  if(bad){ dll_cleanup(slot); return -1; }
+  struct pe_image img; dll_cleanup(slot); memcpy(procs[slot].exe,exe,sizeof exe); pe_owner=slot;
+  u64 mine_=mm_space_use(cur->cr3); int bad=pe_load(data,size,&img); pe_owner=0; con_quiet--;
+  u64 cr3=mm_space_use(mine_); if(cr3==mine_) cr3=0;                      /* (a 32-bit program was loaded into page tables of its own) */
+  if(bad){ mm_space_free(slot); dll_cleanup(slot); return -1; }
   if(p->cap) heap_free(p->cap);
   if(vmem_owns(p->img.stack_lo)) vmem_release((void*)p->img.stack_lo);       /* the previous program's stack in this slot (it no longer runs) */
   memset(p,0,sizeof *p); p->used=1; p->pid=slot; memcpy(p->exe,exe,sizeof exe); ucrt_proc_reset(slot); thread_proc_reset(slot); com_proc_reset(slot); { void win32_atexit_reset(int pid); win32_atexit_reset(slot); void env_reset(int pid); env_reset(slot); }
   unsigned i=0; for(;display[i]&&i<31;i++) p->name[i]=display[i]; proc_last_exit[slot]=259;
   if(cwd) fs_canon_root(cwd,p->cwd,sizeof p->cwd);                      /* ("C:\Programs\x" from CreateProcess, "/Desktop" or "Desktop" from Willows itself) */
-  p->img=img;
+  p->img=img; p->cr3=cr3;
   win32_init_proc(p,&img,cmdline? cmdline : display);
   int quiet= name_matches(p->name,"wificon");                           /* its argument is a network's name, which the log leaves out: people share logs */
   kdbg("  [proc] pid %d command line: %s (%d arguments)\n",slot,quiet? "wificon ..." : p->cmdline,p->argc);

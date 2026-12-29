@@ -30,6 +30,6 @@ for n in range(hits):
     gdb.execute("continue")
     sp = reg("rsp")
     words = [rd(sp + 8 * i) for i in range(48)]
-    code = [hex(w) for w in words if 0x100000 <= w < 0x1000000 or 0x140000000 <= w < 0x400000000]
+    code = [hex(w) for w in words if 0x2000000 <= w < 0x3000000 or 0x140000000 <= w < 0x400000000]
     print("write #%d at pc=%#x: %#x  stack: %s" % (n + 1, reg("pc"), rd(target), " ".join(code[:16])))
 gdb.execute("detach")

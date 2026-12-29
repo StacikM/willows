@@ -103,12 +103,12 @@ int bkl_enter(void){ if(bkl_mine()) return 1; bkl_lock(); return 0; }        /* 
 void bkl_leave(int was){ if(!was) bkl_unlock(); }
 void bkl_sync_cur(void){ if(smp_on){ struct cpu *c=&cpus[cpu_no()]; c->cur=cur; c->thr=cur_thr; c->teb=cur_teb; } }      /* after a thread switch */
 /* around calls into programs (PROG in kernel.h). A thread or callback whose function is the kernel's own keeps the lock. */
-int prog_out(u64 fn){ if(!smp_on || (fn>=0x100000 && fn<(u64)kernel_text_end) || !bkl_mine()) return 0; bkl_unlock(); return 1; }
+int prog_out(u64 fn){ if(!smp_on || IN_KERNEL(fn) || !bkl_mine()) return 0; bkl_unlock(); return 1; }
 void prog_in(int was){ if(was) bkl_lock(); }
 /* continue a program from a CONTEXT (exceptions, unwinding): it goes on without the lock */
 extern void ctx_resume(void *ctx) __attribute__((noreturn));
 void ctx_restore(void *ctx) __attribute__((noreturn));
-void ctx_restore(void *ctx){ if(smp_on && *(u64*)((u8*)ctx+0xf8)>=(u64)kernel_text_end && bkl_mine()) bkl_unlock(); ctx_resume(ctx); }
+void ctx_restore(void *ctx){ if(smp_on && !IN_KERNEL(*(u64*)((u8*)ctx+0xf8)) && bkl_mine()) bkl_unlock(); ctx_resume(ctx); }
 
 /* ---- gates ----
    What a program gets instead of the address of a kernel function (imports, GetProcAddress, COM vtables): code that takes the lock
@@ -127,7 +127,7 @@ static int ungated(const char *name){
   return 0;
 }
 void *gate_for(void *fn, const char *name){
-  u64 a=(u64)fn; if(!smp_on || a<0x100000 || a>=(u64)kernel_text_end || (name && ungated(name))) return fn;      /* (imports can also be variables, or functions of the program's DLLs) */
+  u64 a=(u64)fn; if(!smp_on || !IN_KERNEL(a) || (name && ungated(name))) return fn;      /* (imports can also be variables, or functions of the program's DLLs) */
   static struct { void *fn; u8 *gate; } tab[16384]; static u8 *room; static u32 left, n;
   u32 h=(u32)(a*2654435761u>>7)&16383; for(;tab[h].fn;h=(h+1)&16383) if(tab[h].fn==fn) return tab[h].gate;
   if(!left){ room=kmalloc(65536,32); left= room? 65536/32 : 0; }

@@ -91,7 +91,9 @@ static void WINAPI xprintf(const char *f, ...){
 /* crash reports: may this address be read without faulting again? */
 static int readable(u64 a){
   extern int vmem_readable(u64 a); extern int mm_in_window(u64 a);
-  if(a<0x1000) return 0; if(a<0xC0000000ull) return 1;                   /* the identity-mapped low memory (page 0 is unmapped) */
+  if(a<0x1000) return 0; if(a>=A32_LO && a<A32_HI) return vmem_readable(a);
+  if(a>=WIN_LO && a<WIN_HI && cur && cur->cr3) return mm_space_has(a);
+  if(a<0xC0000000ull) return 1;                  /* the identity-mapped low memory (page 0 is unmapped) */
   if(mm_in_window(a)) return 1;
   if(a<0x8000000000ull) return (vm_page_entry(a)&1)!=0;                   /* program and DLL images */
   return vmem_readable(a);
@@ -204,10 +206,10 @@ static void exception(struct regs *r, u64 cr2){
     if(r->rip<0x10000 && readable(r->rsp)){                                /* a call through a NULL (or tiny) pointer: who made it */
       u64 ret=*(u64 *)r->rsp; char cn[64];
       if(dll_addr_name(ret,cn,sizeof cn)) xprintf("    called from %s (return address)\n",cn);
-      else xprintf("    called from %p%s (return address)\n",(void *)ret, ret>=0x100000 && ret<(u64)kernel_text_end? " in the kernel" : "");
+      else xprintf("    called from %p%s (return address)\n",(void *)ret, IN_KERNEL(ret)?" in the kernel" : "");
     }
     u64 top= cur_teb? cur_teb[1] : cur->img.stack_top+64; u64 *sp=(u64*)r->rsp; int shown=0; xprintf("    stack:");
-    for(int i=0;i<2000 && shown<16 && (u64)(sp+i)<top;i++){ u64 v=sp[i]; if(dll_addr_name(v,nm,sizeof nm)){ xprintf(" %s",nm); shown++; } else if(v>=0x100000 && v<0x400000){ xprintf(" k%x",(u32)v); shown++; } }
+    for(int i=0;i<2000 && shown<16 && (u64)(sp+i)<top;i++){ u64 v=sp[i]; if(dll_addr_name(v,nm,sizeof nm)){ xprintf(" %s",nm); shown++; } else if(IN_KERNEL(v)){ xprintf(" k%x",(u32)v); shown++; } }
     xprintf("\n");
     report_objects(r);
     if(r->vec==14 && cr2<0x1000){ dump_words("rcx ->",r->rcx,32); if(readable(r->rcx+0xd8)) dump_words("[rcx+d8] ->",*(u64*)(r->rcx+0xd8),8); }   /* a NULL-based fault: what 'this' holds */

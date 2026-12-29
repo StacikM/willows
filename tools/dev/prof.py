@@ -13,7 +13,7 @@ for line in subprocess.run(["nm", "-n", os.path.join(ROOT, "kernel64.elf")], cap
 ka = [a for a, _ in ks]
 mods = sorted((int(m.group(2), 16), os.path.basename(m.group(1))) for m in re.finditer(r"loaded (\S+) at 0x([0-9a-f]+)", open(os.path.join(DEV, "serial.txt"), errors="replace").read()))
 def name(v):
-    if 0x100000 <= v < 0x1000000:
+    if 0x2000000 <= v < 0x3000000:
         i = bisect.bisect_right(ka, v) - 1
         return "kernel:" + (ks[i][1] if i >= 0 else "?")
     best = None

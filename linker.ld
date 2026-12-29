@@ -1,6 +1,7 @@
 ENTRY(_start)
 SECTIONS {
-  . = 1M;
+  . = 32M;                                                              /* 4 to 32 MB belong to 32-bit programs, which often run at one address only (WIN_LO in kernel.h) */
+  kernel_text_start = .;
   .text   : ALIGN(4K) { *(.multiboot) *(.text*) }
   kernel_text_end = .;
   .rodata : ALIGN(4K) { wasapi_ro = .; *wasapi.o(.rodata*) *shellapi.o(.rodata*) . = ALIGN(8); wasapi_ro_end = .; *(.rodata*) }   /* (their C++ vtables, which programs call through: gate_tables in smp.c) */

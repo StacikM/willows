@@ -4,7 +4,7 @@
    nothing else uses; committed pages are 4 KB pages taken from a page pool (freed pages go back to it), mapped with 4 KB page tables.
    Allocators such as mozjemalloc rely on this: reserve a big range, release it, reserve again at an aligned address inside it,
    commit pieces on demand. A page that is reserved but not committed is not mapped (touching it faults, as on Windows).
-   32-bit programs keep the old behaviour (plain heap memory below 4 GB). Everything a process reserved is released when it exits.
+   32-bit programs get addresses in [A32_LO, A32_HI) (kernel.h). Everything a process reserved is released when it exits.
    The range is the whole user half of the address space above 64 GB: programs (JavaScript engines, hardened allocators) reserve at
    randomised addresses anywhere up to 128 TB. pml4[0] (the first 512 GB) is shared with the kernel's identity map and image
    mappings; the other top-level entries get their page tables on demand. */
@@ -83,8 +83,10 @@ static int find_reg(u64 a){                                     /* index of the 
   while(lo<=hi){ int m=(lo+hi)/2; if(a<regs[m].base) hi=m-1; else if(a>=regs[m].base+regs[m].size) lo=m+1; else return m; }
   return -1;
 }
+static int in_a32(u64 a){ return a>=A32_LO && a<A32_HI; }         /* the range for 32-bit programs (kernel.h): the same as [VM_LO, VM_HI) otherwise */
+static int is32(void){ return cur && cur->img.is32; }
 static int range_free(u64 b, u64 n){
-  if(b<VM_LO || b+n>VM_HI || b+n<b) return 0;
+  if(b+n<b || !((b>=VM_LO && b+n<=VM_HI) || (b>=A32_LO && b+n<=A32_HI))) return 0;
   for(int i=0;i<nregs;i++){ if(regs[i].base>=b+n) break; if(regs[i].base+regs[i].size>b) return 0; }
   return 1;
 }
@@ -94,26 +96,31 @@ static int insert_reg(u64 b, u64 n, u32 prot){
   memmove(&regs[i+1],&regs[i],(nregs-i)*sizeof *regs); nregs++;
   regs[i].base=b; regs[i].size=n; regs[i].prot=prot; regs[i].owner=cur? cur->pid : 0; regs[i].lazy=0; return i;
 }
-static u64 next_hint=VM_LO;
-static u64 find_gap(u64 n, u64 align){                          /* first fit, starting after the last reservation (wraps once) */
+static u64 next_hint=VM_LO, next_hint32=A32_LO;
+static u64 find_gap_in(u64 n, u64 align, u64 lo, u64 hi, u64 *hint){      /* first fit, starting after the last reservation (wraps once) */
   for(int pass=0;pass<2;pass++){
-    u64 b=pass? VM_LO : next_hint; b=(b+align-1)&~(align-1);
+    u64 b=pass? lo : *hint; b=(b+align-1)&~(align-1);
     for(int i=0;i<nregs;i++){
       if(regs[i].base+regs[i].size<=b) continue;
       if(regs[i].base>=b+n) break;
       b=(regs[i].base+regs[i].size+align-1)&~(align-1);
     }
-    if(b+n<=VM_HI){ next_hint=b+n; return b; }
+    if(b+n<=hi){ *hint=b+n; return b; }
   }
   return 0;
 }
+static u64 find_gap(u64 n, u64 align){ return find_gap_in(n,align,VM_LO,VM_HI,&next_hint); }
+static u64 find_gap32(u64 n, u64 align){ return find_gap_in(n,align,A32_LO,A32_HI,&next_hint32); }
 static void release_reg(int i){ decommit(regs[i].base,regs[i].base+regs[i].size); memmove(&regs[i],&regs[i+1],(nregs-i-1)*sizeof *regs); nregs--; }
 void vmem_cleanup(int pid){ for(int i=nregs-1;i>=0;i--) if(regs[i].owner==pid) release_reg(i); }
-int vmem_owns(u64 a){ return a>=VM_LO && a<VM_HI; }
+int vmem_owns(u64 a){ return (a>=VM_LO && a<VM_HI) || in_a32(a); }
 
 /* plain allocation for kernel code that wants freeable, page-granular memory (thread stacks) */
-void *vmem_alloc(u64 n){
-  n=(n+4095)&~4095ull; u64 b=find_gap(n+GRAN,GRAN); if(!b) return 0;   /* a free 64 KB guard gap stays below each block */
+static void *alloc_at(u64 b, u64 n);
+void *vmem_alloc(u64 n){ n=(n+4095)&~4095ull; return alloc_at(find_gap(n+GRAN,GRAN),n); }
+void *vmem_alloc32(u64 n){ n=(n+4095)&~4095ull; return alloc_at(find_gap32(n+GRAN,GRAN),n); }      /* where a 32-bit program can reach it */
+static void *alloc_at(u64 b, u64 n){
+  if(!b) return 0;                                              /* a free 64 KB guard gap stays below each block */
   b+=GRAN; int r=insert_reg(b,n,4); if(r<0) return 0; regs[r].owner=0;   /* owned by the kernel: freed explicitly, never by a process cleanup (it may be the running stack) */
   if(commit(b,b+n)){ int i=find_reg(b); if(i>=0) release_reg(i); return 0; }
   return (void*)b;
@@ -161,14 +168,17 @@ u64 vmem_kbig_bytes(void){ return kbig_pages<<12; }
    its own stack, idt.c) commits more: the page touched and the one below it. (Interrupts do not depend on it: they have a stack
    of their own, idt.c.) */
 #define STACK_TOP_COMMIT 0x10000
-void *vmem_alloc_stack(u64 n){
-  n=(n+4095)&~4095ull; u64 b=find_gap(n+GRAN,GRAN); if(!b) return 0;
+static void *stack_at(u64 b, u64 n);
+void *vmem_alloc_stack(u64 n){ n=(n+4095)&~4095ull; return stack_at(find_gap(n+GRAN,GRAN),n); }
+void *vmem_alloc_stack32(u64 n){ n=(n+4095)&~4095ull; return stack_at(find_gap32(n+GRAN,GRAN),n); }
+static void *stack_at(u64 b, u64 n){
+  if(!b) return 0;
   b+=GRAN; int r=insert_reg(b,n,4); if(r<0) return 0; regs[r].owner=0; regs[r].lazy=1;
   u64 top=n<STACK_TOP_COMMIT? n : STACK_TOP_COMMIT;
   if(commit(b+n-top,b+n)){ int i=find_reg(b); if(i>=0) release_reg(i); return 0; }
   return (void*)b;
 }
-int vmem_readable(u64 a){ if(a<VM_LO || a>=VM_HI) return 0; u64 *pdp=pdpt_of(a,0); if(!pdp) return 0; u64 *p=pte(a,0); return p && (*p&1); }   /* crash reports: may this be read? */
+int vmem_readable(u64 a){ if(!vmem_owns(a)) return 0; u64 *pdp=pdpt_of(a,0); if(!pdp) return 0; u64 *p=pte(a,0); return p && (*p&1); }   /* crash reports: may this be read? */
 int vmem_grow_stack(u64 addr){                                       /* page fault at addr: 1 if it was a stack growing (now committed) */
   int i=find_reg(addr); if(i<0 || !regs[i].lazy) return 0;
   u64 pg=addr&~0xFFFull, lo= pg>regs[i].base? pg-4096 : pg;
@@ -185,17 +195,13 @@ static void *WINAPI v_VirtualAlloc(void *addr, u64 size, DWORD type, DWORD prot)
 }
 static void *va_core(void *addr, u64 size, DWORD type, DWORD prot){
   if(!size) ERR(87);
-  if(cur && cur->img.is32){                                     /* 32-bit programs need memory below 4 GB: old behaviour */
-    if(addr) ERR(487);
-    void *p=kmalloc((size+0xFFF)&~0xFFFull,0x1000); if(!p) ERR(8); return p;
-  }
   u64 a=(u64)addr;
   if(type&MEM_RESET || type==MEM_RESET_UNDO) return addr;       /* contents may be discarded: keep them */
   if(!(type&(MEM_COMMIT|MEM_RESERVE))) ERR(87);
   if(!a || (type&MEM_RESERVE)){
     u64 b, e;
     if(a){ b=a&~(GRAN-1); e=(a+size+4095)&~4095ull; if(!range_free(b,e-b)) ERR(487); }
-    else { u64 n=(size+4095)&~4095ull; b=find_gap(n,GRAN); if(!b) ERR(8); e=b+n; }
+    else { u64 n=(size+4095)&~4095ull; b=is32()? find_gap32(n,GRAN) : find_gap(n,GRAN); if(!b) ERR(8); e=b+n; }
     if(insert_reg(b,e-b,prot)<0) ERR(8);
     if((type&MEM_COMMIT) && commit(b,e)){ int i=find_reg(b); if(i>=0) release_reg(i); ERR(8); }
     return (void*)(a? a&~4095ull : b);
@@ -226,7 +232,7 @@ static u64 WINAPI v_VirtualQuery(void *addr, u8 *mbi, u64 len){
   *base=pg;
   if(vmem_owns(a) && !vmem_is_kbig((void*)a)){                      /* (kernel heap blocks are answered like heap memory, below) */
     int i=find_reg(a);
-    if(i<0){ u64 end=VM_HI; for(int k=0;k<nregs;k++) if(regs[k].base>a){ end=regs[k].base; break; } *rsize=end-pg; *state=MEM_FREE; *protect=1; return 48; }
+    if(i<0){ u64 end= in_a32(a)? A32_HI : VM_HI; for(int k=0;k<nregs;k++) if(regs[k].base>a){ if(regs[k].base<end) end=regs[k].base; break; } *rsize=end-pg; *state=MEM_FREE; *protect=1; return 48; }
     u64 e=regs[i].base+regs[i].size; int c=committed(pg); u64 v=pg; while(v<e && committed(v)==c) v+=4096;
     *abase=regs[i].base; *aprot=regs[i].prot; *rsize=v-pg; *state=c? MEM_COMMIT : MEM_RESERVE; *protect=c? regs[i].prot : 0; *type=MEM_PRIVATE; return 48;
   }

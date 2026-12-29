@@ -159,7 +159,8 @@ struct proc {
   u64 inh[64]; int ninh;                                          /* handles inherited from the parent (its own references, closed when it exits) */
   char exe[FS_PATH];                                            /* canonical path of the program file (GetModuleFileName), empty for built-in apps */
   u8 con_in;                                                     /* the program reads console input (so the terminal keeps it attached and forwards keys) */
-  u64 wow_rsp; u8 *teb32;                                       /* 32-bit programs: saved 64-bit stack while the program runs, and its 32-bit TEB (FS base) */
+  u64 cr3;                                                       /* its own page tables (mm_space_new), 0: the common ones */
+  u64 wow_rsp; u8 *teb32;                                      /* 32-bit programs: saved 64-bit stack while the program runs, and its 32-bit TEB (FS base) */
   u8 main_done;                                                 /* the main thread called ExitThread while other threads run on */
   u8 exiting, crashed;                                          /* proc_exit has started; the program crashed (no DllMain detach) */
   int killer;                                                   /* it is ending: only this slot (+1) of its threads may still run; -1: none */
@@ -198,6 +199,15 @@ void proc_set_next_exe(const char *canon);      /* path of the file the next pro
 int shell_open(const char *path);          /* open a file or folder with the right program (double-click behaviour) */   /* name may omit .exe; cmdline is what GetCommandLine returns */
 extern int proc_last_exit[MAXPROC];
 #define USD_ADDR 0x7FFE0000ull                                       /* KUSER_SHARED_DATA */
+/* Addresses for 32-bit programs (mm.c). WIN: where programs without relocations want to be (0x400000, 0x1000000 ...); every process that needs it
+   sees its own memory there (mm_space_new), so many can run at once. The kernel starts at WIN_HI (linker.ld). A32: their heaps, stacks and DLLs,
+   at different addresses in every process like everything else, so that the kernel can use a pointer whichever process runs. */
+#define WIN_LO 0x400000ull
+#define WIN_HI 0x2000000ull
+#define A32_LO 0x60000000ull
+#define A32_HI 0x7FE00000ull
+u64 mm_space_new(int pid); void mm_space_free(int pid); int mm_space_map(int pid, u64 va, u64 n); u64 mm_space_use(u64 cr3); int mm_space_has(u64 a);
+int mm_plain(u64 a, u64 n); void *vmem_alloc32(u64 n); void *vmem_alloc_stack32(u64 n);
 void mm_shared_page(void *page); const void *mm_phys(u64 a, u64 len); void usd_init(void); void usd_tick(void); u32 cpu_mhz(void); void cpu_vendor(char *out); const u8 *boot_smbios(u32 *len);
 u64 mm_free(void); u64 mm_total(void);
 void mm_high_init(u64 phys, u64 len); u64 mm_high_page(void); u64 mm_v2p(u64 v); u64 mm_p2v(u64 p); u64 mm_high_total(void);   /* RAM above 4 GB */
@@ -206,7 +216,9 @@ int vm_map_page(u64 virt, u64 phys); int vm_map_page_ro(u64 virt, u64 phys); u64
 int pe_cow_fault(u64 addr);                                                                         /* a write to a shared image page */ u64 vmem_page_alloc(void); void vmem_page_free_phys(u64 phys);   /* 4 KB image pages */
 void proc_exit(int code) __attribute__((noreturn)); void proc_terminate(int code) __attribute__((noreturn));void proc_kill(int pid);
 extern const char *volatile disk_doing; void stall_check(void);
-extern char kernel_text_end[]; void kernel_alive(void); void freeze_watch(int on); void schedule(void); void idle_wait(void); int procs_alive(void);
+extern char kernel_text_start[], kernel_text_end[]; void kernel_alive(void);
+#define IN_KERNEL(a) ((u64)(a)>=(u64)kernel_text_start && (u64)(a)<(u64)kernel_text_end)      /* kernel code? (32-bit programs are below it) */
+ void freeze_watch(int on); void schedule(void); void idle_wait(void); int procs_alive(void);
 void win32_init_proc(struct proc *p, const struct pe_image *img, const char *name);
 void win32_set_context(struct proc *p); void win32_run_tls_callbacks(struct proc *p);
 /* power.c */

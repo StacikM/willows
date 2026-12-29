@@ -69,6 +69,7 @@ void win32_init_proc(struct proc *p, const struct pe_image *img, const char *nam
 void win32_set_context(struct proc *p){            /* GS base = the running thread's TEB (FS = the 32-bit TEB of a 32-bit program) */
   u64 b=cur_teb? (u64)cur_teb : 0;
   __asm__ volatile("wrmsr"::"c"(0xC0000101u),"a"((u32)b),"d"((u32)(b>>32)));
+  mm_space_use(p->cr3);
   if(p->img.is32) wow_load_fs(p);
 }
 void win32_run_tls_callbacks(struct proc *p){

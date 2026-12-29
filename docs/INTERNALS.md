@@ -62,6 +62,11 @@ without the file it uses one core and leaves the others asleep.
   Windows programs read the system's clock, version and memory size straight from a page at `0x7FFE0000`
   (`KUSER_SHARED_DATA`; `usd_init` and `usd_tick` in `src/nt.c`). That is an address of real RAM or firmware tables on many PCs, so
   `mm_shared_page` puts our page there, read-only, and firmware tables must be read through `mm_phys`.
+- Addresses below 2 GB for 32-bit programs (`src/mm.c`): the kernel is linked at 32 MB (`linker.ld`), because old programs without
+  relocations want `0x400000` or `0x1000000`. Such a program gets page tables of its own (`mm_space_new`) that differ from the common
+  ones only from 4 to 32 MB, so several can run at once. `0x60000000`-`0x7FE00000` is for the heaps, stacks and DLLs of all 32-bit
+  programs, each at its own address. The kernel reaches the RAM behind both ranges at its physical address + `0xB00000000`; whatever
+  gives a device a physical address must use `mm_plain` (is this memory mapped one to one?), and device registers `mm_map_dev`.
 - Interrupts come from the 8259 PICs through the local APIC's LINT0 ("virtual wire"), which `lapic_virtual_wire` sets up because
   UEFI firmware need not leave it so. Spurious IRQ 7/15 and the APIC's spurious vector have handlers. Power off and restart use
   ACPI (the FADT from the XSDT or RSDT; the reset register, then port 0xCF9), with the PS/2 controller only as a last resort.

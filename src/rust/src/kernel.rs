@@ -38,6 +38,7 @@ extern "C" {
     pub fn panic_file(path: *const u8, size: *mut u64) -> *const u8;
 
     /// the end of the kernel's code (linker.ld)
+    pub static kernel_text_start: u8;
     pub static kernel_text_end: u8;
 }
 extern "win64" {
@@ -48,4 +49,4 @@ extern "win64" {
 }
 
 /// Whether an address lies in the kernel's code.
-pub fn in_kernel_text(a: u64) -> bool { a >= 0x100000 && a < unsafe { &kernel_text_end as *const u8 as u64 } }
+pub fn in_kernel_text(a: u64) -> bool { unsafe { a >= &kernel_text_start as *const u8 as u64 && a < &kernel_text_end as *const u8 as u64 } }

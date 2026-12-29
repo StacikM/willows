@@ -81,7 +81,7 @@ u64 api_ring[1+8192];                                                /* [0] = nu
 static int trace_wanted(void){ struct ramfile *f=fs_find("/System/apitrace.cfg"); return f && !f->isdir; }
 extern char kernel_text_end[];
 static int is_code(u64 a){                                           /* only functions are traced: imports can also be variables */
-  if(a>=0x100000 && a<(u64)kernel_text_end) return 1;               /* a built-in function */
+  if(IN_KERNEL(a)) return 1;              /* a built-in function */
   u64 base; if(!pe_find_mapping(a,&base,0)) return 0;
   const u8 *b=(const u8*)base; if(b[0]!='M'||b[1]!='Z') return 0;
   const u8 *pe=b+*(const u32*)(b+0x3C); u16 nsec=*(const u16*)(pe+6), optsz=*(const u16*)(pe+20); const u8 *s=pe+24+optsz;
@@ -126,7 +126,6 @@ static void *soft_stub_for(const char *dll, const char *fn){       /* imports by
   else { char b[64]; ksnprintf(b,sizeof b,"%s!%s",dll,fn); s=pe_make_soft_stub(b); }
   return s;
 }
-extern u64 kernel_end_addr, mod_lo, mod_hi;
 #define MAXMAPPED 2048
 struct share;
 static struct { u64 base, span; struct share *sh; } mapped[MAXMAPPED]; static int nmapped; int pe_owner; static u64 next_va=0x200000000ull;
@@ -163,10 +162,10 @@ static void share_pages(struct share *s, u8 *img, const struct section *sec, int
   }
 }
 static int overlaps(u64 b, u64 n){ for(int i=0;i<nmapped;i++) if(b<mapped[i].base+mapped[i].span && b+n>mapped[i].base) return 1; return 0; }
-/* addresses for an image that cannot have its own: 8 to 48 GB (the RAM above 4 GB is mapped from there on, mm.c), going round and using
+/* addresses for an image that cannot have its own: 8 to 44 GB (the kernel's view of RAM is mapped from there on, mm.c), going round and using
    again what ended programs left. (Never reused, they ran out after about 170 processes of LibreWolf, which starts one for every site.) */
 #define IMG_LO 0x200000000ull
-#define IMG_HI 0xC00000000ull
+#define IMG_HI 0xB00000000ull
 static u64 free_range(u64 span){
   for(int pass=0;pass<2;pass++) for(u64 va= pass? IMG_LO : next_va; va+span<=IMG_HI;){
     u64 past=0; for(int i=0;i<nmapped;i++) if(va<mapped[i].base+mapped[i].span+0x200000 && va+span+0x200000>mapped[i].base){ past=mapped[i].base+mapped[i].span; break; }
@@ -183,7 +182,7 @@ void pe_unload(u64 base){                                          /* free the v
         u32 pg=(u32)(off/4096); if(s && pg<s->npages && s->ph[pg]==ph) continue;   /* shared: freed with the last copy (share_put) */
         vmem_page_free_phys(ph); }
       share_put(s);
-    }
+    } else if(base>=A32_LO && base<A32_HI) vmem_release((void*)base);      /* a 32-bit one */
     mapped[i]=mapped[--nmapped]; return; }
 }
 void pe_register_mapping(u64 base, u64 span){ add_mapped(base,span,0); }
@@ -199,6 +198,8 @@ int pe_cow_fault(u64 addr){
   return 0;
 }
 int pe_find_mapping(u64 a, u64 *base, u64 *span){                 /* which loaded image contains address a (VirtualQuery, backtraces) */
+  if(a>=WIN_LO && a<WIN_HI){ if(!cur || !cur->cr3 || a<cur->img.base || a>=cur->img.base+cur->img.size) return 0;      /* (these addresses are different things in different processes) */
+    if(base) *base=cur->img.base; if(span) *span=cur->img.size; return 1; }
   for(int i=0;i<nmapped;i++) if(a>=mapped[i].base && a<mapped[i].base+mapped[i].span){ if(base) *base=mapped[i].base; if(span) *span=mapped[i].span; return 1; }
   return 0;
 }
@@ -233,9 +234,6 @@ int pe_load_ex(const void *file, u64 size, struct pe_image *out, int isdll){
     }
     img=(u8*)va;
     vbase=va; paged=1; add_mapped(va,span,0);                         /* its share is attached once the image is complete (below) */
-  } else if(want>=0x400000 && want+o->imagesz<0x1000000 && !(want<mod_hi && want+o->imagesz>mod_lo) && want>=kernel_end_addr && !overlaps(want,o->imagesz)){
-    img=(u8*)want; memset(img,0,o->imagesz); vbase=want;                 /* low base is identity-mapped */
-    add_mapped(want,o->imagesz,0);
   } else {
     img=kmalloc(o->imagesz,0x1000); vbase=(u64)img;                      /* relocate into the heap */
     if(!img){ kputs("pe: out of memory\n"); return -1; }
@@ -313,13 +311,14 @@ int pe32_load(const void *file, u64 size, struct pe_image *out){
   const u8 *f=file; const struct dos_hdr *dh=file; const struct coff *c=(void*)(f+dh->lfanew+4); const struct opt32 *o=(void*)(c+1);
   if(c->optsz<sizeof(struct opt32)-16*8 || o->magic!=0x10B){ kputs("pe: not a valid 32-bit PE file\n"); return -1; }
   const struct section *sec=(void*)((u8*)o+c->optsz);
-  u64 want=o->imagebase, vbase; u8 *img; u64 span=o->imagesz; int can_reloc=o->dir[5].rva!=0;
-  if(want>=0x400000 && want+span<0x1000000 && !(want<mod_hi && want+span>mod_lo) && want>=kernel_end_addr && !overlaps(want,span)){
-    img=(u8*)want; memset(img,0,span); vbase=want; add_mapped(want,span,0);
+  u64 want=o->imagebase, vbase; u8 *img; u64 span=((u64)o->imagesz+4095)&~4095ull; int can_reloc=o->dir[5].rva!=0;
+  if((u64)((const u8*)(sec+c->nsec)-f)>size || o->hdrsz>size || o->hdrsz>span){ kputs("pe: bad headers\n"); return -1; }
+  if(want>=WIN_LO && want+span<=WIN_HI && !(want&4095)){                  /* its own address: this process gets page tables of its own (mm.c), already in use here: pe_load's caller goes back */
+    u64 cr3=mm_space_new(pe_owner); if(!cr3 || mm_space_map(pe_owner,want,span)){ mm_space_free(pe_owner); kputs("pe: out of memory\n"); return -1; }
+    mm_space_use(cr3); img=(u8*)want; vbase=want;
   } else {
     if(!can_reloc){ kputs("pe: its address range is not free and it has no relocations\n"); return -1; }
-    img=kmalloc(span,0x1000); if(!img){ kputs("pe: out of memory\n"); return -1; } vbase=(u64)img;
-    if(vbase+span>0xFFFFF000ull){ kputs("pe: no memory below 4 GB for a 32-bit program\n"); return -1; }
+    img=vmem_alloc32(span); if(!img){ kputs("pe: out of memory\n"); return -1; } vbase=(u64)img; add_mapped(vbase,span,0);
   }
   memcpy(img,f,o->hdrsz);
   for(int i=0;i<c->nsec;i++){
@@ -345,8 +344,8 @@ int pe32_load(const void *file, u64 size, struct pe_image *out){
       }
     }
   }
-  u64 stk=o->stkres? (o->stkres>0x100000?0x100000:o->stkres) : 0x100000; u8 *stack=kmalloc(stk,16);
-  if(!stack || (u64)stack+stk>0xFFFFF000ull){ kputs("pe: no stack memory below 4 GB\n"); return -1; }
+  u64 stk=o->stkres; if(stk<0x100000) stk=0x100000; if(stk>0x1000000) stk=0x1000000; stk=(stk+0xFFFF)&~0xFFFFull;
+  u8 *stack=vmem_alloc_stack32(stk); if(!stack){ kputs("pe: no stack memory\n"); return -1; }
   memset(out,0,sizeof *out); out->is32=1; out->gui=o->subsys==2; out->size=o->imagesz; out->base=vbase; out->entry=vbase+o->entry; out->stack_top=(u64)stack+stk-64; out->stack_lo=(u64)stack;
   return 0;
 }

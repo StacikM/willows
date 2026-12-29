@@ -25,7 +25,7 @@ static void dump_stack(u64 rsp, u64 top){
   extern char kernel_text_end[];
   for(u64 *p=(u64*)rsp; (u64)p<top && shown<48 && p<(u64*)rsp+8000; p++){
     if(dll_addr_name(*p,nm,sizeof nm)){ kdbg(" %s",nm); shown++; }
-    else if(p<(u64*)rsp+40 && ks<6 && *p>=0x100000 && *p<(u64)kernel_text_end){ kdbg(" k:%p",(void*)*p); ks++; }   /* kernel frames before the program's: tools/dev/symstack.py names them */
+    else if(p<(u64*)rsp+40 && ks<6 && IN_KERNEL(*p)){ kdbg(" k:%p",(void*)*p); ks++; }   /* kernel frames before the program's: tools/dev/symstack.py names them */
   }
   kdbg("\n");
 }

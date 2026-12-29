@@ -96,7 +96,7 @@ void power_restart(void){
   if(t && *(const u32*)(t+4)>=129 && (*(const u32*)(t+112)&(1u<<10))){
     u8 space=t[116], val=t[128]; u64 a=*(const u64*)(t+120);
     if(space==1 && a<0x10000) outb((u16)a,val);
-    else if(space==0 && a && a<0x100000000ull) *(volatile u8*)a=val;
+    else if(space==0 && a && a<0x100000000ull) *(volatile u8*)(u64)mm_phys(a,1)=val;
     for(volatile int i=0;i<1000000;i++);
   }
   outb(0xCF9,0x02); outb(0xCF9,0x06);                                /* the chipset's reset control register (every PC since the 2000s) */

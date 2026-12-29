@@ -107,16 +107,16 @@ void boot_heap_range(const struct mb_info *m, u64 kend, u64 *lo, u64 *hi){
   for(u32 off=0; off+24<=m->mmap_len; off+=24){
     const u8 *e=(const u8*)(u64)(m->mmap_addr+off); if(*(const u32*)(e+20)!=1) continue;
     u64 rs=*(const u64*)(e+4), re=rs+*(const u64*)(e+12);
-    if(rs<0x1000000) rs=0x1000000; if(re>0xC0000000ull) re=0xC0000000ull;
+    if(rs<WIN_HI) rs=WIN_HI; if(re>0xC0000000ull) re=0xC0000000ull;
     rs=(rs+0xFFF)&~0xFFFull; re&=~0xFFFull; if(re<=rs) continue;
     /* cut out the kernel and the modules: the pieces start at the region's start or right after one of them */
     for(int k=-1;k<(int)nm+1;k++){
       u64 s= k<0? rs : k==(int)nm? kend : mods[k].end; s=(s+0xFFF)&~0xFFFull;
       if(s<rs || s>=re) continue;
-      int inside= s<kend && s+1>0x100000;                                     /* in the kernel (loaded at 1 MB) */
+      int inside= s<kend && s>=(u64)kernel_text_start;                        /* in the kernel */
       for(u32 j=0;j<nm;j++) if(s>=mods[j].start && s<mods[j].end) inside=1;
       if(inside) continue;
-      u64 e2=re; if(0x100000>=s && 0x100000<e2) e2=0x100000;
+      u64 e2=re, ks=(u64)kernel_text_start; if(ks>=s && ks<e2) e2=ks;
       for(u32 j=0;j<nm;j++) if(mods[j].start>=s && mods[j].start<e2) e2=mods[j].start&~0xFFFull;
       if(e2>s && e2-s>bhi-blo){ blo=s; bhi=e2; }
     }

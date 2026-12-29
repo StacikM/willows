@@ -43,7 +43,7 @@ struct dctx { u64 pc, base; struct rtf *fe; u64 frame, target_ip; u8 *ctx; void 
 #define STATUS_UNWIND 0xC0000027u
 typedef DWORD (WINAPI *handler_fn)(struct rec *, u64 frame, u8 *ctx, struct dctx *);
 
-static int in_kernel(u64 pc){ return pc>=0x100000 && pc<(u64)kernel_text_end; }
+static int in_kernel(u64 pc){ return IN_KERNEL(pc); }
 
 /* ---------------------------------------------------------------- function tables */
 #define MAXDYN 512

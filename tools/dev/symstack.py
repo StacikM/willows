@@ -17,7 +17,7 @@ for line in open(os.path.join(DEV, "serial.txt"), errors="replace"):
     m = re.search(r"loaded (\S+) at 0x([0-9a-f]+)", line)
     if m: mods.append((int(m.group(2), 16), os.path.basename(m.group(1))))
 def name(v):
-    if 0x100000 <= v < 0x1000000 and kaddr:
+    if 0x2000000 <= v < 0x3000000 and kaddr:
         i = bisect.bisect_right(kaddr, v) - 1
         if i >= 0: return f"{ksyms[i][1]}+{v - ksyms[i][0]:x}"
     best = None
