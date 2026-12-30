@@ -105,7 +105,10 @@ without the file it uses one core and leaves the others asleep.
 - Laptop touchpads on the PS/2 port (`src/touchpad.c`): Synaptics and Elan pads are switched from pretending to be a mouse to reporting
   finger positions, which become pointer movement with acceleration, taps, tap and drag, two-finger scrolling (the page follows the
   fingers) and clicks (right: two fingers, or the bottom right corner of a pad that is pressed as a whole). Other makes stay mice.
-  Only tested on the pretend pads of `tools/dev/tptest.c` so far.
+  Scrolling goes to programs in 1/120 of a wheel step (`mouse_scroll`; lists and 32-bit programs get whole steps), rolls on after a
+  swipe until the pad is touched or a key is pressed, and survives a finger the pad loses for a moment. Pads that are pressed as a whole
+  click easily by accident, so a press during scrolling is ignored and a two-finger press clicks only when the fingers did not move.
+  Tested on the pretend pads of `tools/dev/tptest.c`; pointer, taps and clicks also on one real Synaptics clickpad.
 
 ## Sound
 - `src/hda.c` drives Intel HD Audio controllers (every PC since ~2006, QEMU's `intel-hda`): codec commands through the CORB/RIRB

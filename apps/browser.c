@@ -643,7 +643,7 @@ static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
       if(g_doc_loaded && changed && !g_busy) restyle_layout(); else clamp_scroll();
       repaint(); return 0;
     }
-    case WM_MOUSEWHEEL: { int d = (short)((wp >> 16) & 0xFFFF); scroll -= d / 120 * 60; clamp_scroll(); repaint(); return 0; }
+    case WM_MOUSEWHEEL: { int d = (short)((wp >> 16) & 0xFFFF); scroll -= d / 2; clamp_scroll(); repaint(); return 0; }
     case WM_MOUSEMOVE: {
       int mx = (int)(lp & 0xFFFF), my = (int)((lp >> 16) & 0xFFFF); int oi = op_at(mx, my);
       int l = oi >= 0 && ops[oi].link >= 0 ? ops[oi].link : -1; int ctl = oi >= 0 && ops[oi].kind == OP_INPUT;

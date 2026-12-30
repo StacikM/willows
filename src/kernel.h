@@ -78,7 +78,7 @@ extern int tp_speed, tp_reverse, tp_tap;                          /* touchpad.c:
 /* mouse.c */
 void mouse_rel(int dx, int dy, int buttons, int wheel);           /* a mouse's own counts: the pointer speed and swapped buttons apply. mouse_motion: pixels */
 extern u32 kb_rep_delay, kb_rep_every;                            /* how held keys repeat, in ms (usb.c does it for USB keyboards) */
-int mouse_init(void); int mouse_has_wheel(void); extern volatile int mouse_x, mouse_y, mouse_buttons, mouse_wheel;
+int mouse_init(void); int mouse_has_wheel(void); extern volatile int mouse_x, mouse_y, mouse_buttons, mouse_wheel, mouse_fine; void mouse_scroll(int d);
 void mouse_motion(int dx, int dy, int buttons, int wheel); void mouse_absolute(int ax, int ay, int buttons, int wheel); void mouse_attach_usb(void);
 /* touchpad.c: Synaptics and Elan touchpads on the PS/2 port; mouse.c lends it the port */
 int tp_init(void); void tp_byte(u8 v); void tp_tick(void); void tp_typed(void); void tp_log_state(void); const char *tp_name(void);

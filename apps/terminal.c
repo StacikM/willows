@@ -848,7 +848,7 @@ static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
   switch(m){
     case WM_PAINT: { PAINTSTRUCT ps; HANDLE dc = API(user32, BeginPaint)(h, &ps); if(dc) paint(dc); API(user32, EndPaint)(h, &ps); return 0; }
     case WM_SIZE: { int w = (int)(lp & 0xFFFF), hh = (int)((lp >> 16) & 0xFFFF); if(w > 100 && hh > 60){ relayout(w, hh); repaint(); } return 0; }
-    case WM_MOUSEWHEEL: { int d = (short)((wp >> 16) & 0xFFFF); scroll_by(d / 120 * 3); return 0; }
+    case WM_MOUSEWHEEL: { static int rest; rest += (short)((wp >> 16) & 0xFFFF); int l = rest / 40; rest -= l * 40; if(l) scroll_by(l); return 0; }      /* 3 lines a step; a touchpad sends parts of one */
     case WM_CHAR: {
       int c = (int)wp; view_off = 0;
       if(!prompting) return 0;

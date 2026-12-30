@@ -80,6 +80,7 @@ void mouse_absolute(int ax, int ay, int buttons, int wheel){       /* a tablet o
   int w=gfx_ok?(int)gfx_w:1024, h=gfx_ok?(int)gfx_h:768;
   mouse_motion((int)((i64)ax*(w-1)/65535)-mouse_x,(int)((i64)ay*(h-1)/65535)-mouse_y,buttons,wheel);
 }
+volatile int mouse_fine; void mouse_scroll(int d){ mouse_fine+=d; }    /* a touchpad's scrolling, in 1/120 of a wheel step (from an interrupt; wm.c takes it) */
 void mouse_motion(int dx, int dy, int buttons, int wheel){
   if(!present) return;
   mouse_wheel+=wheel;

@@ -191,9 +191,16 @@ void wm_dump_queue(int pid){                                       /* Ctrl+F12: 
 static void post(u64 h, u32 m, u64 wp, i64 lp){
   struct wnd *w=get(h); struct proc *p= w? &procs[w->owner] : cur;   /* PostMessage(NULL, ...): the calling thread's own queue */
   { static int t=-1; if(t<0){ struct ramfile *f=fs_find("/System/apitrace.cfg"); t= f && !f->isdir; }
-    if(t && (m>=0xC000 || (w && w->tid!=thread_cur_tid()))) kdbg("  [msg] post %x to hwnd %p (tid %x, pid %d) from tid %x, queue %u\n",m,(void*)h,w? w->tid:0,(int)(p-procs),thread_cur_tid(),(p->qh-p->qt)&(MSGQ-1)); }
+    if(t && (m>=0x8000 || m==WM_MOUSEWHEEL || (w && w->tid!=thread_cur_tid()))) kdbg("  [msg] post %x (wParam %p) to hwnd %p (tid %x, pid %d) from tid %x, queue %u\n",m,(void*)wp,(void*)h,w? w->tid:0,(int)(p-procs),thread_cur_tid(),(p->qh-p->qt)&(MSGQ-1)); }
   if(w && m==WM_MOUSEMOVE){ if(w->mm_pending) return; w->mm_pending=1; }
   post_to(p, w? w->tid : thread_cur_tid(), h, m, wp, lp);
+}
+/* WM_MOUSEWHEEL; added to one the program has not read yet, so that a slow page does not go on scrolling long after the fingers stopped */
+static void post_wheel(u64 h, int d, i64 lp){
+  struct wnd *w=get(h); if(!w) return; struct proc *p=&procs[w->owner];
+  for(u32 i=p->qt;i!=p->qh;i=(i+1)&(MSGQ-1)) if(p->q[i].msg==WM_MOUSEWHEEL && p->q[i].hwnd==h){ d+=(short)(p->q[i].wp>>16); d= d>32000? 32000 : d<-32000? -32000 : d;
+    p->q[i].wp=((u64)(u16)(short)d<<16)|(mouse_buttons&1); p->q[i].lp=lp; return; }
+  post(h,WM_MOUSEWHEEL,((u64)(u16)(short)d<<16)|(mouse_buttons&1),lp);
 }
 
 static void set_focus(u64 h){
@@ -1309,7 +1316,8 @@ static void pump_input(void){
   int over_tray= tray_open? tray_ui(0,mx,my) : T_NONE;                    /* the tray's panel lies over everything */
   if(tray_open && over_tray!=tray_hover){ tray_hover=over_tray; dirty=1; }
   if(tray_drag){ static int lx=-1; if(!b) tray_drag=0, dirty=1; else if(mx!=lx) tray_slide(mx); lx=mx; }
-  if(mouse_wheel && (over_tray!=T_NONE || in_tray(mx,my))){ int d=mouse_wheel; mouse_wheel=0; tray_wheel(over_tray,d); }
+  static int fine_rest; int fine=mouse_fine? __atomic_exchange_n(&mouse_fine,0,__ATOMIC_RELAXED) : 0;       /* a touchpad scrolls in 1/120 of a wheel's step */
+  if((mouse_wheel || fine) && (over_tray!=T_NONE || in_tray(mx,my))){ int d=mouse_wheel; mouse_wheel=0; fine_rest+=fine; fine=0; d+=fine_rest/120; fine_rest%=120; if(d) tray_wheel(over_tray,d); }
   desktop_hover(mx,my);
   { static int lrb; static u64 rtarget; int rb=(mouse_buttons>>1)&1;      /* right button: the desktop's context menu, or the program's window */
     if((rb && !lrb) || (b && !lb)){ struct wnd *m=get(g_menu_win); if(m && (mx<m->x || mx>=m->x+m->w || my<m->y || my>=m->y+m->h)) set_focus(0); }      /* a program's open menu goes away when the click is anywhere else */
@@ -1338,8 +1346,10 @@ static void pump_input(void){
       if(tw && part==0 && tw->owner!=0){ int cx,cy; client_origin(tw,&cx,&cy); post(target,WM_MOUSEMOVE,(mouse_buttons&1)|((mouse_buttons&2)?2:0),((i64)(my-cy)<<16)|((mx-cx)&0xFFFF)); }
     }
     int wz=mouse_wheel;
-    if(wz){ mouse_wheel=0; int part=0,ax=0,ay=0; u64 target=(my>=tb_y())? 0 : hit(mx,my,&part,&ax,&ay); if(!get(target)) target=g_focus; if(!get(target)) target=top_visible();
-      struct wnd *tw=get(target); if(tw && tw->owner!=0){ i64 delta=-wz*120; post(target,WM_MOUSEWHEEL,((u64)(u16)(short)delta<<16)|(mouse_buttons&1),((i64)my<<16)|(mx&0xFFFF)); } }
+    if(wz || fine){ mouse_wheel=0; int part=0,ax=0,ay=0; u64 target=(my>=tb_y())? 0 : hit(mx,my,&part,&ax,&ay); if(!get(target)) target=g_focus; if(!get(target)) target=top_visible();
+      struct wnd *tw=get(target); if(tw && tw->owner!=0){ int d=wz*120+fine;
+        if(fine && (tw->kind!=K_APP || procs[tw->owner].img.is32)){ static u64 last; if(last!=target){ last=target; fine_rest=0; } fine_rest+=fine; d=wz*120+fine_rest/120*120; fine_rest%=120; }   /* lists and old programs know only whole steps */
+        if(d) post_wheel(target,-d,((i64)my<<16)|(mx&0xFFFF)); } }
   }
   if(g_drag){ struct wnd *w=get(g_drag); if(w && b){ w->x=mx-drag_dx; w->y=my-drag_dy; dirty=1; } if(!b) g_drag=0; }
   int was=lb; lb=b;                                                   /* remember before acting: acting may never return (process killed) */
@@ -1439,7 +1449,7 @@ static i32 pop_msg_ex(u8 *msg, u64 h, u32 lo, u32 hi, int remove){
     struct msg m=p->q[i]; if(m.msg==WM_KEYDOWN || m.msg==0x104){ key_char[p->pid].vk=(u32)m.wp; key_char[p->pid].ch=(u32)((u64)m.lp>>32)&0xFFFF; }
     if(remove){ for(u32 j=i;j!=p->qt;j=(j-1)&(MSGQ-1)) p->q[j]=p->q[(j-1)&(MSGQ-1)]; p->qt=(p->qt+1)&(MSGQ-1);   /* close the gap */
       struct wnd *tw=get(m.hwnd); if(tw){ if(m.msg==WM_PAINT) tw->paint_pending=0; if(m.msg==WM_MOUSEMOVE) tw->mm_pending=0; }
-      { static int t=-1; if(t<0){ struct ramfile *f=fs_find("/System/apitrace.cfg"); t= f && !f->isdir; } if(t && m.msg>=0xC000) kdbg("  [msg] got %x hwnd %p (tid %x, pid %d)\n",m.msg,(void*)m.hwnd,me,p->pid); } }
+      { static int t=-1; if(t<0){ struct ramfile *f=fs_find("/System/apitrace.cfg"); t= f && !f->isdir; } if(t && (m.msg>=0x8000 || m.msg==WM_MOUSEWHEEL)) kdbg("  [msg] got %x hwnd %p (tid %x, pid %d)\n",m.msg,(void*)m.hwnd,me,p->pid); } }
     *(u64*)(msg+0)=m.hwnd; *(u32*)(msg+8)=m.msg; *(u64*)(msg+16)=m.wp; *(i64*)(msg+24)=m.lp; *(u32*)(msg+32)=ticks;
     *(i32*)(msg+36)=mouse_x; *(i32*)(msg+40)=mouse_y; return 1;
   }

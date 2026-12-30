@@ -421,10 +421,14 @@ if [ $LIBREWOLF = 1 ]; then
   for p in Programs/LibreWolf/LibreWolf/librewolf.exe Downloads/librewolf/LibreWolf/librewolf.exe; do [ -f "build/dev/testdata/$p" ] && { lw="/$p"; break; }; done
   if [ -z "$lw" ]; then skip "LibreWolf (put a LibreWolf portable folder in build/dev/testdata, e.g. run getlibrewolf in a test system)"
   else
-    TD=default mk "$lw https://example.com/"
-    MEM=6144 boot wait90 shot1; cp build/dev/serial.txt "$OUT/serial-librewolf.txt"; cp build/dev/1.png "$OUT/librewolf.png" 2>/dev/null
+    TD=default mk "$lw about:license https://example.com/"
+    MEM=6144 boot wait82 at640,400 wait1 shot1 wheel-1 wait0.2 wheel-1 wait0.2 wheel-1 wait6 shot2; cp build/dev/serial.txt "$OUT/serial-librewolf.txt"
+    cp build/dev/1.png "$OUT/librewolf.png" 2>/dev/null; cp build/dev/2.png "$OUT/librewolf-scrolled.png" 2>/dev/null
     L="$OUT/serial-librewolf.txt"
     if grep -q -- '-contentproc' "$L"; then pass "LibreWolf started its content processes"; else fail "LibreWolf start" "no content process in $L"; fi
+    page(){ ffmpeg -v error -i "$1" -vf crop=560:440:40:180 -f rawvideo - 2>/dev/null | md5sum; }    # the page without tabs, scroll bar and clock
+    if [ -f "$OUT/librewolf-scrolled.png" ] && [ "$(page "$OUT/librewolf.png")" != "$(page "$OUT/librewolf-scrolled.png")" ]; then pass "the mouse wheel scrolls a page in LibreWolf"
+    else fail "LibreWolf scrolling" "compare $OUT/librewolf.png and librewolf-scrolled.png"; fi
     c=$(grep -c 'CPU exception\|Unhandled exception\|\*\*\* PANIC' "$L"); ce=$(grep -c 'channel error' "$L")
     if [ "$c" -eq 0 ] && [ "$ce" -eq 0 ]; then pass "LibreWolf ran 90 s without a crash ($OUT/librewolf.png)"; else fail "LibreWolf stability" "$c crash(es), $ce channel error(s) in $L"; fi
   fi

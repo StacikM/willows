@@ -86,6 +86,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l){
 static void open_window(bool show){
   WNDCLASSEXW wc; memset(&wc, 0, sizeof wc); wc.cbSize = sizeof wc; wc.lpfnWndProc = proc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"shelltest"; wc.hIcon = icon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1)); RegisterClassExW(&wc);
   wnd = CreateWindowExW(0, L"shelltest", L"Shell test", WS_OVERLAPPEDWINDOW | (show ? WS_VISIBLE : 0), 200, 120, 640, 320, nullptr, nullptr, wc.hInstance, nullptr);
+  DWORD pid = 0, tid = GetWindowThreadProcessId(wnd, &pid); check("a window knows its thread and process", tid == GetCurrentThreadId() && pid == GetCurrentProcessId());
 }
 static void bar_checks(){
   open_window(false); ITaskbarList3 *t = nullptr; bool ok = SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_ITaskbarList3, (void **)&t));

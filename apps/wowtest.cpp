@@ -45,6 +45,7 @@ static void windows_(){
   WNDCLASSEXA i = {}; i.cbSize = sizeof i; check("GetClassInfoEx gives the program's own function back", GetClassInfoExA(c.hInstance, "wowclass", &i) && i.lpfnWndProc == proc && i.cbWndExtra == 8);
   HWND h = CreateWindowExA(0, "wowclass", "wow window", WS_OVERLAPPEDWINDOW, 50, 60, 320, 200, nullptr, nullptr, c.hInstance, (void *)0x1234567);
   check("CreateWindowEx, WM_CREATE with its structure", h && got_create && got_param);
+  { DWORD pid = 0, tid = GetWindowThreadProcessId(h, &pid); check("a window knows its thread and process", tid == GetCurrentThreadId() && pid == GetCurrentProcessId() && !GetWindowThreadProcessId((HWND)(ULONG_PTR)0x7777777, &pid)); }
   if(!h) return;
   SetWindowPos(h, nullptr, 70, 80, 330, 210, SWP_NOZORDER | SWP_SHOWWINDOW); check("WM_WINDOWPOSCHANGED", got_pos);
   char data[6] = "hello"; COPYDATASTRUCT cd = {77, 6, data}; check("WM_COPYDATA through SendMessage", SendMessageA(h, WM_COPYDATA, 0, (LPARAM)&cd) == 5 && got_copy);

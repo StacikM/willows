@@ -18,6 +18,7 @@ static void mouse_motion(int dx, int dy, int b, int z){
   for(int i=0;i<3;i++){ int m=1<<i; if((b&m) && !(buttons&m)) downs[i]++; if(!(b&m) && (buttons&m)) ups[i]++; }
   px+=dx; py+=dy; wheel+=z; buttons=b;
 }
+static int fine; static void mouse_scroll(int d){ fine+=d; wheel=fine/120; }
 static void ps2_aux_write(u8 b); static int ps2_aux_read(void);
 #include "../../src/touchpad.c"
 
@@ -123,7 +124,7 @@ static void lift(void){ frame(0,(struct f){0,0},(struct f){0,0},0); }
 static void slide(int n, struct f a, struct f b, double dx1, double dy1, double dx2, double dy2, int steps, int press){
   for(int i=0;i<=steps;i++){ double t=(double)i/steps; frame(n,(struct f){a.x+dx1*t,a.y+dy1*t},(struct f){b.x+dx2*t,b.y+dy2*t},press); }
 }
-static void clear(void){ run(1000); px=py=wheel=0; memset(downs,0,sizeof downs); memset(ups,0,sizeof ups); CHECK(!buttons,"a button is still held (%d)",buttons); }
+static void clear(void){ run(3000); px=py=wheel=fine=0; memset(downs,0,sizeof downs); memset(ups,0,sizeof ups); CHECK(!buttons,"a button is still held (%d)",buttons); }
 static const struct f O={0,0}, M={40,25}, N={55,25};
 static void tapn(int n){ frame(n,M,N,0); frame(n,M,N,0); frame(n,M,N,0); lift(); }
 
@@ -153,9 +154,18 @@ static void test(int k){
   clear(); for(int i=0;i<60;i++) frame(1,M,O,0); lift(); run(300); CHECK(!downs[0],"resting a finger clicked");
   clear(); tp_typed(); run(100); tapn(1); run(300); CHECK(!downs[0],"a palm while typing clicked");
 
-  clear(); slide(2,(struct f){40,H-10},(struct f){55,H-10},0,-25,0,-25,40,0); lift(); run(300);
-  CHECK(wheel>=3&&wheel<=5&&!px&&!py&&!downs[0]&&!downs[1],"two fingers up: wheel %d, moved %d,%d, clicks %d %d",wheel,px,py,downs[0],downs[1]);
-  clear(); slide(2,(struct f){40,5},(struct f){55,5},0,25,0,25,40,0); lift(); CHECK(wheel<=-3&&wheel>=-5&&!px&&!py,"two fingers down: wheel %d",wheel);
+  /* a finger that loses contact for a moment, and one that rests before it lifts (no rolling on) */
+  clear(); slide(2,(struct f){40,8},(struct f){55,8},0,10,0,10,16,0); frame(1,(struct f){40,18},O,0); slide(2,(struct f){40,18},(struct f){55,18},0,10,0,10,16,0); lift(); frame(2,(struct f){40,29},(struct f){55,29},0); slide(2,(struct f){40,29},(struct f){55,29},0,6,0,6,10,0);
+  for(int i=0;i<10;i++) frame(2,(struct f){40,35},(struct f){55,35},0);
+  int still=fine; lift(); run(500); CHECK(still<=-500&&fine==still&&!px&&!py&&!downs[0]&&!downs[1],"scrolling with gaps: %d/120, then %d, moved %d,%d, clicks %d %d",still,fine,px,py,downs[0],downs[1]);
+  /* a quick swipe rolls on, and touching the pad stops it */
+  clear(); slide(2,(struct f){40,10},(struct f){55,10},0,25,0,25,12,0); int by=fine; lift(); run(1500); CHECK(fine<by-300,"no rolling on: %d, then %d",by,fine);
+  int end=fine; run(2000); CHECK(fine==end,"it never stops rolling");
+  clear(); slide(2,(struct f){40,10},(struct f){55,10},0,25,0,25,12,0); lift(); run(50); frame(1,M,O,0); by=fine; lift(); run(500); CHECK(fine==by&&!downs[0],"a touch did not stop the rolling, or clicked");
+  clear(); slide(2,(struct f){40,H-10},(struct f){55,H-10},0,-25,0,-25,40,0);
+  CHECK(wheel>=3&&wheel<=6,"two fingers up: wheel %d",wheel); lift(); run(300);
+  CHECK(wheel>=3&&wheel<=11&&!px&&!py&&!downs[0]&&!downs[1],"two fingers up: wheel %d, moved %d,%d, clicks %d %d",wheel,px,py,downs[0],downs[1]);
+  clear(); slide(2,(struct f){40,5},(struct f){55,5},0,25,0,25,40,0); lift(); CHECK(wheel<=-3&&wheel>=-6&&!px&&!py,"two fingers down: wheel %d",wheel);
   clear(); slide(2,(struct f){40,5},(struct f){55,5},0,20,0,20,30,0); frame(1,(struct f){55,25},O,0); frame(1,(struct f){55,25},O,0); lift(); run(300);
   CHECK(!px&&!py&&!downs[0]&&!downs[1],"lifting one finger after scrolling moved %d,%d or clicked",px,py);
   if(k!=ELAN2){ clear(); tapn(3); run(400); CHECK(!downs[0]&&!downs[1]&&downs[2]==1,"a three-finger tap: %d %d %d",downs[0],downs[1],downs[2]); }
@@ -168,7 +178,14 @@ static void test(int k){
     CHECK(buttons==1&&downs[0]==1&&!downs[1]&&px>80&&!wheel,"thumb holds, finger drags: held %d, moved %d, wheel %d",buttons,px,wheel); lift(); CHECK(!buttons,"still held");
     clear(); slide(2,thumb,idx,0,0,25,0,40,0); CHECK(px>80&&!wheel,"with a resting thumb: moved %d, wheel %d",px,wheel); lift();
     clear(); struct f right={W*0.8,H-3}; frame(1,right,O,0); frame(1,right,O,1); frame(1,right,O,1); CHECK(buttons==2,"bottom right: button %d",buttons); frame(1,right,O,0); lift(); run(300); CHECK(downs[1]==1&&!downs[0],"bottom right: %d right, %d left",downs[1],downs[0]);
-    clear(); frame(2,M,N,0); frame(2,M,N,1); frame(2,M,N,1); CHECK(buttons==2,"two-finger press: button %d",buttons); frame(2,M,N,0); lift(); run(300); CHECK(downs[1]==1&&!downs[0],"two-finger press clicked twice");
+    clear(); frame(2,M,N,0); frame(2,M,N,1); frame(2,M,N,1); frame(2,M,N,0); CHECK(buttons==2,"two-finger press: button %d",buttons); lift(); run(300); CHECK(downs[1]==1&&!downs[0]&&!wheel,"two-finger press: %d right, %d left",downs[1],downs[0]);
+    /* a pad that presses itself at the lightest touch: scrolling goes on and nothing is clicked */
+    struct f a={40,8}, b={55,8};
+    clear(); slide(2,a,b,0,10,0,10,16,0); slide(2,(struct f){40,18},(struct f){55,18},0,15,0,15,24,1); frame(2,(struct f){40,33},(struct f){55,33},0); lift(); run(300);
+    CHECK(fine<=-500&&!px&&!py&&!downs[0]&&!downs[1],"pressed while scrolling: %d/120, moved %d,%d, clicks %d %d",fine,px,py,downs[0],downs[1]);
+    clear(); frame(2,a,b,0); slide(2,a,b,0,25,0,25,40,1); frame(2,(struct f){40,33},(struct f){55,33},0); lift(); run(300);
+    CHECK(fine<=-500&&!px&&!py&&!downs[0]&&!downs[1],"pressed before scrolling: %d/120, clicks %d %d",fine,downs[0],downs[1]);
+    clear(); frame(1,a,O,0); frame(1,a,O,1); slide(2,a,b,0,25,0,25,40,1); CHECK(fine<=-500&&!buttons&&!px&&!py,"the first finger pressed, then two scroll: %d/120, held %d",fine,buttons); lift();
   } else { clear(); frame(1,M,O,2); CHECK(buttons==2,"right button: %d",buttons); frame(1,M,O,0); lift(); }
 
   /* a lost byte must not send the pointer flying */

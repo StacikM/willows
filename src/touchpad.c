@@ -124,7 +124,10 @@ const char *tp_name(void){ return pad==PAD_SYN? "Synaptics touchpad" : pad==PAD_
    Positions are in 1/100 mm from the pad's top left corner. What moves is the SUM of (up to) two fingers' positions: some pads do not
    say which finger is which, and with the thumb resting on the pressed pad the sum is simply the other finger. */
 enum { TAP_NONE, TAP_HOLD, TAP_DRAG, TAP_AGAIN, TAP_PULSE };
-static struct { int n, nmax, hw, phys, far, clicked, typed, moving, scroll; u32 ids, t0, tm; int ax, ay, lx, ly, thr, rx, ry, rs, v; } g;
+static struct { int n, nmax, hw, phys, far, clicked, typed, moving, scroll; u32 ids, t0, tm, tp; int ax, ay, lx, ly, thr, rx, ry, v; } g;
+/* Scrolling. A worn or dirty pad presses itself at the lightest touch and loses a finger now and then, so once the page moves (on), a press
+   does not count, a finger may be gone for a moment, and two fingers that press only click (right) when they let go without moving. */
+static struct { int on, eaten, pend, rest, v, glide, grest; u32 at, hold, gt; } s;      /* rest: movement not sent yet; v: speed, wheel units a second; glide: the page rolls on at this speed */
 static int tap, tapbtn, sent; static u32 tapt; static volatile u32 typed_at;
 int tp_speed=100, tp_reverse, tp_tap=1;                                   /* Settings > Mouse & touchpad (mouse_setting) */
 
@@ -135,9 +138,14 @@ static void out(int dx, int dy, int wheel){                               /* onl
   if(!dx && !dy && !wheel && b==sent) return;
   sent=b; mouse_motion(dx,dy,b,wheel);
 }
-void tp_typed(void){ typed_at=ticks|1; }                                  /* a key went down: a palm brushing the pad while typing must not click */
+static void scroll_by(int z){ if(z) mouse_scroll(tp_reverse? -z : z); }     /* in 1/120 of a wheel step */
+void tp_typed(void){ typed_at=ticks|1; s.glide=0; }                       /* a key went down: a palm brushing the pad while typing must not click */
 /* every millisecond, from the timer interrupt: ends the button presses that taps make (the pad is silent once no finger is on it) */
 void tp_tick(void){
+  if(s.glide && (int)(ticks-s.gt)>=8){                                    /* after a swipe the page rolls on and slows down */
+    s.gt=ticks; s.grest+=s.glide*8; int z=s.grest/1000; s.grest-=z*1000; scroll_by(z);
+    s.glide-=s.glide/38; if(abs_(s.glide)<90) s.glide=0;
+  }
   if(!pad || tap==TAP_NONE || tap==TAP_DRAG || (int)(ticks-tapt)<0) return;
   if(tap==TAP_AGAIN){ tap=TAP_HOLD; tapt=ticks+180; } else tap=TAP_NONE;
   out(0,0,0);
@@ -152,16 +160,27 @@ static void fingers(int n, u32 ids, const int *fx, const int *fy, int hw){
   u32 now=ticks; int k=n>2? 2 : n, sx=0, sy=0;
   for(int i=0;i<k;i++){ sx+=fx[i]; sy+=fy[i]; }
   if(n && !g.n){ g.t0=now; g.nmax=0; g.far=0; g.clicked=0; g.typed= typed_at && now-typed_at<500; g.v=0; g.rx=g.ry=0; if(tap==TAP_HOLD) tap=TAP_DRAG; }
+  if(n && !g.n){ s.on= s.on && now-s.at<120; if(!s.on) s.v=0; }              /* (down again at once: it only lost contact) */
+  if(n && s.glide){ s.glide=0; g.clicked=1; }                              /* touching the pad stops the rolling page, and is no tap */
   if(n>g.nmax) g.nmax=n;
   if(tap==TAP_DRAG && n>1 && !g.far) tap=TAP_NONE;                        /* a tap, then scrolling */
+  int low= n==2 && (fy[0]>pad_h*82/100) != (fy[1]>pad_h*82/100) && abs_(fy[0]-fy[1])>1500;        /* a thumb resting on the button area */
   int edge= !hw != !g.hw;
-  if(edge){ if(hw){ g.phys=phys_button(n,fx,fy,hw); g.clicked=1; tap=TAP_NONE; } else g.phys=0; }
+  if(edge && clickpad){
+    if(!hw && s.eaten){ s.eaten=0; edge=0; }
+    else if(!hw && s.pend){ if(s.pend==1){ tap=TAP_PULSE; tapbtn=2; tapt=now+80; } s.pend=0; }       /* two fingers pressed the pad and did not move */
+    else if(hw && s.on && now-s.at<400){ s.eaten=1; edge=0; g.clicked=1; }
+    else if(hw && n==2 && !low){ s.pend=1; g.clicked=1; tap=TAP_NONE; }
+    else if(hw){ g.phys=phys_button(n,fx,fy,hw); g.clicked=1; tap=TAP_NONE; g.tp=now; } else g.phys=0;
+  } else if(edge){ g.phys=hw; if(hw){ g.clicked=1; tap=TAP_NONE; } }
   else if(!clickpad) g.phys=hw;
+  else if(hw && g.phys && n==2 && g.n==1 && !low && !g.far && now-g.tp<200){ g.phys=0; s.eaten=1; }  /* the first of two fingers set the button off: they come to scroll */
   g.hw=hw;
   if(!n){
     if(g.n){
+      if(s.on && now-s.at<60 && abs_(s.v)>700){ s.glide= s.v>9000? 9000 : s.v<-9000? -9000 : s.v; s.gt=now; s.grest=0; }
       int quick= tp_tap && now-g.t0<220 &&!g.far && !g.clicked && !g.typed;
-      if(!quick) tap=TAP_NONE;
+      if(!quick){ if(tap!=TAP_PULSE) tap=TAP_NONE; }
       else if(g.nmax>1){ tap=TAP_PULSE; tapbtn= g.nmax==2? 2 : 4; tapt=now+80; }
       else if(tap==TAP_DRAG){ tap=TAP_AGAIN; tapt=now+50; }                /* the second tap of a double click: let go first */
       else { tap=TAP_HOLD; tapbtn=1; tapt=now+180; }                      /* held a moment: a finger that comes back now drags */
@@ -169,13 +188,16 @@ static void fingers(int n, u32 ids, const int *fx, const int *fy, int hw){
     g.n=0; g.ids=0; out(0,0,0); return;
   }
   if(n!=g.n || ids!=g.ids || edge){                                       /* other fingers, or a press that rocks the finger: measure from here */
-    int was=g.n; g.n=n; g.ids=ids; g.ax=sx; g.ay=sy; g.moving=0; g.rs=0;
-    int low= n==2 && (fy[0]>pad_h*82/100) != (fy[1]>pad_h*82/100) && abs_(fy[0]-fy[1])>1500;      /* a thumb resting on the button area */
-    g.scroll= n==2 && !g.phys && !low && tap!=TAP_DRAG;
-    g.thr= edge||was>n? 100 : g.scroll? 160 : 40;
+    int was=g.n; g.n=n; g.ids=ids; g.ax=sx; g.ay=sy; g.moving=0;
+    g.scroll= !g.phys && tap!=TAP_DRAG && ((n==2 && !low) || (n>1 && s.on));
+    g.thr= g.scroll? (s.pend? 300 : 160) : edge||was>n? 100 : 40;
+    if(g.scroll && s.on && now-s.at<300){ g.moving=1; g.lx=sx; g.ly=sy; g.tm=now; }                    /* the page is moving: go on without a new start */
+    else s.rest=0;
+    if(n==1 && s.on) s.hold=now+200;                                    /* one finger left after scrolling: it is on its way up, or back in a moment */
     out(0,0,0); return;
   }
-  if(n>2){ if(dist(sx-g.ax,sy-g.ay)>400) g.far=1; out(0,0,0); return; }
+  if(n==1 && s.on){ g.ax=sx; g.ay=sy; if((int)(now-s.hold)>=0) s.on=0; out(0,0,0); return; }
+  if(n>2 && !g.scroll){ if(dist(sx-g.ax,sy-g.ay)>400) g.far=1; out(0,0,0); return; }
   if(!g.moving){
     int d=dist(sx-g.ax,sy-g.ay); if(d>200*k) g.far=1;
     if(d<g.thr){ out(0,0,0); return; }
@@ -184,8 +206,11 @@ static void fingers(int n, u32 ids, const int *fx, const int *fy, int hw){
   if(dist(sx-g.ax,sy-g.ay)>200*k) g.far=1;
   int dx=sx-g.lx, dy=sy-g.ly, dt=(int)(now-g.tm); g.lx=sx; g.ly=sy; g.tm=now;
   if(dist(dx,dy)>2000*k){ out(0,0,0); return; }                            /* no finger is that fast: the pad mixed up two of them */
-  if(g.scroll){                                                           /* the page follows the fingers, as on Windows; a wheel step is 6 mm */
-    g.rs-=dy; int z=g.rs/1200; g.rs-=z*1200; out(0,0,tp_reverse? -z : z); return;
+  if(g.scroll){                                                           /* the page follows the fingers, as on Windows; a wheel step is 5 mm */
+    if(s.pend) s.pend=2; s.on=g.far=1; if(dy) s.at=now;
+    s.rest-=dy*3; int z=s.rest/25; s.rest-=z*25; scroll_by(z);
+    int ms= dt<8? 8 : dt>60? 60 : dt; if(dy || dt>30) s.v=(s.v*3-dy*3*1000/25/ms)/4;
+    out(0,0,0); return;
   }
   if(dt<8) dt=8; if(dt>40) dt=40;
   g.v=(g.v+dist(dx,dy)*10/dt)/2;                                          /* mm/s */
