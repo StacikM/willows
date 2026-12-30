@@ -179,6 +179,16 @@ without the file it uses one core and leaves the others asleep.
   ordinal and forwarder, relocations, nested dependencies, `DllMain`, implicit TLS. A DLL is found in the program's folder first, then
   the current folder and the system folders. Built-in DLLs (`kernel32`, `user32`, `ucrt`, ...) have small real PE images with export
   tables; a real file is used for names the built-ins do not provide (e.g. a bundled `msvcp140.dll`).
+- Some programs write over the first bytes of a Windows function (Firefox does, to look at every DLL that is loaded). Each program
+  therefore gets its own small stub in front of a kernel function (`own_stub`, `pe_for_prog` in `src/pe.c`), given back when it ends;
+  when they were shared, a program's patch stayed after it had ended and crashed the others.
+- Standard handles are always 3, 7 and 11. What stands in for them (a pipe, a file, `NUL`) is in `struct proc` (`in_h`, `out_h`, `err_h`) and
+  fixed at the start; `std_target` finds it. `SetStdHandle` changes only what `GetStdHandle` answers and new processes inherit.
+- There is no `cmd.exe`: `CreateProcess` starts the Terminal for it (`cmd_alias` in `src/win32.c`). `cmd /c X` becomes `terminal --cmd X`, which
+  runs X with the caller's output and returns its exit code; `cmd` and `cmd /k` open a window. Batch files do not run. A program named
+  without a folder is also looked for in the caller's folder and in `PATH`.
+- MSYS2/Cygwin programs (git's `bash`, `less`...) do not run: they need fixed addresses and `fork`. `GIT_PAGER=cat` keeps git away from `less`.
+  Schannel (TLS through SSPI) is missing too, so git cannot reach `https://` addresses.
 - Unimplemented Windows APIs are reported by name when called; optional ones return a failure instead of stopping the program.
 - 32-bit (PE32) programs run in the CPU's compatibility mode (`src/wow.c`). Each import is a stub that switches to 64-bit
   mode; `wow_dispatch` reads the function's signature from `src/wowsig.h`, widens the arguments, converts structures whose layout
@@ -341,7 +351,7 @@ ES modules, Web Workers, canvas, media, iframes.
 ## Test programs
 `apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 48
 checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `shelltest` (MinGW-w64 too) checks shortcuts, icons, the
-tray and the taskbar: 23 checks; `shelltest gui` shows them all, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 57 checks. `nettest` checks HTTP, `dlltest`
+tray, the taskbar and what installers, git and Firefox Portable need: 40 checks; `shelltest gui` shows the first ones, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 58 checks. `nettest` checks HTTP, `dlltest`
 the DLL loader, `jstest "1+2"` QuickJS.
 
 ## Languages in the kernel

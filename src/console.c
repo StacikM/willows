@@ -88,8 +88,11 @@ void klog_write(void){                                  /* (also at shutdown, po
 }
 #define CAPSZ 32768
 void kputc(char c){
-  if(cur && cur->out_h){ pipe_write(cur->out_h,&c,1,0); return; }                                                                         /* stdout redirected into a pipe by its parent */
-  if(cur && cur->cap_on && cur->cap){ u32 w=cur->cap_w; if(w-cur->cap_r<CAPSZ){ cur->cap[w%CAPSZ]=c; cur->cap_w=w+1; } return; }          /* a program started from the terminal: its output goes there */
+  if(cur && cur->out_h){                                                                       /* stdout is a pipe or a file (its parent's choice) */
+    if(pipe_is_handle(cur->out_h)) pipe_write(cur->out_h,&c,1,0); else if(fs_is_handle(cur->out_h)) fs_hwrite(cur->out_h,&c,1,0);
+    return; }
+  if(cur && (cur->cap_on || cur->term)){ struct proc *o= cur->cap_on? cur : &procs[cur->term];                                              /* a program started from the terminal, or by such a program: its output goes there */
+    if(o->cap_on && o->cap){ u32 w=o->cap_w; if(w-o->cap_r<CAPSZ){ o->cap[w%CAPSZ]=c; o->cap_w=w+1; } return; } }
   ser_put(c);                                          /* serial mirror */
   if(prog_out_silent) return;                          /* (prog_putc: a GUI program's own output) */
   if(con_on){ con_put(c); return; }                    /* desktop mode: text goes to the Console window */
@@ -121,7 +124,8 @@ static void WINAPI vfmt(putfn put, void *cx, const char *f, margs ap0){
     if(*f=='-'){ left=1; f++; }
     if(*f=='0'){ pad='0'; f++; }
     while(*f>='0'&&*f<='9') w=w*10+(*f++-'0');
-    int prec=-1; if(*f=='.'){ f++; prec=0; while(*f>='0'&&*f<='9') prec=prec*10+(*f++-'0'); }       /* %.3s: at most 3 characters (numbers ignore it) */
+    if(*f=='*'){ f++; w=(int)NEXT(); if(w<0){ left=1; w=-w; } }
+    int prec=-1; if(*f=='.'){ f++; prec=0; if(*f=='*'){ f++; prec=(int)NEXT(); } while(*f>='0'&&*f<='9') prec=prec*10+(*f++-'0'); }       /* %.3s: at most 3 characters (numbers ignore it) */
     for(;;){                                   /* length modifiers: ll, I64, z, j, t are 64-bit; l, h are 32-bit */
       if(*f=='l'&&f[1]=='l'){ wide=1; f+=2; }
       else if(*f=='l'||*f=='h'){ f++; }

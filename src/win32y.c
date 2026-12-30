@@ -107,6 +107,15 @@ static const struct kf KF[] = {
   {"905E63B6-C1BF-494E-B29C-65B732D3D21A","C:\\Program Files",0x26}, {"7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E","C:\\Program Files (x86)",0x2A}, {"DFDF76A2-C82A-4D63-906A-5644AC457385","C:\\Public",-1},
   {"4BD8D571-6D19-48D3-BE97-422220080E43","C:\\Documents\\Music",0x0D}, {"33E28130-4E1E-4676-835A-98395C3BC3BB","C:\\Documents\\Pictures",0x27}, {"18989B1D-99B5-455B-841C-AB7C74E4DDFC","C:\\Documents\\Videos",0x0E},
   {"ED4824AF-DCE4-45A8-81E2-FC7965083634","C:\\Public\\Documents",0x2E},
+  /* installers ask for all of them, and stop when one is missing (NSIS) */
+  {"1777F761-68AD-4D8A-87BD-30B759FA33DD","C:\\Documents\\Favorites",6}, {"AE50C081-EBD2-438A-8655-8A092E34987A","C:\\AppData\\Roaming\\Microsoft\\Windows\\Recent",8},
+  {"C5ABBF53-E17F-4121-8900-86626FC2C973","C:\\AppData\\Roaming\\Microsoft\\Windows\\Network Shortcuts",0x13}, {"FD228CB7-AE11-4AE3-864C-16F3910AB8FE","C:\\Windows\\Fonts",0x14},
+  {"A63293E8-664E-48DB-A079-DF759E0509F7","C:\\AppData\\Roaming\\Microsoft\\Windows\\Templates",0x15}, {"9274BD8D-CFD1-41C3-B35E-B13F55A758F4","C:\\AppData\\Roaming\\Microsoft\\Windows\\Printer Shortcuts",0x1B},
+  {"352481E8-33BE-4251-BA85-6007CAEDCF9D","C:\\AppData\\Local\\Microsoft\\Windows\\INetCache",0x20}, {"2B0F765D-C0E9-4171-908E-08A611B84FF6","C:\\AppData\\Local\\Microsoft\\Windows\\INetCookies",0x21},
+  {"D9DC8A3B-B784-432E-A781-5A1130A75963","C:\\AppData\\Local\\Microsoft\\Windows\\History",0x22}, {"D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27","C:\\Windows\\System32",0x29},
+  {"F7F1ED05-9F6D-47A2-AAAE-29D317C6F066","C:\\Program Files\\Common Files",0x2B}, {"DE974D24-D9C6-4D3E-BF91-F4455120B917","C:\\Program Files (x86)\\Common Files",0x2C},
+  {"B94237E7-57AC-4347-9151-B08C6C32D1F7","C:\\ProgramData\\Microsoft\\Windows\\Templates",0x2D}, {"8AD10C31-2ADB-4296-A8F7-E4701232C972","C:\\Windows\\Resources",0x38},
+  {"9E52AB10-F80D-49DF-ACB8-4330F5687855","C:\\AppData\\Local\\Microsoft\\Windows\\Burn",0x3B},
   /* the Start menu (launch.inc shows what is in the Programs folders) and the desktop; there is one user, so everybody's desktop is the user's */
   {"A77F5D77-2E2B-44C3-A6A2-ABA601054A51",DIR_PROGRAMS,2}, {"0139D44E-6AFE-49F2-8690-3DAFCAE6FFB8",DIR_PROGRAMS_ALL,0x17}, {"C4AA340D-F20F-4863-AFEF-F87EF2E6BA25","C:\\Desktop",0x19},
   {"625B53C3-AB48-4EC1-BA1F-A1EF4146FC19","C:\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu",0x0B}, {"A4115719-D62E-491D-AA7C-E74B8BE3B067","C:\\ProgramData\\Microsoft\\Windows\\Start Menu",0x16},
@@ -116,7 +125,7 @@ static const struct kf KF[] = {
   {"BCB5256F-79F6-4CEE-B725-DC34E402FD46","C:\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\ImplicitAppShortcuts",-1},
 };
 static const char *kf_by_guid(const u8 *g){ u8 b[16]; for(unsigned i=0;i<sizeof KF/sizeof *KF;i++) if(guid_parse(KF[i].guid,b) && !memcmp(b,g,16)) return KF[i].path; return 0; }
-static const char *kf_by_csidl(int csidl){ csidl&=0xFF; if(csidl==0x00) csidl=0x10; if(csidl==0x1B||csidl==0x2B) return "C:\\Windows"; for(unsigned i=0;i<sizeof KF/sizeof *KF;i++) if(KF[i].csidl==csidl) return KF[i].path; return 0; }
+static const char *kf_by_csidl(int csidl){ csidl&=0xFF; if(csidl==0x00) csidl=0x10; for(unsigned i=0;i<sizeof KF/sizeof *KF;i++) if(KF[i].csidl==csidl) return KF[i].path; return 0; }
 static long WINAPI y_SHGetKnownFolderPath(const u8 *id, DWORD fl, HANDLE tok, u16 **out){
   (void)fl;(void)tok; const char *p=kf_by_guid(id); if(!p){ *out=0; return (long)0x80070002; }
   mkdirs(p); u16 *w=heap_alloc(((u64)strlen(p)+1)*2); if(!w) return (long)0x8007000E; a2w(p,w,260); *out=w; return 0;
@@ -145,6 +154,79 @@ static BOOL WINAPI y_ShellExecuteExW(u8 *e){
   char v[32]="open", f[300]="", p[300]="", d[300]=""; if(verb) w2a(verb,v,32); if(file) w2a(file,f,300); if(params) w2a(params,p,300); if(dir) w2a(dir,d,300);
   u64 r=sh_exec_a(v,f,p,d,show); *(u64*)(e+56)=r; *(u64*)(e+104)=0; if(r<=32){ last_error=(u32)r; return 0; } return 1;
 }
+/* SHFileOperation: copy, move, rename or delete files and folders, as installers do it */
+static BOOL file2(const char *fn, const char *a, const char *b, int v){ BOOL (WINAPI *f)(const char*,const char*,int)=K32(fn); return f(a,b,v); }
+static int tree_copy(const char *from, const char *to){                       /* a file, or a folder with everything in it; 0 or an error code */
+  if(!fs_isdir(from)) return file2("CopyFileA",from,to,0)? 0 : (int)last_error;
+  if(!fs_isdir(to) && (mkdirs(to),!fs_isdir(to))) return 3;
+  int max=4096, r=0; struct ramfile **l=heap_alloc((u64)max*sizeof *l); if(!l) return 8; int n=fs_list(from,l,max); if(n==max){ heap_free(l); return 8; }
+  char *names=heap_alloc((u64)(n? n : 1)*260); if(!names){ heap_free(l); return 8; }        /* (copying adds files: the list may move) */
+  for(int i=0;i<n;i++){ const char *s=l[i]->name; for(const char *q=s;*q;q++) if(*q=='/') s=q+1; ksnprintf(names+i*260,260,"%s",s); }
+  for(int i=0;i<n && !r;i++){ char a[520], b[520]; ksnprintf(a,sizeof a,"%s\\%s",from,names+i*260); ksnprintf(b,sizeof b,"%s\\%s",to,names+i*260); r=tree_copy(a,b); }
+  heap_free(names); heap_free(l); return r;
+}
+static int file_op1(u32 op, const char *from, const char *to){
+  struct ramfile *f=fs_find(from); if(!f) return 2;
+  if(op==3) return f->isdir? (fs_remove_tree(from)? 5 : 0) : file2("DeleteFileA",from,0,0)? 0 : (int)last_error;
+  if(op==2) return tree_copy(from,to);
+  if(!f->isdir) return file2("MoveFileExA",from,to,op==1)? 0 : (int)last_error;
+  if(file2("MoveFileExA",from,to,0)) return 0;
+  int r=tree_copy(from,to); return r? r : fs_remove_tree(from)? 5 : 0;          /* the folder is there already: both become one */
+}
+static int file_op(u32 op, const char *from, const char *to, int each){         /* from: may end in a pattern (*.*). each: `to` is a name for every file, not a folder */
+  const char *b=from; int wild=0; for(const char *q=from;*q;q++) if(*q=='\\' || *q=='/') b=q+1; for(const char *q=b;*q;q++) if(*q=='*' || *q=='?') wild=1;
+  char t[520];
+  if(!wild){ if(op!=3 && op!=4 && !each && fs_isdir(to)){ ksnprintf(t,sizeof t,"%s\\%s",to,b); to=t; } return file_op1(op,from,to); }
+  u8 fd[320]; char *names=heap_alloc(1024*260); if(!names) return 8; int n=0, r=0; HANDLE h=((HANDLE (WINAPI*)(const char*,void*))K32("FindFirstFileA"))(from,fd);
+  if(h!=(HANDLE)-1){ do{ const char *s=(const char*)fd+44; if(strcmp(s,".") && strcmp(s,"..") && n<1024) ksnprintf(names+260*n++,260,"%s",s); } while(((BOOL (WINAPI*)(HANDLE,void*))K32("FindNextFileA"))(h,fd)); ((BOOL (WINAPI*)(HANDLE))K32("FindClose"))(h); }
+  if(op!=3 && n && !fs_isdir(to)) mkdirs(to);
+  for(int i=0;i<n && !r;i++){ char a[520]; ksnprintf(a,sizeof a,"%.*s%s",(int)(b-from),from,names+260*i); ksnprintf(t,sizeof t,"%s\\%s",to? to : "",names+260*i); r=file_op1(op,a,t); }
+  heap_free(names); return r;
+}
+static int WINAPI y_SHFileOperationW(u8 *o){                                 /* SHFILEOPSTRUCTW {hwnd, wFunc, pFrom, pTo, fFlags (16 bits), fAnyOperationsAborted, hNameMappings, title} */
+  u32 op=*(u32*)(o+8); const u16 *f=*(const u16**)(o+16), *t=*(const u16**)(o+24); u16 fl=*(u16*)(o+32); *(i32*)(o+36)=0; *(u64*)(o+40)=0;
+  if(op<1 || op>4 || !f || (op!=3 && !t)) return 87;
+  for(;*f;f+=wlen(f)+1){ char a[520], b[520]=""; w2a(f,a,520); if(op!=3) w2a(t,b,520); int r=file_op(op,a,b,(fl&1)!=0); if(r) return r; if((fl&1) && op!=3) t+=wlen(t)+1; }      /* FOF_MULTIDESTFILES */
+  return 0;
+}
+static int WINAPI y_SHFileOperationA(u8 *o){
+  u32 op=*(u32*)(o+8); const char *f=*(const char**)(o+16), *t=*(const char**)(o+24); u16 fl=*(u16*)(o+32); *(i32*)(o+36)=0; *(u64*)(o+40)=0;
+  if(op<1 || op>4 || !f || (op!=3 && !t)) return 87;
+  for(;*f;f+=strlen(f)+1){ int r=file_op(op,f,t,(fl&1)!=0); if(r) return r; if((fl&1) && op!=3) t+=strlen(t)+1; }
+  return 0;
+}
+/* SHBrowseForFolder: Willows' Save As window; the folder that is open in it when Save is pressed is the answer */
+static void *browse_folder(u64 owner, const char *title){
+  char file[260]="this folder"; u8 ofn[152]; memset(ofn,0,sizeof ofn); *(u32*)ofn=152; *(u64*)(ofn+8)=owner; *(char**)(ofn+48)=file; *(u32*)(ofn+56)=260; *(const char**)(ofn+80)="C:\\"; *(const char**)(ofn+88)= title && *title? title : "Choose a folder";
+  i32 (WINAPI *f)(u8*)=win32_resolve("comdlg32","GetSaveFileNameA"); if(!f || !f(ofn)) return 0;
+  char full[260]; ((DWORD (WINAPI*)(const char*,DWORD,char*,char**))K32("GetFullPathNameA"))(file,260,full,0);
+  if(!fs_isdir(full)){ int cut=-1; for(int i=0;full[i];i++) if(full[i]=='\\') cut=i; if(cut>=0) full[cut<3? 3 : cut]=0; }
+  void *(WINAPI *il)(const char*)=win32_resolve("shell32","ILCreateFromPathA"); return il(full);
+}
+static void *WINAPI y_SHBrowseForFolderW(u8 *b){ char t[128]=""; if(*(const u16**)(b+24)) w2a(*(const u16**)(b+24),t,128); return browse_folder(*(u64*)b,t); }      /* BROWSEINFO {owner, root, display name, title, flags, callback, its parameter, image} */
+static void *WINAPI y_SHBrowseForFolderA(u8 *b){ return browse_folder(*(u64*)b,*(const char**)(b+24)); }
+/* EnumDisplaySettings: the one screen mode there is (current, saved and number 0), 32 bits a pixel at 60 Hz */
+static BOOL dev_mode(u8 *dm, u32 mode, int wide){
+  if(!dm || (mode && mode<0xFFFFFFFE)) return 0; int s=wide? 64 : 32, m=wide? 168 : 104;                    /* (dmSpecVersion and dmBitsPerPel in DEVMODEW, DEVMODEA) */
+  memset(dm,0,(u64)(wide? 220 : 156)); *(u16*)(dm+s)=*(u16*)(dm+s+2)=0x401; *(u16*)(dm+s+4)=wide? 220 : 156; *(u32*)(dm+s+8)=0x5C0000;      /* DM_BITSPERPEL, PELSWIDTH, PELSHEIGHT, DISPLAYFREQUENCY */
+  *(u32*)(dm+m)=32; *(u32*)(dm+m+4)=gfx_w; *(u32*)(dm+m+8)=gfx_h; *(u32*)(dm+m+16)=60; return 1; }
+static BOOL WINAPI y_EnumDisplaySettingsW(const u16 *dev, u32 mode, u8 *dm){ (void)dev; return dev_mode(dm,mode,1); }
+static BOOL WINAPI y_EnumDisplaySettingsA(const char *dev, u32 mode, u8 *dm){ (void)dev; return dev_mode(dm,mode,0); }
+static BOOL WINAPI y_EnumDisplaySettingsExW(const u16 *dev, u32 mode, u8 *dm, u32 fl){ (void)dev;(void)fl; return dev_mode(dm,mode,1); }
+static BOOL WINAPI y_SetLayeredWindowAttributes(HANDLE h, u32 key, u8 alpha, u32 fl){ (void)h;(void)key;(void)alpha;(void)fl; return 1; }      /* (shown opaque) */
+static BOOL WINAPI y_IsUserAnAdmin(void){ return 1; }                                                /* one user, who may change everything */
+static BOOL WINAPI y_IsOS(DWORD what){ return what==1 || what==3 || what==7 || what==8 || what==18 || what==20 || (what==30 && cur->img.is32); }      /* NT, 4, 2000 or later, 2000 Professional, XP or later, Professional; OS_WOW6432 */
+/* Image lists: only counted, nothing that Willows draws takes pictures from one */
+struct imglist { u32 magic; int cx, cy, n; };
+static struct imglist *WINAPI y_ImageList_Create(int cx, int cy, u32 fl, int n, int grow){ (void)fl;(void)n;(void)grow; struct imglist *l=heap_alloc_prog(sizeof *l); if(l) *l=(struct imglist){0x4C494D49,cx,cy,0}; return l; }
+static int il_ok(const struct imglist *l){ return l && l->magic==0x4C494D49; }
+static BOOL WINAPI y_ImageList_Destroy(struct imglist *l){ if(!il_ok(l)) return 0; l->magic=0; heap_free(l); return 1; }
+static int il_add(struct imglist *l, u64 bmp){ if(!il_ok(l)) return -1; int bm[8]={0}; ((int (WINAPI*)(u64,int,void*))win32_resolve("gdi32","GetObjectA"))(bmp,32,bm); int k= l->cx>0? bm[1]/l->cx : 1, at=l->n; l->n+= k>0? k : 1; return at; }
+static int WINAPI y_ImageList_AddMasked(struct imglist *l, u64 bmp, u32 key){ (void)key; return il_add(l,bmp); }
+static int WINAPI y_ImageList_Add(struct imglist *l, u64 bmp, u64 mask){ (void)mask; return il_add(l,bmp); }
+static int WINAPI y_ImageList_ReplaceIcon(struct imglist *l, int i, u64 icon){ (void)icon; if(!il_ok(l)) return -1; return i<0? l->n++ : i; }
+static int WINAPI y_ImageList_GetImageCount(struct imglist *l){ return il_ok(l)? l->n : 0; }
+static u32 WINAPI y_ImageList_SetBkColor(struct imglist *l, u32 c){ (void)l;(void)c; return 0xFFFFFFFFu; }
 /* CommandLineToArgvW: the Microsoft rules for backslashes and quotes. The result is one LocalAlloc block (the caller LocalFree()s it). */
 static u16 **WINAPI y_CommandLineToArgvW(const u16 *cl, int *argc){
   if(!cl){ if(argc) *argc=0; return 0; }
@@ -578,6 +660,9 @@ const struct export y_exports[] = {
   YD("ole32",CoGetClassObject), YD("ole32",CoCreateInstanceEx), YD("ole32",CoFreeUnusedLibraries), YD("ole32",CoCreateGuid), YD("ole32",StringFromGUID2), YD("ole32",CLSIDFromString), {"ole32","IIDFromString",y_CLSIDFromString}, YD("ole32",StringFromCLSID), {"ole32","StringFromIID",y_StringFromCLSID},
   YD("oleaut32",SysAllocString), YD("oleaut32",SysAllocStringLen), YD("oleaut32",SysFreeString), YD("oleaut32",SysStringLen), YD("oleaut32",SysStringByteLen), YD("oleaut32",SysReAllocString), YD("oleaut32",VariantInit), YD("oleaut32",VariantClear),
   YD("shell32",SHCreateItemFromParsingName), YD("shell32",SHGetKnownFolderPath), YD("shell32",SHGetFolderPathW), YD("shell32",SHGetFolderPathA), YD("shell32",SHGetSpecialFolderPathW), YD("shell32",SHGetSpecialFolderPathA), YD("shell32",SHCreateDirectoryExW), YD("shell32",SHCreateDirectoryExA),
+  YD("shell32",SHFileOperationW), YD("shell32",SHFileOperationA), YD("shell32",SHBrowseForFolderW), YD("shell32",SHBrowseForFolderA), YD("shlwapi",IsOS), YD("shell32",IsUserAnAdmin),
+  YD("user32",EnumDisplaySettingsW), YD("user32",EnumDisplaySettingsA), YD("user32",EnumDisplaySettingsExW), YD("user32",SetLayeredWindowAttributes),
+  YD("comctl32",ImageList_Create), YD("comctl32",ImageList_Destroy), YD("comctl32",ImageList_AddMasked), YD("comctl32",ImageList_Add), YD("comctl32",ImageList_ReplaceIcon), YD("comctl32",ImageList_GetImageCount), YD("comctl32",ImageList_SetBkColor),
   YD("shell32",ShellExecuteW), YD("shell32",ShellExecuteExA), YD("shell32",ShellExecuteExW), YD("shell32",CommandLineToArgvW),
   YD("shlwapi",PathFileExistsA), YD("shlwapi",PathFileExistsW), YD("shlwapi",PathIsDirectoryA), YD("shlwapi",PathIsDirectoryW), YD("shlwapi",PathFindFileNameA), YD("shlwapi",PathFindFileNameW), YD("shlwapi",PathFindExtensionA), YD("shlwapi",PathFindExtensionW),
   YD("shlwapi",PathRemoveFileSpecA), YD("shlwapi",PathRemoveFileSpecW), YD("shlwapi",PathIsRelativeA), YD("shlwapi",PathIsRelativeW), YD("shlwapi",PathAppendA), YD("shlwapi",PathAppendW), YD("shlwapi",PathCombineA), YD("shlwapi",PathCombineW),

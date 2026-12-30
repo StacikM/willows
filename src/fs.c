@@ -6,7 +6,8 @@
    are made in memory and written to the boot disk soon after (see fs_sync).
    USB drives (vol.c) are folders called "D:", "E:" ... in the same table: "D:/Photos/a.jpg". They are read-only, and a folder's contents
    come into the table when somebody first looks into it. */
-#define MAXFILES 16384                                               /* files and folders (Python's embeddable zip alone is 30; LibreWolf with a profile 400+) */
+#define heap_alloc heap_alloc_kernel                                 /* programs get no pointers to anything here: not from a 32-bit program's small memory */
+#define MAXFILES 16384                                              /* files and folders (Python's embeddable zip alone is 30; LibreWolf with a profile 400+) */
 #define MAXOPEN 1024                                      /* file handles 0x5000.. (find handles start at 0x5800) */
 #define MAXTOMB 64
 #define SEEK_SET 0
@@ -172,7 +173,7 @@ static int fs_write(struct ramfile *f, u64 pos, const void *buf, u64 n){
   changed(f,pos<f->size? pos : f->size,pos+n);
   if(pos+n>f->cap){
     u64 need=pos+n, nc= need<(8u<<20)? need*2+64 : need+need/4+64;                 /* double small files, grow big ones by 25% (a 160 MB download must not need 400 MB) */
-    u8 *nd=heap_alloc(nc); if(!nd) return -1;
+    u8 *nd=heap_alloc(nc); if(!nd){ kdbg("  [fs!] %s cannot grow to %u KB: out of memory\n",f->name,(u32)(nc>>10)); return -1; }
     if(f->size) memcpy(nd,f->data,f->size);
     drop_data(f); f->data=nd; f->cap=nc; f->heapd=1;
   }
@@ -644,7 +645,8 @@ static struct kfile *alloc_open_any(struct ramfile *f, int w, int app){         
 static struct kfile *alloc_open(struct ramfile *f, int w, int app){ if(f->isdir) return NULL; if(w && f->vol){ win32_set_last_error(19); return NULL; }      /* ERROR_WRITE_PROTECT */return alloc_open_any(f,w,app); }
 /* A file deleted while open (SQLite deletes its journals this way) keeps working through the handles that are open, as on Windows:
    its data moves to a nameless entry outside the file table, freed when the last handle closes. The table slot is freed right away. */
-static int is_orphan(const struct ramfile *f){ return f<files || f>=files+MAXFILES; }
+static struct ramfile rootdir={.used=1,.isdir=1};                    /* C:\ itself has no entry in the table: programs open it to ask about the drive */
+static int is_orphan(const struct ramfile *f){ return f!=&rootdir && (f<files || f>=files+MAXFILES); }
 static int orphan_if_open(struct ramfile *f){
   int n=0; for(int i=0;i<MAXOPEN;i++) if(opens[i].used && opens[i].f==f) n++;
   if(!n) return 0;
@@ -814,12 +816,13 @@ int fs_handle_delete(u64 h){                                                  /*
 int fs_file_write_at(struct ramfile *f, u64 pos, const void *d, u64 n){ int r=fs_write(f,pos,d,n); if(!r){ f->persist=1; f->dirty=1; fs_gen++; } return r; }
 static u64 WINAPI k_CreateFileA(const char *name, u32 access, u32 share, void *sa, u32 disp, u32 fl, u64 tmpl){
   (void)share;(void)sa;(void)fl;(void)tmpl;
+  { const char *l=name; for(const char *p=name;*p;p++) if(*p=='\\' || *p=='/') l=p+1; int d= !stricmp(l,"nul")? H_NUL : !stricmp(l,"conout$")? H_CONOUT : !stricmp(l,"conin$")? H_CONIN : 0;      /* devices: in every folder, as "\\.\NUL" too */
+    if(d){ win32_set_last_error(0); return (u64)d; } }
   if(pipe_is_path(name)){ u64 ph=pipe_open_client(name); if(!ph) win32_set_last_error(2); return ph? ph : (u64)-1; }          /* \\\\.\\pipe\\name */
   { const char *p=name; if(p[0]=='\\' && p[1]=='\\' && (p[2]=='?' || p[2]=='.') && p[3]=='\\') p+=4; else if((p[0]=='/' || p[0]=='\\') && p[1] && p[2]==':') p++;      /* (/D:/x) */ if(p[0] && p[1]==':') p+=2;
     for(;*p;p++) if(*p==':'){ win32_set_last_error(123); return (u64)-1; } }   /* "file:stream" - no alternate data streams here, as on a FAT32 drive (ERROR_INVALID_NAME) */
-  vol_wait(name); struct ramfile *f=fs_find(name); int w=(access&0x40000000)!=0;
+  vol_wait(name); struct ramfile *f=fs_find(name); int w=(access&0x50000006)!=0, app=(access&0x50000006)==4;      /* GENERIC_WRITE, GENERIC_ALL, FILE_WRITE_DATA; FILE_APPEND_DATA alone: every write goes to the end (git's logs) */
   if((w || disp==1 || disp==2 || disp==5 || (disp==4 && !f)) && !(f && f->isdir) && read_only(name)) return (u64)-1;
-  static struct ramfile rootdir={.used=1,.isdir=1};                  /* C:\ itself has no entry in the table: programs open it to ask about the drive */
   if(!f && name[0]){ char c[FS_PATH]; fs_canon(name,c,sizeof c); if(!*c) f=&rootdir; }
   if(f && f->isdir){                                                 /* a directory: only with FILE_FLAG_BACKUP_SEMANTICS (to query it) */
     if(!(fl&0x02000000) || disp==1 || disp==2){ win32_set_last_error(5); return (u64)-1; }
@@ -836,12 +839,13 @@ static u64 WINAPI k_CreateFileA(const char *name, u32 access, u32 share, void *s
     default: win32_set_last_error(87); return (u64)-1;
   }
   if(!f){ win32_set_last_error(3); return (u64)-1; }
-  struct kfile *k=alloc_open(f,w,0); if(!k) return (u64)-1;
+  struct kfile *k=alloc_open(f,w,0); if(!k) return (u64)-1; k->append=app;
   win32_set_last_error(existed && (disp==2||disp==4)? 183 : 0);      /* ERROR_ALREADY_EXISTS still means success here */
   return H_FILE+(k-opens);
 }
 static u32 WINAPI k_GetFileSize(u64 h, u32 *hi){ if(!fs_is_handle(h)){ win32_set_last_error(6); return 0xFFFFFFFF; } u64 s=opens[h-H_FILE].f->isdir? 0 : opens[h-H_FILE].f->size; if(hi) *hi=(u32)(s>>32); return (u32)s; }
 static int seek64(u64 h, i64 off, u32 how, u64 *np){                                  /* FILE_BEGIN 0, FILE_CURRENT 1, FILE_END 2 */
+  h=std_target(h); if(h==H_NUL){ if(np) *np=0; return 1; }
   if(!fs_is_handle(h)){ win32_set_last_error(6); return 0; } struct kfile *k=&opens[h-H_FILE];
   i64 base= how==0? 0 : how==1? (i64)k->pos : how==2? (i64)k->f->size : -1; if(base<0){ win32_set_last_error(87); return 0; }
   i64 p=base+off; if(p<0){ win32_set_last_error(131); return 0; }                       /* ERROR_NEGATIVE_SEEK */
@@ -852,10 +856,11 @@ static u32 WINAPI k_SetFilePointer(u64 h, i32 lo, i32 *hi, u32 how){
   if(!seek64(h,off,how,&np)) return 0xFFFFFFFF; if(hi) *hi=(i32)(np>>32); return (u32)np;
 }
 static int WINAPI k_SetFilePointerEx(u64 h, i64 off, u64 *np, u32 how){ return seek64(h,off,how,np); }
-static int WINAPI k_GetFileSizeEx(u64 h, u64 *sz){ if(!fs_is_handle(h)){ win32_set_last_error(6); return 0; } *sz=opens[h-H_FILE].f->isdir? 0 : opens[h-H_FILE].f->size; return 1; }
+static int WINAPI k_GetFileSizeEx(u64 h, u64 *sz){ h=std_target(h); if(!fs_is_handle(h)){ win32_set_last_error(6); return 0; } *sz=opens[h-H_FILE].f->isdir? 0 : opens[h-H_FILE].f->size; return 1; }
 static u32 WINAPI k_GetFileAttributesA(const char *p){
   vol_wait(p); char c[FS_PATH]; fs_canon(p,c,sizeof c); if(!*c) return 0x10;
-  struct ramfile *f=find_canon(c); if(!f){ win32_set_last_error(2); return 0xFFFFFFFF; } return f->isdir? 0x10 : f->vol? 0x01 : 0x80;
+  struct ramfile *f=find_canon(c); if(!f && !stricmp(c,"Willows/System32/cmd.exe")) return 0x20;      /* (%COMSPEC%: CreateProcess has the Terminal stand in for it, but programs look first) */
+  if(!f){ win32_set_last_error(2); return 0xFFFFFFFF; } return f->isdir? 0x10 : f->vol? 0x01 : 0x80;
 }
 static int WINAPI k_DeleteFileA(const char *p){ if(read_only(p)) return 0; struct ramfile *f=fs_find(p); if(!f){ win32_set_last_error(2); return 0; } if(f->isdir){ win32_set_last_error(5); return 0; } return fs_remove(p)==0; }
 static void WINAPI k_WillowsFsBatch(int on){            /* Willows extension: 1 = postpone disk saves, 0 = save once now */
@@ -884,6 +889,27 @@ static int find_fill(int h, u8 *fd){
   *(u32*)fd= f->isdir? 0x10 : f->vol? 0x01 : 0x80; *(u32*)(fd+28)=(u32)(f->size>>32); *(u32*)(fd+32)=(u32)f->size;
   u64 t=fs_mtime(f); memcpy(fd+4,&t,8); memcpy(fd+12,&t,8); memcpy(fd+20,&t,8);       /* creation, access, write time */
   const char *lf=fs_leaf(f); unsigned n=0; while(lf[n] && n<259){ fd[44+n]=lf[n]; n++; } fd[44+n]=0; return 1;
+}
+/* NtQueryDirectoryFile: many names at once from an open folder (Git reads its folders this way). The handle's position counts the names given out. */
+static u32 WINAPI n_NtQueryDirectoryFile(u64 h, u64 ev, void *apc, void *actx, u64 *iosb, u8 *buf, u32 len, u32 cls, int single, const u16 *mask, int restart){
+  (void)ev;(void)apc;(void)actx; int at= cls==1? 64 : cls==2? 68 : cls==3? 94 : cls==12? 12 : cls==37? 104 : cls==38? 80 : 0;      /* where the name is */
+  if(!at) return 0xC0000003; if(!fs_is_handle(h)) return 0xC0000008; struct kfile *k=&opens[h-H_FILE]; if(!k->f->isdir) return 0xC000000D;
+  char leaf[260]="*"; if(mask && mask[0] && *(const u16*const*)(mask+4)){ const u16 *m=*(const u16*const*)(mask+4); int n=mask[0]/2; if(n>259) n=259; for(int i=0;i<n;i++) leaf[i]=(char)m[i]; leaf[n]=0; if(!strcmp(leaf,"*.*")) leaf[1]=0; }
+  char dir[FS_PATH+2]; ksnprintf(dir,sizeof dir,"%s%s",k->f->name[0] && k->f->name[1]==':'? "" : "/",k->f->name); if(restart) k->pos=0;
+  vol_wait(dir); struct ramfile **all=heap_alloc(MAXFILES*sizeof *all); if(!all) return 0xC0000017;
+  int cnt=fs_list(dir,all,MAXFILES), dots= k->f->name[0]? 2 : 0; u32 o=0, last=0, r=0; int got=0;
+  for(;k->pos<(u64)(cnt+dots);k->pos++){
+    struct ramfile *f= k->pos<(u64)dots? k->f : all[k->pos-(u64)dots]; const char *nm= k->pos<(u64)dots? (k->pos? ".." : ".") : fs_leaf(f); if(!glob_ci(leaf,nm)) continue;
+    u32 n=(u32)strlen(nm), start= got? (o+7)&~7u : 0; if(start+(u32)at+2*n>len){ if(!got) r=0x80000005; break; }              /* STATUS_BUFFER_OVERFLOW: not even one fits */
+    u8 *e=buf+start; memset(e,0,(u64)at); if(got) *(u32*)(buf+last)=start-last;
+    if(cls==12) *(u32*)(e+8)=2*n;
+    else { u64 t=fs_mtime(f), sz= f->isdir? 0 : f->size; for(int i=8;i<40;i+=8) *(u64*)(e+i)=t; *(u64*)(e+40)=sz; *(u64*)(e+48)=(sz+4095)&~4095ull; *(u32*)(e+56)= f->isdir? 0x10 : f->vol? 0x21 : 0x20; *(u32*)(e+60)=2*n;
+      if(cls>=37) *(u64*)(e+at-8)=(u64)(f-files)+1; }
+    for(u32 i=0;i<n;i++) *(u16*)(e+at+2*i)=(u8)nm[i];
+    last=start; o=start+(u32)at+2*n; got++; if(single){ k->pos++; break; }
+  }
+  heap_free(all); if(!got && !r) r=0x80000006;                                 /* STATUS_NO_MORE_FILES */
+  if(iosb){ iosb[0]=r; iosb[1]=o; } return r;
 }
 static u64 WINAPI k_FindFirstFileA(const char *pat, u8 *fd){
   vol_wait(pat);
@@ -956,6 +982,7 @@ const struct export fs_exports[]={
   {"kernel32","SetFilePointerEx",k_SetFilePointerEx}, {"kernel32","GetFileSizeEx",k_GetFileSizeEx},
   {"kernel32","GetFileAttributesA",k_GetFileAttributesA}, {"kernel32","DeleteFileA",k_DeleteFileA},
   {"kernel32","WillowsFsBatch",k_WillowsFsBatch}, {"kernel32","CreateDirectoryA",k_CreateDirectoryA}, {"kernel32","RemoveDirectoryA",k_RemoveDirectoryA},
+  {"ntdll","NtQueryDirectoryFile",n_NtQueryDirectoryFile}, {"ntdll","ZwQueryDirectoryFile",n_NtQueryDirectoryFile},
   {"kernel32","FindFirstFileA",k_FindFirstFileA}, {"kernel32","FindNextFileA",k_FindNextFileA}, {"kernel32","FindClose",k_FindClose},
   {"kernel32","CopyFileA",k_CopyFileA}, {"kernel32","MoveFileA",k_MoveFileA}, {"kernel32","MoveFileExA",k_MoveFileExA},
   {"kernel32","GetCurrentDirectoryA",k_GetCurrentDirectoryA}, {"kernel32","SetCurrentDirectoryA",k_SetCurrentDirectoryA},

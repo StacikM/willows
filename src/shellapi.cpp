@@ -163,6 +163,7 @@ i32 COMCALL sh_PathFromIDListA(const u8 *p, char *out){ const u16 *s=pidl_path(p
 HRESULT COMCALL sh_SpecialFolderLocation(u64, i32 csidl, u8 **out){
   if(!out) return E_POINTER; *out=nullptr; char t[260]; HRESULT r=((HRESULT (COMCALL *)(u64,i32,u64,u32,char*))win32_resolve("shell32","SHGetFolderPathA"))(0,csidl,0,0,t); if(r) return r;
   *out=pidl_of(t); return *out? S_OK : E_OUTOFMEMORY; }
+u8 *COMCALL sh_CloneSpecialIDList(u64, i32 csidl, i32){ u8 *p; return sh_SpecialFolderLocation(0,csidl,&p)? nullptr : p; }      /* ordinal 89 (NSIS) */
 HRESULT COMCALL sh_FolderLocation(u64, i32 csidl, u64, u32, u8 **out){ return sh_SpecialFolderLocation(0,csidl,out); }
 u8 *COMCALL sh_ILCreateFromPathW(const u16 *s){ return s? pidl_of(s) : nullptr; }
 u8 *COMCALL sh_ILCreateFromPathA(const char *s){ return s? pidl_of(s) : nullptr; }
@@ -180,7 +181,7 @@ const kexport shellapi_exports[] = {
   {"shell32","SetCurrentProcessExplicitAppUserModelID",(void*)sh_SetAppId}, {"shell32","GetCurrentProcessExplicitAppUserModelID",(void*)sh_GetAppId},
   {"shell32","SHChangeNotify",(void*)sh_ChangeNotify}, {"shell32","SHAddToRecentDocs",(void*)sh_AddToRecentDocs}, {"shell32","SHGetPropertyStoreForWindow",(void*)sh_StoreForWindow},
   {"shell32","SHGetPathFromIDListW",(void*)sh_PathFromIDListW}, {"shell32","SHGetPathFromIDListA",(void*)sh_PathFromIDListA}, {"shell32","SHGetPathFromIDList",(void*)sh_PathFromIDListA},
-  {"shell32","SHGetSpecialFolderLocation",(void*)sh_SpecialFolderLocation}, {"shell32","SHGetFolderLocation",(void*)sh_FolderLocation},
+  {"shell32","SHGetSpecialFolderLocation",(void*)sh_SpecialFolderLocation}, {"shell32","SHGetFolderLocation",(void*)sh_FolderLocation}, {"shell32","SHCloneSpecialIDList",(void*)sh_CloneSpecialIDList},
   {"shell32","ILCreateFromPathW",(void*)sh_ILCreateFromPathW}, {"shell32","ILCreateFromPathA",(void*)sh_ILCreateFromPathA}, {"shell32","ILFree",(void*)sh_ILFree},
 };
 const unsigned shellapi_nexports = sizeof shellapi_exports / sizeof *shellapi_exports;

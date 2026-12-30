@@ -218,7 +218,13 @@ void seh_proc_exit(int pid){
 static void *WINAPI s_SetUnhandledExceptionFilter(void *f){ int p=cur->pid; if(p<0 || p>=MAXFILTER) return 0; void *o=top_filter[p]; top_filter[p]=f; return o; }
 static i32 WINAPI s_UnhandledExceptionFilter(void *ptrs){
   int p=cur->pid; i32 (WINAPI *f)(void *)= (p>=0 && p<MAXFILTER)? (i32 (WINAPI *)(void *))top_filter[p] : 0;
-  return f? PROG(f,f(ptrs)) : 0;                                                       /* EXCEPTION_CONTINUE_SEARCH: no filter */
+  if(f && ptrs){                                                                        /* the program's own crash handler takes it (Firefox's): say what happened, it may end without a word */
+    struct rec *r=*(struct rec **)ptrs; u8 *ctx=((u8 **)ptrs)[1]; char nm[64]; if(!dll_addr_name(REG(ctx,16),nm,sizeof nm)) ksnprintf(nm,sizeof nm,"%p",(void *)REG(ctx,16));
+    kdbg("  [crash] %s: exception 0x%x at %s",cur->name,r->code,nm); for(u32 i=0;i<r->n && i<4;i++) kdbg(" %p",(void *)r->info[i]);
+    kdbg("\n    stack:"); u64 top= cur_teb? cur_teb[1] : 0, *sp=(u64 *)REG(ctx,4); int shown=0;
+    for(int i=0;i<2000 && shown<24 && (u64)(sp+i)<top;i++){ if(dll_addr_name(sp[i],nm,sizeof nm)){ kdbg(" %s",nm); shown++; } else if(IN_KERNEL(sp[i])){ kdbg(" k%x",(u32)sp[i]); shown++; } } kdbg("\n");
+    const char **why=dll_find_export(cur->pid,"gMozCrashReason"); if(why && *why) kdbg("    crash reason: %s\n",*why); }
+  return f? PROG(f,f(ptrs)) : 0;                                                     /* EXCEPTION_CONTINUE_SEARCH: no filter */
 }
 /* 1 = handled: continue from ctx (which the handlers may have changed). 0 = nobody took it. */
 int seh_dispatch(struct rec *r, u8 *ctx){

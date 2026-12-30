@@ -36,7 +36,7 @@ typedef u64 HANDLE;
 #define MAXW 512
 enum { K_APP, K_EDIT, K_BUTTON, K_STATIC, K_CONSOLE, K_SURFACE, K_CTRL, K_DIALOG };
 typedef short i16;
-enum { CT_PUSH = 1, CT_CHECK, CT_RADIO, CT_GROUP, CT_STATIC, CT_EDIT, CT_LIST, CT_COMBO, CT_TREE, CT_LINE };
+enum { CT_PUSH = 1, CT_CHECK, CT_RADIO, CT_GROUP, CT_STATIC, CT_EDIT, CT_LIST, CT_COMBO, CT_TREE, CT_LINE, CT_PROG };
 
 #define WM_MOUSEWHEEL 0x20A
 #define DCBASE 0x4000
@@ -62,6 +62,7 @@ static void cell_char(int x,int y,char c,u32 fg){                          /* on
 struct wnd {
   u8 used, visible, kind, owner, minimized, maximized; i32 rx, ry, rw, rh; i32 pw, ph; u64 parent; u32 style, exstyle; i32 x, y, w, h; u64 proc, userdata, id, extra[8];
   char cls[24]; char *text; u32 tlen, tcap;
+  u64 dlgproc, popup;                                             /* a dialog's procedure; the open list of a combo box (userdata is the program's) */
   u32 caret, top_line, left_col; u8 pressed, paint_pending, mm_pending; u32 *pix; i32 stride;
   void *ext; u8 ctype, disabled, sized; i32 check; u32 seq;
   u32 tid;                                                        /* the thread that created it: its messages go to that thread's loop */
@@ -203,8 +204,12 @@ static void post_wheel(u64 h, int d, i64 lp){
   post(h,WM_MOUSEWHEEL,((u64)(u16)(short)d<<16)|(mouse_buttons&1),lp);
 }
 
+static u64 top_of(u64 h){ struct wnd *w; while((w=get(h)) && (w->style&WS_CHILD) && get(w->parent)) h=w->parent; return get(h)? h : 0; }
 static void set_focus(u64 h){
   if(h==g_focus) return;
+  { u64 a=top_of(g_focus), b=top_of(h); int pa=a? get(a)->owner : -1, pb=b? get(b)->owner : -1;      /* another top-level window becomes the active one: told before the focus moves, as on
+                                                                       Windows. Firefox keeps the buttons of a window it was never told is active disabled ("Save File") */
+    if(a!=b){ if(a) post(a,0x06,0,(i64)b); if(pa!=pb){ if(a) post(a,0x1C,0,0); if(b) post(b,0x1C,1,0); } if(b) post(b,0x06,1,(i64)a); } }      /* WM_ACTIVATE, WM_ACTIVATEAPP */
   if(wm_trace()){ struct wnd *w=get(h); kdbg("  [wm] focus -> %p (%s, visible %d, pid %d) from %p\n",(void*)h,w? w->cls : "-",w? w->visible : 0,w? w->owner : -1,CALLER()); }
   u64 old=g_focus; g_focus=h; dirty=1; if(h) desktop_defocus();
   if(get(old)) post(old,WM_KILLFOCUS,h,0);
@@ -474,10 +479,12 @@ static i32 WINAPI w_IsWindow(u64 h){ return get(h)!=0; }
 static i32 WINAPI w_SetWindowTextA(u64 h, const char *s){ return get(h)? (i32)send(h,WM_SETTEXT,0,(i64)s) : 0; }
 static i32 WINAPI w_GetWindowTextA(u64 h, char *b, i32 n){ return get(h)? (i32)send(h,WM_GETTEXT,n,(i64)b) : 0; }
 static i32 WINAPI w_GetWindowTextLengthA(u64 h){ return get(h)? (i32)send(h,WM_GETTEXTLENGTH,0,0) : 0; }
+int wm_is_dialog(u64 h){ struct wnd *w=get(h); return w && w->kind==K_DIALOG; }      /* (wow.c: the dialog procedure has another number for 32-bit programs) */
 static i64 WINAPI w_GetWindowLongPtrA(u64 h, i32 i){
   struct wnd *w=get(h); if(!w) return 0;
   switch(i){ case -4: return w->proc; case -21: return w->userdata; case -16: return w->style; case -20: return w->exstyle; case -12: return w->id;
              case -6: return procs[w->owner].imagebase; case -8: return w->parent; }                  /* GWLP_HINSTANCE, GWLP_HWNDPARENT */
+  if(i==8 && w->kind==K_DIALOG) return (i64)w->dlgproc;                                             /* DWLP_DLGPROC */
   if(i>=0 && i+8<=64) return *(i64*)((u8*)w->extra+i);                                             /* cbWndExtra bytes (64 at most) */
   if(i>=0 && i+4<=64) return *(i32*)((u8*)w->extra+i);
   win32_set_last_error(1413); return 0;                                                            /* ERROR_INVALID_INDEX */
@@ -486,7 +493,7 @@ static i64 WINAPI w_SetWindowLongPtrA(u64 h, i32 i, i64 v){
   struct wnd *w=get(h); if(!w) return 0; i64 old=w_GetWindowLongPtrA(h,i);
   switch(i){ case -4: w->proc=v; break; case -21: w->userdata=v; break; case -16: w->style=(u32)v; break; case -20: w->exstyle=(u32)v; break; case -12: w->id=v; break;
              case -8: w->parent=(u64)v; break;
-             default: if(i>=0 && i+8<=64) *(i64*)((u8*)w->extra+i)=v; else if(i>=0 && i+4<=64) *(i32*)((u8*)w->extra+i)=(i32)v; }
+             default: if(i==8 && w->kind==K_DIALOG) w->dlgproc=(u64)v; else if(i>=0 && i+8<=64) *(i64*)((u8*)w->extra+i)=v; else if(i>=0 && i+4<=64) *(i32*)((u8*)w->extra+i)=(i32)v; }
   dirty=1; return old;
 }
 static i32 WINAPI w_GetWindowLongA(u64 h, i32 i){                                  /* the 32-bit versions read 4 bytes of the extra area */
@@ -772,7 +779,10 @@ static void draw_wnd(struct wnd *w, int ox, int oy){
   }
 }
 static void draw_children(u64 parent, int cx, int cy){
+  struct wnd *p=get(parent); int cw=0, ch=0; if(p) client_size(p,&cw,&ch);
+  u64 was=gfx_limit(p? cx+cw : 1<<20,p? cy+ch : 1<<20);
   for(int i=0;i<MAXW;i++) if(W[i].used && W[i].parent==parent){ struct wnd *c=&W[i]; draw_wnd(c,cx+c->x,cy+c->y); }
+  gfx_unlimit(was);
 }
 
 /* ---- taskbar + Start menu ---- */
@@ -1142,7 +1152,7 @@ u64 wm_get_dc(u64 hwnd){
 }
 static struct wnd *dc_target(u64 dc){
   if(dc>=DCBASE && dc<DCBASE+MAXW){ struct wnd *w=&W[dc-DCBASE]; return (w->used&&w->pix)? w : 0; }
-  for(int i=0;i<MAXW;i++) if(W[i].used && W[i].kind==K_APP && W[i].owner==cur->pid) return 0;   /* drawing on the screen DC by a program with windows: nothing to show (Windows paints the desktop, briefly) */
+  for(int i=0;i<MAXW;i++) if(W[i].used && (W[i].kind==K_APP || W[i].kind==K_DIALOG) && W[i].owner==cur->pid) return 0;  /* drawing on the screen DC by a program with windows: nothing to show (Windows paints the desktop, briefly) */
   return surface();
 }
 int dc_clip(u64 dc, int *r);                                          /* gdi.inc: the DC's clip rectangle, if one is set */

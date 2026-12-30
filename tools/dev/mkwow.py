@@ -17,7 +17,7 @@ sys/stat sys/utime mbstring userenv wincrypt sddl aclapi float fenv inttypes sys
 # name: signature, as in the output: "s" (stdcall) or "c" (cdecl), what it returns, then the parameters (see KINDS)
 EXTRA = {
     "GetEnvironmentStringsA": "sN", "RtlGetVersion": "sIN", "RtlGetNtVersionNumbers": "svNNN", "RtlUnicodeToUTF8N": "sINININ", "RtlUTF8ToUnicodeN": "sINININ",
-    "ProcessPrng": "sINN", "InetNtopA": "sNINNN", "InetPtonA": "sIINN", "IcmpCreateFile": "sN", "IcmpCloseHandle": "sIN", "SHGetPathFromIDList": "sINN",
+    "ProcessPrng": "sINN", "InetNtopA": "sNINNN", "InetPtonA": "sIINN", "IcmpCreateFile": "sN", "IcmpCloseHandle": "sIN", "SHGetPathFromIDList": "sINN", "SHCloneSpecialIDList": "sNNII",
     "NtClose": "sIN", "ZwClose": "sIN", "NtYieldExecution": "sI", "NtDelayExecution": "sIIN", "ZwDelayExecution": "sIIN", "GetUserNameExW": "sIINN",
     "RoInitialize": "sII", "RoUninitialize": "sv", "BrandingFormatString": "sNN", "IsThreadDesktopComposited": "sI", "PlaySound": "sINNI",
     "InterlockedIncrement": "sIN", "InterlockedDecrement": "sIN", "InterlockedExchange": "sINI", "InterlockedExchangeAdd": "sINI", "InterlockedCompareExchange": "sINII",

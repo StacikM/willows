@@ -215,7 +215,7 @@ void proc_main(void){
 }
 static void release_pipes(struct proc *p){                 /* the child's copies of its redirected stdin/stdout go away with it: readers then see end-of-file */
   fs_proc_exit(p->pid);                                            /* a big file it was reading in */
-  p->out_h=p->in_h=0;
+  { void std_proc_exit(struct proc *p); std_proc_exit(p); }
   pipe_proc_exit(p->pid);                                          /* pending pipe reads go (their buffers are gone), then every pipe end it held */
   { void ws_proc_exit(int pid); ws_proc_exit(p->pid); }            /* and its sockets */
   for(int k=0;k<p->ninh;k++){ u64 h=p->inh[k]; if(map_is_handle(h)) map_close(h); }   /* inherited mappings (objects: kobj_proc_exit) */
@@ -235,7 +235,7 @@ void proc_exit(int code){
   int detach=!p->exiting && !p->crashed; p->exiting=1;            /* DllMain(DETACH) runs once, and not after a crash (as on Windows) */
   if(detach) dll_exit(p->pid); else dll_cleanup(p->pid);
   vmem_cleanup(p->pid);
-  heap_free_process(p->pid);                          /* its HeapAlloc / malloc memory it never freed */
+  heap_free_process(p->pid); pe_proc_exit(p->pid);    /* its HeapAlloc / malloc memory it never freed */
   kobj_proc_exit(p->pid);                             /* and the events, mutexes, threads ... it still had handles to */
   { extern void veh_proc_exit(int); veh_proc_exit(p->pid); seh_proc_exit(p->pid); }   /* its exception handlers, function tables and filter */
   pe_unload(p->img.base); if(p->cr3){ p->cr3=0; mm_space_use(0); mm_space_free(p->pid); }
@@ -252,7 +252,7 @@ void proc_kill(int pid){                             /* close button on a window
   if(!p->used || p->killer!=-1) return;                                   /* (it ended by itself meanwhile) */
   release_pipes(p);
   con_quiet++; kprintf("\n< %s closed\n",p->name); con_quiet--;
-  wm_cleanup(pid); p->used=0; thread_kill_all(pid); dll_cleanup(pid); vmem_cleanup(pid); heap_free_process(pid); kobj_proc_exit(pid); { extern void veh_proc_exit(int); veh_proc_exit(pid); seh_proc_exit(pid); } pe_unload(p->img.base); if(p->cr3){ p->cr3=0; mm_space_free(pid); }
+  wm_cleanup(pid); p->used=0; thread_kill_all(pid); dll_cleanup(pid); vmem_cleanup(pid); heap_free_process(pid); pe_proc_exit(pid); kobj_proc_exit(pid); { extern void veh_proc_exit(int); veh_proc_exit(pid); seh_proc_exit(pid); } pe_unload(p->img.base); if(p->cr3){ p->cr3=0; mm_space_free(pid); }
 }
 
 static int name_matches(const char *app, const char *want){             /* "notepad" matches "notepad.exe" */

@@ -120,7 +120,30 @@ static void *trace_stub(const char *dll, const char *fn, void *target){
   p[k++]=0x41; p[k++]=0xFF; p[k++]=0xE3;                              /* jmp r11 */
   return p;
 }
-void *pe_trace_wrap(const char *dll, const char *fn, void *target){ return (target && trace_wanted())? trace_stub(dll,fn,target) : gate_for(target,fn); }   /* GetProcAddress results; imports without the trace */
+/* ---- a process's own way into the kernel's functions ----
+   Programs patch the start of Windows functions for themselves (Firefox's DLL interceptor: a jump to its own version). On Windows each
+   process has its own copy of the DLLs, so nobody else notices. Here every process gets its own "jmp [rip]; address" for each function it
+   uses. When they shared the function itself, a patch stayed behind after its process had ended, and the next caller jumped into memory
+   that was gone (LibreWolf crashed on opening a downloaded program: VariantClear). They lie in the process's heap and go with it. */
+int pe_owner;
+static struct own { void **fn; u8 **stub; u32 cap, n; u8 *room; u32 left; } own[MAXPROC];
+void pe_proc_exit(int pid){ if(pid>0 && pid<MAXPROC) memset(&own[pid],0,sizeof own[pid]); }        /* (after heap_free_process) */
+static u32 own_slot(const struct own *o, void *fn){ u32 h=(u32)((u64)fn*2654435761u>>9)&(o->cap-1); while(o->fn[h] && o->fn[h]!=fn) h=(h+1)&(o->cap-1); return h; }
+static void *own_stub(void *fn){
+  int pid= pe_owner? pe_owner : cur? cur->pid : 0; if(pid<=0 || pid>=MAXPROC) return fn; struct own *o=&own[pid];
+  if(o->n*2>=o->cap){                                                    /* a bigger table; the stubs stay where they are */
+    struct own b=*o; b.cap= o->cap? o->cap*2 : 1024; b.fn=heap_alloc_for(pid,(u64)b.cap*8); b.stub=heap_alloc_for(pid,(u64)b.cap*8); if(!b.fn || !b.stub) return fn;
+    memset(b.fn,0,(u64)b.cap*8); for(u32 i=0;i<o->cap;i++) if(o->fn[i]){ u32 h=own_slot(&b,o->fn[i]); b.fn[h]=o->fn[i]; b.stub[h]=o->stub[i]; }
+    heap_free(o->fn); heap_free(o->stub); *o=b; }
+  u32 h=own_slot(o,fn); if(o->fn[h]) return o->stub[h];
+  if(!o->left){ o->room=heap_alloc_for64(pid,8192); if(!o->room) return fn; o->left=8192/16; }
+  u8 *s=o->room; o->room+=16; o->left--; o->n++;
+  s[0]=0xFF; s[1]=0x25; *(u32*)(s+2)=0; *(u64*)(s+6)=(u64)fn; s[14]=s[15]=0xCC;
+  o->fn[h]=fn; o->stub[h]=s; return s;
+}
+/* what a program gets for an import or from GetProcAddress. soft: a stand-in for a function Willows lacks */
+void *pe_for_prog(const char *fn, void *target, int soft){ void *g=gate_for(target,fn); return soft || IN_KERNEL(target)? own_stub(g) : g; }      /* (others are variables, or functions of the program's DLLs) */
+void *pe_trace_wrap(const char *dll, const char *fn, void *target, int soft){ return (target && trace_wanted())? trace_stub(dll,fn,target) : pe_for_prog(fn,target,soft); }   /* GetProcAddress results; imports without the trace */
 static void *soft_stub_for(const char *dll, const char *fn){       /* imports by ordinal are named "dll!#n" so the log says which DLL */
   void *s;
   if(fn[0]!='#') s=pe_make_soft_stub(fn);
@@ -129,7 +152,7 @@ static void *soft_stub_for(const char *dll, const char *fn){       /* imports by
 }
 #define MAXMAPPED 2048
 struct share;
-static struct { u64 base, span; struct share *sh; } mapped[MAXMAPPED]; static int nmapped; int pe_owner; static u64 next_va=0x200000000ull;
+static struct { u64 base, span; struct share *sh; } mapped[MAXMAPPED]; static int nmapped; static u64 next_va=0x200000000ull;
 static void add_mapped(u64 base, u64 span, struct share *sh){ if(nmapped<MAXMAPPED){ mapped[nmapped].base=base; mapped[nmapped].span=span; mapped[nmapped].sh=sh; nmapped++; } }
 /* ---- pages shared between copies of the same DLL or program ----
    Every process loads its own copy of each image (one address space: two copies cannot be at the same address). But most of an image
@@ -269,9 +292,9 @@ int pe_load_ex(const void *file, u64 size, struct pe_image *out, int isdll){
         const char *fn; char ord[12];
         if(*lk>>63){ u32 v=*lk&0xFFFF; int n=0; ord[n++]='#'; char t[6]; int k=0; do{t[k++]='0'+v%10;v/=10;}while(v); while(k) ord[n++]=t[--k]; ord[n]=0; fn=ord; }
         else fn=(char*)img+(*lk&0x7FFFFFFF)+2;
-        void *a=bind_import(dll,fn);
+        void *a=bind_import(dll,fn); int soft=!a;
         if(!a){ static int nmiss; if(++nmiss<=6) kdbg("  [import] %s!%s  -> not available (returns failure)\n",dll,fn); a=soft_stub_for(dll,fn); }
-        if(a) a= tr? trace_stub(dll,fn,a) : gate_for(a,fn);
+        if(a) a= tr? trace_stub(dll,fn,a) : pe_for_prog(fn,a,soft);
         *iat=(u64)a;
       }
     }
@@ -284,7 +307,7 @@ int pe_load_ex(const void *file, u64 size, struct pe_image *out, int isdll){
         const char *fn; char ord[12];
         if(*lk>>63){ u32 v=*lk&0xFFFF; int n=0; ord[n++]='#'; char t[6]; int k=0; do{t[k++]='0'+v%10;v/=10;}while(v); while(k) ord[n++]=t[--k]; ord[n]=0; fn=ord; }
         else fn=(char*)img+(*lk&0x7FFFFFFF)+2;
-        void *a=bind_import(dll,fn); if(!a) a=soft_stub_for(dll,fn); if(a) a= tr? trace_stub(dll,fn,a) : gate_for(a,fn);
+        void *a=bind_import(dll,fn); int soft=!a; if(!a) a=soft_stub_for(dll,fn); if(a) a= tr? trace_stub(dll,fn,a) : pe_for_prog(fn,a,soft);
         *iat=(u64)a;
       }
     }

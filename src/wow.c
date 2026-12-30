@@ -364,8 +364,9 @@ static u32 WINAPI o_NtQueryInformationProcess(u64 h, u32 cls, u32 *o, u32 n, u32
 }
 /* user32, gdi32 */
 static u64 longs(const char *fn, u64 h, i32 i, i64 v, int set){ return set? ((u64 (WINAPI*)(u64,i32,i64))R("user32",fn))(h,i,v) : ((u64 (WINAPI*)(u64,i32))R("user32",fn))(h,i); }
-static u32 WINAPI o_GetWindowLongA(u64 h, i32 i){ return i==-4? fn_to32(longs("GetWindowLongPtrA",h,i,0,0)) : (u32)longs("GetWindowLongA",h,i,0,0); }
-static u32 WINAPI o_SetWindowLongA(u64 h, i32 i, i32 v){ return i==-4? fn_to32(longs("SetWindowLongPtrA",h,i,(i64)cb_stub((u32)v,CB_WNDPROC),1)) : (u32)longs(i<0? "SetWindowLongPtrA" : "SetWindowLongA",h,i,v,1); }
+int wm_is_dialog(u64 h);                                                 /* DWLP_DLGPROC: 4 for a 32-bit program, 8 for the kernel */
+static u32 WINAPI o_GetWindowLongA(u64 h, i32 i){ if(i==4 && wm_is_dialog(h)) return fn_to32(longs("GetWindowLongPtrA",h,8,0,0)); return i==-4? fn_to32(longs("GetWindowLongPtrA",h,i,0,0)) : (u32)longs("GetWindowLongA",h,i,0,0); }
+static u32 WINAPI o_SetWindowLongA(u64 h, i32 i, i32 v){ if(i==4 && wm_is_dialog(h)) return fn_to32(longs("SetWindowLongPtrA",h,8,(i64)cb_stub((u32)v,CB_WNDPROC),1)); return i==-4? fn_to32(longs("SetWindowLongPtrA",h,i,(i64)cb_stub((u32)v,CB_WNDPROC),1)) : (u32)longs(i<0? "SetWindowLongPtrA" : "SetWindowLongA",h,i,v,1); }
 static u32 WINAPI o_GetClassLongA(u64 h, i32 i){ u64 v=longs("GetClassLongPtrA",h,i,0,0); return i==-24? fn_to32(v) : (u32)v; }
 static u32 WINAPI o_SetClassLongA(u64 h, i32 i, i32 v){ u64 o=longs("SetClassLongPtrA",h,i,i==-24? (i64)cb_stub((u32)v,CB_WNDPROC) : v,1); return i==-24? fn_to32(o) : (u32)o; }
 static i32 get_object(const char *fn, u64 h, i32 n, u8 *o){

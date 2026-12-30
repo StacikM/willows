@@ -43,6 +43,15 @@ static const u32 *icon_at(struct icon *c,int sz){                            /* 
 }
 static const u32 *icon_ready(u64 h,int sz){ struct icon *c=icon_get(h); return c? icon_at(c,sz) : 0; }
 
+/* the picture of a STATIC control (STM_SETIMAGE): an icon or a bitmap */
+static void static_image(struct wnd *w,int x,int y){
+  struct gobj *o=go_get(w->extra[0]); if(o && o->type==GT_BITMAP && o->pix){ if(o->dib) dib_sync(o); gfx_blit_stride(x,y,o->w<w->w? o->w : w->w,o->h<w->h? o->h : w->h,o->pix,o->w); return; }
+  int s=w->w<w->h? w->w : w->h; const u32 *px= s>0? icon_ready(w->extra[0],s) : 0; if(px) gfx_blit_alpha(x,y,s,s,px,s);
+}
+static void static_fit(struct wnd *w){                                       /* the control takes the size of its bitmap, unless it asks for the opposite (SS_REALSIZECONTROL, SS_CENTERIMAGE) */
+  struct gobj *o=go_get(w->extra[0]); if(o && o->type==GT_BITMAP && !(w->style&0x240) && (w->style&0x1F)==0xE){ w->w=o->w; w->h=o->h; }
+}
+
 /* ---- the icons of files ---- */
 static int file_bytes(const char *path,const u8 **p,u64 *n){                 /* a program's file, or a built-in program by its name; not a huge one that would have to be read first */
   struct ramfile *f=fs_find(path);
@@ -129,16 +138,24 @@ static u64 bitmap_from(const u8 *b,u64 n,const u8 *bits,int section){
       default: { u32 v=(r[x*bpp/8]>>(8-bpp-(x*bpp)%8))&((1u<<bpp)-1); d[x]= v<ncol? col[v]&0xFFFFFF : 0; } } }
   return hb;
 }
+static u64 bitmap_sized(u64 hb,int cx,int cy,int section){                   /* LoadImage with a size: the picture is scaled to it (0: as it is) */
+  struct gobj *o=go_get(hb); if(!o || (cx<=0 && cy<=0)) return hb; if(cx<=0) cx=o->w; if(cy<=0) cy=o->h; if((cx==o->w && cy==o->h) || cx>4096 || cy>4096) return hb;
+  u64 nb; if(section){ void *raw; nb=dib_new(cx,cy,32,1,&raw); } else nb=w_CreateBitmap(cx,cy,1,32,0);
+  struct gobj *q=go_get(nb); o=go_get(hb); if(!q || !o || !q->pix || !o->pix) return hb;
+  if(o->dib) dib_sync(o); int n=o->w*o->h; for(int i=0;i<n;i++) o->pix[i]|=0xFF000000u;                       /* (icon_scale weighs the colours by their opacity) */
+  u32 *to=q->pix; icon_scale(o->pix,o->w,o->h,to,cx,cy,1); for(int i=0;i<cx*cy;i++) to[i]&=0xFFFFFF;
+  w_DeleteObject(hb); return nb;
+}
 static u64 load_image(u64 inst,u64 name,const char *file,u32 type,int cx,int cy,u32 fl){
   if((fl&0x40) && type && !cx) cx=32; if((fl&0x40) && type && !cy) cy=32;      /* LR_DEFAULTSIZE */
   if(fl&0x10){                                                               /* LR_LOADFROMFILE */
     struct ramfile *f= file? fs_find(file) : 0; if(!f || f->isdir || !fs_load(f)){ win32_set_last_error(2); return 0; }
     if(type==1){ u32 n=0; const u8 *p=icon_in_file(f->data,f->size,0,(u32)(cx>0? cx : 32),&n); return icon_from_bits(p,n,cx,cy); }
-    if(type==0 && f->size>54 && f->data[0]=='B' && f->data[1]=='M'){ u32 off=*(const u32*)(f->data+10); return off<f->size? bitmap_from(f->data+14,f->size-14,f->data+off,(fl&0x2000)!=0) : 0; }
+    if(type==0 && f->size>54 && f->data[0]=='B' && f->data[1]=='M'){ u32 off=*(const u32*)(f->data+10); return off<f->size? bitmap_sized(bitmap_from(f->data+14,f->size-14,f->data+off,(fl&0x2000)!=0),cx,cy,(fl&0x2000)!=0) : 0; }
     return type==2? 32512 : 0; }
   if(type==1) return inst? icon_from_module(inst,name,cx,cy,(fl&0x8000)!=0) : sys_icon(name,cx);
   if(type==2) return !inst && name<0x10000? name : 32512;                     /* cursors: only Willows' own */
-  u32 n; const u8 *p=res_find(inst? inst : cur->imagebase,name,2,&n); u64 h= p? bitmap_from(p,n,0,(fl&0x2000)!=0) : 0; if(!h) win32_set_last_error(1814); return h;
+  u32 n; const u8 *p=res_find(inst? inst : cur->imagebase,name,2,&n); u64 h= p? bitmap_from(p,n,0,(fl&0x2000)!=0) : 0; if(!h) win32_set_last_error(1814); return bitmap_sized(h,cx,cy,(fl&0x2000)!=0);
 }
 static u64 WINAPI w_LoadImageA(u64 inst,const char *name,u32 type,i32 cx,i32 cy,u32 fl){ u16 b[96]; return load_image(inst,fl&0x10? 0 : name_arg_a(name,b,96),name,type,cx,cy,fl); }
 static u64 WINAPI w_LoadImageW(u64 inst,const u16 *name,u32 type,i32 cx,i32 cy,u32 fl){ char t[300]; if((fl&0x10) && (u64)name>=0x10000) wd_to_a(name,t,sizeof t); else t[0]=0; return load_image(inst,(u64)name,t,type,cx,cy,fl); }

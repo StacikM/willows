@@ -1,374 +1,381 @@
 /* written by tools/dev/mkwow.py from the MinGW-w64 headers: how 32-bit programs call Windows functions (wow.c). Do not edit. */
 static const u8 wow_pool[]={
-  0,1,1,7,1,0,2,4,2,1,2,2,0,1,9,3,3,3,3,1,1,2,2,2,0,1,1,2,0,1,2,2,2,0,1,4,2,2,2,2,0,1,4,2,2,1,2,0,0,1,2,0,1,3,7,39,2,6,0,0,
-  1,7,43,0,0,3,2,2,1,0,0,3,1,1,7,5,0,0,2,2,1,0,1,1,1,0,0,4,2,1,2,1,0,0,3,2,1,1,0,0,4,1,1,7,5,1,1,1,1,7,72,1,0,1,2,1,0,0,1,0,
-  5,2,2,2,1,2,1,1,0,0,0,3,2,1,2,1,1,2,2,2,1,1,3,2,2,2,1,0,1,1,0,0,1,7,0,0,1,4,2,1,1,2,0,1,5,2,1,1,1,2,0,2,2,1,9,0,0,1,6,2,
-  1,2,1,2,2,0,1,3,2,1,1,0,1,4,2,1,1,1,0,1,5,2,1,1,1,1,0,1,11,2,1,1,1,1,1,1,1,1,1,6,0,1,11,2,1,1,1,1,2,1,1,1,1,1,0,1,4,2,1,2,
-  2,0,1,9,2,1,1,1,1,1,1,1,1,0,1,0,0,2,2,2,2,0,1,2,2,1,0,1,4,2,2,1,1,0,1,2,1,1,0,2,2,2,7,2,0,1,9,2,1,1,1,1,2,1,1,1,0,2,1,2,
-  0,0,2,7,3,2,0,0,2,7,4,2,0,2,5,9,1,2,1,2,2,0,1,2,2,7,5,0,1,3,2,2,2,0,2,2,2,3,0,1,1,7,6,0,1,1,7,7,0,1,5,2,2,1,2,6,0,1,6,2,
-  2,1,7,8,1,7,9,0,0,0,0,1,5,2,1,2,2,6,0,1,1,6,0,1,9,2,1,7,10,2,1,1,2,1,2,0,1,8,2,1,1,2,1,1,2,1,0,1,4,2,2,2,1,0,6,2,2,2,0,1,
-  6,1,1,2,1,2,1,0,1,9,2,1,2,1,2,1,2,2,2,0,1,5,2,1,2,1,1,0,1,2,1,2,0,1,2,2,6,0,1,4,2,1,6,2,0,1,3,2,2,1,0,1,6,2,2,9,2,2,2,1,
-  0,2,5,2,1,1,1,1,0,1,3,1,2,2,0,2,2,2,1,0,2,5,1,1,1,1,2,0,2,1,8,11,0,2,1,8,12,0,2,3,2,1,1,0,2,4,2,2,2,2,0,2,6,2,2,1,6,2,1,0,
-  2,6,2,2,1,2,2,1,0,2,6,2,2,2,1,1,7,13,0,2,5,2,2,2,9,1,2,0,1,2,2,7,13,0,2,4,1,1,1,1,0,2,4,7,13,1,1,2,0,2,4,7,13,2,1,1,0,2,7,2,
-  1,1,7,13,1,1,2,0,2,6,2,7,13,1,1,1,2,0,2,14,1,1,1,1,1,1,1,1,1,1,1,1,1,2,0,2,2,1,1,0,2,7,2,1,1,1,1,2,2,0,2,4,2,1,1,1,0,2,7,2,
-  1,1,1,1,1,1,0,2,1,7,14,0,2,4,2,2,2,1,0,2,2,7,13,2,0,2,0,0,2,3,7,13,1,2,0,2,8,2,1,1,1,1,1,1,7,13,0,2,3,1,1,1,0,1,4,6,6,7,13,1,
-  0,1,10,2,2,7,13,7,13,1,1,2,2,7,15,7,16,0,1,11,2,2,2,7,13,7,13,1,1,2,2,7,17,7,16,0,1,10,2,2,7,13,7,13,1,1,2,2,7,17,7,16,0,2,7,2,7,13,2,9,
-  3,2,1,2,0,2,8,2,7,13,2,9,3,2,1,2,2,0,1,9,2,1,1,7,18,1,2,1,7,18,6,0,2,6,1,1,1,1,1,1,0,2,6,7,13,1,1,2,1,1,0,2,1,1,0,2,6,7,13,2,
-  9,3,2,1,2,0,1,4,1,2,2,2,0,2,12,1,2,2,1,1,1,1,1,2,2,2,2,0,2,4,2,1,1,7,13,0,1,5,6,2,2,1,1,0,1,3,2,1,2,0,0,1,7,19,0,1,8,2,1,2,
-  1,2,1,2,7,5,0,2,1,8,20,0,1,9,2,1,1,2,1,1,1,2,1,0,1,5,2,2,1,2,1,0,1,6,2,2,1,2,1,2,0,1,7,2,2,2,6,1,1,1,0,1,3,2,1,6,0,1,6,2,
-  1,7,13,1,1,6,0,1,2,2,8,2,0,1,3,2,9,4,2,0,1,4,2,1,2,1,0,1,4,2,2,9,5,2,0,1,4,2,2,9,6,2,0,1,5,2,2,9,6,2,1,0,1,2,9,3,1,0,1,3,
-  9,4,1,2,0,0,1,1,0,2,5,1,1,8,12,1,2,0,1,8,2,1,1,1,2,2,1,2,0,2,3,2,2,2,0,2,3,2,2,1,0,1,5,2,1,6,6,1,0,2,6,2,1,2,1,2,1,0,1,1,
-  7,21,0,1,1,9,7,0,1,7,1,2,1,1,2,1,6,0,1,5,2,2,2,1,1,0,0,1,7,22,0,1,5,1,1,2,7,23,2,0,1,4,2,2,8,22,6,0,1,6,2,2,1,1,7,24,1,0,1,3,
-  2,2,7,25,0,1,3,2,2,7,26,0,1,3,2,2,7,27,0,1,3,2,2,7,28,0,1,3,1,2,1,1,2,0,0,0,2,6,6,0,1,7,2,2,1,1,2,2,1,0,1,6,1,1,2,2,2,1,0,1,
-  5,2,2,2,2,2,0,1,3,2,7,3,2,0,1,4,2,1,2,6,0,1,2,2,7,14,0,1,2,1,6,0,1,5,2,1,2,1,2,0,1,4,1,1,2,1,0,1,3,1,7,29,2,0,1,4,2,1,1,7,
-  30,0,1,4,2,1,1,7,31,0,1,4,7,20,2,1,1,0,1,3,1,2,6,0,1,7,2,2,2,2,2,2,1,0,1,8,2,1,1,6,6,6,6,6,0,0,1,7,32,0,1,1,7,33,0,1,1,7,34,0,
-  1,3,2,1,7,35,0,1,4,2,7,5,2,1,0,1,5,2,7,5,2,1,1,0,1,6,2,2,2,2,1,2,0,1,3,2,6,6,0,1,4,2,6,6,2,0,1,5,1,1,1,1,2,0,1,5,2,2,2,2,
-  1,0,1,5,2,2,6,6,1,0,1,6,2,7,36,1,2,1,1,0,1,4,2,2,6,2,0,1,3,2,6,2,0,0,1,7,15,0,0,1,7,17,0,1,5,1,1,2,1,2,0,1,4,1,2,1,2,0,1,7,
-  2,2,1,1,2,2,2,0,3,0,0,1,8,2,2,1,2,2,2,2,1,0,2,2,1,2,0,0,1,7,37,0,1,6,2,2,1,2,1,1,0,2,3,2,1,2,0,2,3,1,2,2,0,1,5,2,1,2,2,2,
-  0,1,8,2,1,2,1,7,38,2,1,1,0,2,4,1,2,2,2,0,1,4,7,39,1,2,6,0,1,3,7,39,1,2,0,1,4,7,39,9,8,2,6,0,0,1,7,39,0,0,1,7,40,0,1,2,7,19,1,0,
-  1,3,7,19,1,1,0,1,4,2,1,1,6,0,1,5,2,1,1,2,2,0,1,4,2,1,1,8,30,0,1,4,2,1,1,8,31,0,3,3,2,3,3,0,2,2,2,7,41,0,2,4,2,7,41,7,41,1,0,2,
-  5,2,1,2,2,1,0,2,6,2,2,2,1,1,2,0,1,2,2,7,20,0,1,4,2,6,1,2,0,1,3,2,7,42,1,0,1,4,1,2,1,1,0,2,6,2,2,1,1,1,1,0,1,6,2,1,1,1,1,7,
-  5,0,2,5,2,1,1,1,2,0,2,6,2,1,1,1,2,2,0,1,3,1,1,2,0,1,1,8,44,0,2,2,3,1,0,1,5,2,2,9,2,2,1,0,1,6,2,1,1,1,1,1,0,1,5,1,15,1,1,1,
-  0,1,3,1,1,1,0,1,5,1,9,10,2,1,6,0,1,6,2,7,45,1,2,2,2,0,1,5,2,7,46,2,1,1,0,2,3,1,1,2,0,1,5,7,20,2,1,1,1,0,1,6,2,2,1,2,2,2,0,1,
-  4,2,1,2,7,5,0,1,4,1,1,2,2,0,1,4,2,2,7,47,1,0,1,8,2,1,1,1,6,2,1,1,0,1,2,2,7,48,0,1,2,2,3,0,1,6,1,2,2,2,2,2,0,1,3,9,7,2,2,0,
-  0,4,1,1,1,15,0,0,3,7,49,2,1,0,1,5,2,2,1,2,2,0,1,5,2,2,1,2,7,5,0,1,5,2,2,1,7,5,9,11,0,1,3,2,2,6,0,1,9,2,2,1,2,1,1,7,13,6,2,0,
-  1,8,2,1,2,2,2,2,2,2,0,1,7,2,2,2,1,2,2,2,0,1,5,2,1,1,2,1,0,1,5,2,2,1,1,6,0,1,12,2,2,2,2,2,2,2,2,2,2,2,2,0,1,6,2,2,2,2,2,2,
-  0,1,6,2,2,2,1,2,1,0,1,6,2,2,1,1,2,1,0,1,1,8,25,0,1,1,8,26,0,1,1,8,27,0,1,1,8,28,0,1,6,6,2,9,12,2,1,1,0,1,6,2,2,2,1,2,2,0,1,7,
-  2,1,1,1,1,1,1,0,0,1,7,50,0,0,3,2,2,2,0,0,2,7,50,2,0,2,2,2,6,0,0,2,1,2,0,2,2,1,7,51,0,0,4,1,1,2,2,0,1,3,2,2,8,13,0,1,4,2,2,2,
-  6,0,2,5,2,1,7,52,1,1,0,2,5,2,1,7,53,1,1,0,1,5,2,1,2,1,6,0,1,3,1,1,7,54,0,1,5,2,2,2,1,2,0,1,6,2,2,2,1,2,6,0,2,5,2,1,1,2,2,0,
-  2,7,2,1,2,2,1,1,6,0,1,2,9,13,1,0,1,12,2,1,1,1,1,1,1,1,1,2,2,1,0,1,4,1,7,55,2,6,0,1,4,1,7,56,2,6,0,1,4,2,3,2,1,0,1,2,2,8,57,0,
-  1,7,2,1,1,2,2,2,2,0,2,4,2,2,1,9,14,0,2,1,9,0,0,1,6,2,2,1,9,15,2,1,0,1,7,2,2,1,9,15,2,7,58,1,0,1,7,2,2,1,1,1,1,1,0,1,3,2,1,7,
-  59,0,1,5,2,7,59,2,1,7,60,0,2,6,2,2,2,2,2,1,0,1,1,7,61,0,1,1,7,62,0,1,2,1,7,63,0,1,2,8,64,2,0,1,2,1,7,65,0,1,3,7,40,7,19,1,0,1,4,7,
-  40,7,0,1,1,0,1,13,2,1,1,1,1,1,1,1,1,2,2,1,1,0,1,2,6,2,0,1,5,1,1,2,1,1,0,1,6,1,1,2,2,1,2,0,1,6,1,1,2,2,1,1,0,1,7,1,1,2,2,1,
-  1,2,0,1,1,7,66,0,1,7,2,1,1,1,1,2,2,0,1,6,2,1,1,1,2,2,0,1,3,2,2,7,20,0,1,1,8,20,0,1,1,7,0,0,1,1,7,19,0,1,5,2,1,1,1,7,5,0,1,7,
-  2,1,2,2,2,2,6,0,1,1,7,67,0,0,1,7,67,0,3,3,3,1,1,0,1,3,2,1,3,0,2,4,2,2,1,1,0,2,7,2,2,2,1,1,7,68,1,0,2,5,2,2,2,1,1,0,2,3,2,7,
-  69,2,0,2,4,2,2,7,69,2,0,1,9,2,1,2,1,2,1,2,7,5,9,16,0,2,6,1,1,1,2,1,1,0,1,2,1,7,70,0,1,4,1,15,1,1,0,1,8,1,1,2,1,2,1,2,2,0,2,1,
-  3,0,1,2,2,7,71,1,14,1,1,1,14,0,1,1,1,1,1,6,0,1,0,1,9,17,1,1,5,3,14,2,7,73,2,1,1,7,3,2,2,2,2,7,73,2,1,1,6,3,2,2,2,7,73,2,1,3,1,3,
-  1,1,2,2,1,1,2,2,2,2,1,2,3,2,2,2,1,0,3,2,2,1,1,3,1,2,1,2,3,9,18,1,2,0,2,6,2,1,9,3,2,1,2,1,1,1,2,1,5,1,5,1,1,2,1,1,1,1,2,1,
-  3,1,1,3,2,1,1,1,5,2,5,5,1,4,2,4,4,1,2,2,1,2,1,1,1,9,19,1,2,1,2,1,1,1,5,1,5,2,1,1,1,5,2,3,3,1,1,3,6,6,2,1,1,1,7,74,1,1,1,4,
-  1,14,2,1,2,1,1,1,14,1,3,1,1,1,1,2,1,14,1,2,4,2,2,2,14,1,0,1,7,73,1,1,3,14,1,1,1,1,3,14,3,1,1,14,3,2,2,1,1,1,2,1,2,1,3,1,14,1,2,1,
-  1,1,1,1,6,1,1,4,6,2,2,1,1,2,2,2,1,1,2,3,1,2,1,1,2,3,3,2,1,1,1,4,3,2,2,1,1,0,2,6,6,1,1,2,6,6,1,1,3,1,1,7,73,1,1,4,1,2,2,1,
-  1,0,1,14,1,1,3,1,1,1,1,3,3,1,3,1,1,1,6,6,2,2,2,2,7,73,1,2,1,9,21,1,1,3,1,2,1,1,1,2,7,74,9,21,0,0,1,9,22,1,5,2,5,1,1,2,1,9,20,1,
-  1,4,2,2,2,10,1,1,4,2,2,2,11,1,1,4,2,1,1,1,1,1,5,2,2,1,1,1,1,1,3,2,2,7,73,1,5,3,2,6,7,73,1,3,3,2,6,1,1,1,2,1,7,73,1,1,4,2,2,2,
-  2,1,1,3,2,2,1,1,2,3,2,1,2,1,2,4,2,2,2,7,73,1,14,2,2,2,1,1,3,6,2,2,1,14,3,2,2,14,1,1,4,6,2,2,14,1,1,4,6,2,2,2,1,5,1,2,1,4,1,4,
-  1,2,5,2,2,2,2,9,23,1,3,2,1,1,1,1,2,14,2,1,2,3,2,1,14,1,5,3,5,5,5,1,4,3,4,4,4,1,1,3,14,2,10,1,1,2,2,14,0,0,1,7,75,1,5,2,5,2,1,4,
-  2,4,2,1,1,3,14,2,11,0,1,4,2,2,8,75,6,1,4,2,4,1,1,3,1,5,1,3,1,4,1,2,4,2,2,2,2,1,2,4,2,6,2,2,1,1,5,6,2,2,2,2,1,1,2,2,10,1,0,4,
-  2,2,2,9,23,1,0,5,2,2,2,9,24,2,0,1,6,2,2,1,1,2,2,0,1,5,1,7,71,7,71,7,71,2,1,0,2,14,2,1,1,4,14,2,1,2,1,2,2,1,9,25,1,1,3,2,2,10,1,5,
-  2,2,6,1,4,2,2,6,1,2,3,2,2,6,1,1,3,2,6,1,1,1,3,2,2,11,1,1,3,14,2,2,0,1,6,6,1,2,2,2,1,0,1,3,2,7,78,1,1,1,2,2,11,
+  0,1,1,7,1,0,2,4,2,1,2,2,0,1,9,3,3,3,3,1,1,2,2,2,0,1,1,2,0,1,2,2,2,0,1,4,2,2,2,2,0,1,4,2,2,1,2,0,0,1,2,0,1,3,7,39,2,6,0,1,
+  2,2,6,0,1,3,7,40,1,2,0,0,5,2,2,1,6,2,0,1,9,2,2,1,2,2,9,11,2,7,40,2,0,1,1,7,40,0,1,12,7,40,7,40,2,1,1,1,7,41,1,7,40,7,41,2,2,0,1,9,
+  7,40,7,40,7,41,1,1,7,40,7,41,2,2,0,1,2,7,40,7,41,0,1,4,7,40,1,7,41,1,0,1,4,7,40,7,41,1,2,0,1,4,7,40,1,7,42,6,0,1,4,2,7,42,2,7,40,0,1,8,
+  7,40,2,2,1,2,9,11,2,2,0,1,2,7,40,6,0,1,4,7,40,1,2,1,0,1,8,2,2,2,2,2,1,1,7,41,0,0,1,7,48,0,0,3,2,2,1,0,0,3,1,1,7,5,0,0,2,2,1,0,
+  1,4,2,1,2,2,0,1,1,1,0,0,4,2,1,2,1,0,0,3,2,1,1,0,0,4,1,1,7,5,1,1,1,1,7,82,1,0,1,2,1,0,0,1,0,5,2,2,2,1,2,1,1,0,0,0,3,2,1,2,
+  1,1,2,2,2,1,1,3,2,2,2,1,0,1,1,0,0,1,7,0,0,1,4,2,1,1,2,0,1,5,2,1,1,1,2,0,2,2,1,9,0,0,1,6,2,1,2,1,2,2,0,1,3,2,1,1,0,1,4,2,
+  1,1,1,0,1,5,2,1,1,1,1,0,1,11,2,1,1,1,1,1,1,1,1,1,6,0,1,11,2,1,1,1,1,2,1,1,1,1,1,0,1,9,2,1,1,1,1,1,1,1,1,0,1,0,0,2,2,2,2,0,
+  1,2,2,1,0,1,4,2,2,1,1,0,1,2,1,1,0,2,2,2,7,2,0,1,9,2,1,1,1,1,2,1,1,1,0,2,1,2,0,0,2,7,3,2,0,0,2,7,4,2,0,2,5,9,1,2,1,2,2,0,
+  1,2,2,7,5,0,1,3,2,2,2,0,2,2,2,3,0,1,1,7,6,0,1,1,7,7,0,1,5,2,2,1,2,6,0,1,6,2,2,1,7,8,1,7,9,0,0,0,0,1,5,2,1,2,2,6,0,1,1,6,
+  0,1,9,2,1,7,10,2,1,1,2,1,2,0,1,8,2,1,1,2,1,1,2,1,0,1,4,2,2,2,1,0,6,2,2,2,0,1,6,1,1,2,1,2,1,0,1,9,2,1,2,1,2,1,2,2,2,0,1,5,
+  2,1,2,1,1,0,1,2,1,2,0,1,4,2,1,6,2,0,1,3,2,2,1,0,1,6,2,2,9,2,2,2,1,0,2,5,2,1,1,1,1,0,1,3,1,2,2,0,2,2,2,1,0,2,5,1,1,1,1,2,
+  0,2,1,8,11,0,2,1,8,12,0,2,3,2,1,1,0,2,4,2,2,2,2,0,2,6,2,2,1,6,2,1,0,2,6,2,2,1,2,2,1,0,2,6,2,2,2,1,1,7,13,0,2,5,2,2,2,9,1,2,
+  0,1,2,2,7,13,0,2,4,1,1,1,1,0,2,4,7,13,1,1,2,0,2,4,7,13,2,1,1,0,2,7,2,1,1,7,13,1,1,2,0,2,6,2,7,13,1,1,1,2,0,2,14,1,1,1,1,1,1,1,
+  1,1,1,1,1,1,2,0,2,2,1,1,0,2,7,2,1,1,1,1,2,2,0,2,4,2,1,1,1,0,2,7,2,1,1,1,1,1,1,0,2,1,7,14,0,2,4,2,2,2,1,0,2,2,7,13,2,0,2,0,
+  0,2,3,7,13,1,2,0,2,8,2,1,1,1,1,1,1,7,13,0,2,3,1,1,1,0,1,4,6,6,7,13,1,0,1,10,2,2,7,13,7,13,1,1,2,2,7,15,7,16,0,1,11,2,2,2,7,13,7,13,
+  1,1,2,2,7,17,7,16,0,1,10,2,2,7,13,7,13,1,1,2,2,7,17,7,16,0,2,7,2,7,13,2,9,3,2,1,2,0,2,8,2,7,13,2,9,3,2,1,2,2,0,1,9,2,1,1,7,18,1,2,
+  1,7,18,6,0,2,6,1,1,1,1,1,1,0,2,6,7,13,1,1,2,1,1,0,2,1,1,0,2,6,7,13,2,9,3,2,1,2,0,1,4,1,2,2,2,0,2,12,1,2,2,1,1,1,1,1,2,2,2,2,
+  0,2,4,2,1,1,7,13,0,1,5,6,2,2,1,1,0,1,3,2,1,2,0,0,1,7,19,0,1,8,2,1,2,1,2,1,2,7,5,0,2,1,8,20,0,1,9,2,1,1,2,1,1,1,2,1,0,1,5,2,
+  2,1,2,1,0,1,6,2,2,1,2,1,2,0,1,7,2,2,2,6,1,1,1,0,1,3,2,1,6,0,1,6,2,1,7,13,1,1,6,0,1,2,2,8,2,0,1,3,2,9,4,2,0,1,4,2,1,2,1,0,
+  1,4,2,2,9,5,2,0,1,4,2,2,9,6,2,0,1,5,2,2,9,6,2,1,0,1,2,9,3,1,0,1,3,9,4,1,2,0,0,1,1,0,2,5,1,1,8,12,1,2,0,1,8,2,1,1,1,2,2,1,
+  2,0,2,3,2,2,2,0,2,3,2,2,1,0,1,5,2,1,6,6,1,0,2,6,2,1,2,1,2,1,0,1,1,7,21,0,1,1,9,7,0,1,7,1,2,1,1,2,1,6,0,1,5,2,2,2,1,1,0,0,
+  1,7,22,0,1,5,1,1,2,7,23,2,0,1,4,2,2,8,22,6,0,1,6,2,2,1,1,7,24,1,0,1,3,2,2,7,25,0,1,3,2,2,7,26,0,1,3,2,2,7,27,0,1,3,2,2,7,28,0,1,
+  3,1,2,1,1,2,0,0,0,2,6,6,0,1,7,2,2,1,1,2,2,1,0,1,6,1,1,2,2,2,1,0,1,5,2,2,2,2,2,0,1,3,2,7,3,2,0,1,4,2,1,2,6,0,1,2,2,7,14,0,
+  1,2,1,6,0,1,5,2,1,2,1,2,0,1,4,1,1,2,1,0,1,3,1,7,29,2,0,1,4,2,1,1,7,30,0,1,4,2,1,1,7,31,0,1,4,7,20,2,1,1,0,1,3,1,2,6,0,1,7,2,
+  2,2,2,2,2,1,0,1,8,2,1,1,6,6,6,6,6,0,0,1,7,32,0,1,1,7,33,0,1,1,7,34,0,1,3,2,1,7,35,0,1,4,2,7,5,2,1,0,1,5,2,7,5,2,1,1,0,1,6,2,
+  2,2,2,1,2,0,1,3,2,6,6,0,1,4,2,6,6,2,0,1,5,1,1,1,1,2,0,1,5,2,2,2,2,1,0,1,5,2,2,6,6,1,0,1,6,2,7,36,1,2,1,1,0,1,4,2,2,6,2,0,
+  1,3,2,6,2,0,0,1,7,15,0,0,1,7,17,0,1,5,1,1,2,1,2,0,1,4,1,2,1,2,0,1,7,2,2,1,1,2,2,2,0,3,0,0,1,8,2,2,1,2,2,2,2,1,0,2,2,1,2,0,
+  0,1,7,37,0,1,6,2,2,1,2,1,1,0,2,3,2,1,2,0,2,3,1,2,2,0,1,5,2,1,2,2,2,0,1,8,2,1,2,1,7,38,2,1,1,0,2,5,1,1,1,1,1,0,2,4,1,2,2,2,
+  0,1,4,7,39,1,2,6,0,1,3,7,39,1,2,0,1,4,7,39,9,8,2,6,0,0,1,7,39,0,0,1,7,45,0,1,2,7,19,1,0,1,3,7,19,1,1,0,1,4,2,1,1,6,0,1,5,2,1,1,
+  2,2,0,1,4,2,1,1,8,30,0,1,4,2,1,1,8,31,0,3,3,2,3,3,0,2,2,2,7,46,0,2,4,2,7,46,7,46,1,0,2,5,2,1,2,2,1,0,2,6,2,2,2,1,1,2,0,1,2,2,
+  7,20,0,1,4,2,6,1,2,0,1,3,2,7,47,1,0,1,4,1,2,1,1,0,2,6,2,2,1,1,1,1,0,1,6,2,1,1,1,1,7,5,0,2,5,2,1,1,1,2,0,2,6,2,1,1,1,2,2,0,
+  1,3,1,1,2,0,1,1,8,49,0,2,2,3,1,0,1,5,2,2,9,2,2,1,0,1,6,2,1,1,1,1,1,0,1,5,1,15,1,1,1,0,1,3,1,1,1,0,1,5,1,9,26,2,1,6,0,1,6,2,
+  7,50,1,2,2,2,0,1,5,2,7,51,2,1,1,0,2,3,1,1,2,0,1,5,7,20,2,1,1,1,0,1,6,2,2,1,2,2,2,0,1,4,2,1,2,7,5,0,1,4,1,1,2,2,0,1,4,2,2,7,
+  52,1,0,1,8,2,1,1,1,6,2,1,1,0,1,2,2,7,53,0,1,2,2,7,54,0,1,2,2,3,0,1,6,1,2,2,2,2,2,0,1,3,9,7,2,2,0,0,4,1,1,1,15,0,0,3,7,55,2,1,
+  0,1,5,2,2,1,2,2,0,1,5,2,2,1,2,7,5,0,1,5,2,2,1,7,5,9,27,0,1,3,2,2,6,0,1,9,2,2,1,2,1,1,7,13,6,2,0,1,8,2,1,2,2,2,2,2,2,0,1,7,
+  2,2,2,1,2,2,2,0,1,5,2,1,1,2,1,0,1,5,2,2,1,1,6,0,1,12,2,2,2,2,2,2,2,2,2,2,2,2,0,1,6,2,2,2,2,2,2,0,1,6,2,2,2,1,2,1,0,1,6,2,
+  2,1,1,2,1,0,1,1,8,25,0,1,1,8,26,0,1,1,8,27,0,1,1,8,28,0,1,6,6,2,9,28,2,1,1,0,1,6,2,2,2,1,2,2,0,1,7,2,1,1,1,1,1,1,0,0,1,7,56,0,
+  0,3,2,2,2,0,0,2,7,56,2,0,2,2,2,6,0,0,2,1,2,0,2,2,1,7,57,0,2,1,7,58,0,2,1,7,59,0,0,4,1,1,2,2,0,1,3,2,2,8,13,0,1,4,2,2,2,6,0,1,
+  1,7,60,0,1,1,7,61,0,2,5,2,1,7,62,1,1,0,2,5,2,1,7,63,1,1,0,1,5,2,1,2,1,6,0,1,3,1,1,7,64,0,1,5,2,2,2,1,2,0,1,6,2,2,2,1,2,6,0,2,
+  5,2,1,1,2,2,0,2,7,2,1,2,2,1,1,6,0,1,2,9,30,1,0,1,12,2,1,1,1,1,1,1,1,1,2,2,1,0,1,4,1,7,65,2,6,0,1,4,1,7,66,2,6,0,1,4,2,3,2,1,
+  0,1,2,2,8,67,0,1,7,2,1,1,2,2,2,2,0,2,4,2,2,1,9,31,0,2,1,9,0,0,1,6,2,2,1,9,32,2,1,0,1,7,2,2,1,9,32,2,7,68,1,0,1,7,2,2,1,1,1,1,
+  1,0,1,3,2,1,7,69,0,1,5,2,7,69,2,1,7,70,0,2,6,2,2,2,2,2,1,0,1,1,7,71,0,1,1,7,72,0,1,2,1,7,73,0,1,2,8,74,2,0,1,2,1,7,75,0,1,3,7,45,
+  7,19,1,0,1,4,7,45,7,0,1,1,0,1,13,2,1,1,1,1,1,1,1,1,2,2,1,1,0,1,2,6,2,0,1,5,1,1,2,1,1,0,1,6,1,1,2,2,1,2,0,1,6,1,1,2,2,1,1,0,
+  1,7,1,1,2,2,1,1,2,0,1,1,7,76,0,1,7,2,1,1,1,1,2,2,0,1,6,2,1,1,1,2,2,0,1,3,2,2,7,20,0,1,1,8,20,0,1,1,7,0,0,1,1,7,19,0,1,5,2,1,
+  1,1,7,5,0,1,7,2,1,2,2,2,2,6,0,1,1,7,77,0,0,1,7,77,0,3,3,3,1,1,0,1,3,2,1,3,0,2,4,2,2,1,1,0,2,7,2,2,2,1,1,7,78,1,0,2,5,2,2,2,
+  1,1,0,2,3,2,7,79,2,0,2,4,2,2,7,79,2,0,1,9,2,1,2,1,2,1,2,7,5,9,33,0,2,6,1,1,1,2,1,1,0,1,2,1,7,80,0,1,4,1,15,1,1,0,1,8,1,1,2,1,
+  2,1,2,2,0,2,1,3,0,1,2,2,7,81,1,14,1,1,1,14,0,1,1,1,1,1,6,0,1,0,1,9,34,1,1,5,3,14,2,7,83,2,1,1,7,3,2,2,2,2,7,83,2,1,1,6,3,2,2,2,
+  7,83,2,1,3,1,3,1,1,2,2,1,1,2,2,2,2,1,2,3,2,2,2,1,0,3,2,2,1,1,3,1,2,1,2,3,9,35,1,2,0,2,6,2,1,9,3,2,1,2,1,1,1,2,1,5,1,5,1,1,
+  2,1,1,1,1,2,1,3,1,1,3,2,1,1,1,5,2,5,5,1,4,2,4,4,1,2,2,1,2,1,1,1,9,36,1,2,1,2,1,1,1,5,1,5,2,1,1,1,5,2,3,3,1,1,3,6,6,2,1,1,
+  1,7,84,1,1,1,4,1,14,2,1,2,1,1,1,14,1,3,1,1,1,1,2,1,14,1,2,4,2,2,2,14,1,0,1,7,83,1,1,3,14,1,1,1,1,3,14,3,1,1,14,3,2,2,1,1,1,2,1,2,
+  1,3,1,14,1,2,1,1,1,1,1,6,1,1,4,6,2,2,1,1,2,2,2,1,1,2,3,1,2,1,1,2,3,3,2,1,1,1,4,3,2,2,1,1,0,2,6,6,1,1,2,6,6,1,1,3,1,1,7,83,
+  1,1,4,1,2,2,1,1,0,1,14,1,1,3,1,1,1,1,3,3,1,3,1,1,1,6,6,2,2,2,2,7,83,1,2,1,9,38,1,1,3,1,2,1,1,1,2,7,84,9,38,0,0,1,9,39,1,5,2,5,
+  1,1,2,1,9,37,1,1,4,2,2,2,10,1,1,4,2,2,2,11,1,1,4,2,1,1,1,1,1,5,2,2,1,1,1,1,1,3,2,2,7,83,1,5,3,2,6,7,83,1,3,3,2,6,1,1,1,2,1,7,
+  83,1,1,4,2,2,2,2,1,1,3,2,2,1,1,2,3,2,1,2,1,2,4,2,2,2,7,83,1,14,2,2,2,1,1,3,6,2,2,1,14,3,2,2,14,1,1,4,6,2,2,14,1,1,4,6,2,2,2,1,
+  5,1,2,1,4,1,4,1,2,5,2,2,2,2,9,40,1,3,2,1,1,1,1,2,14,2,1,2,3,2,1,14,1,5,3,5,5,5,1,4,3,4,4,4,1,1,3,14,2,10,1,1,2,2,14,0,0,1,7,85,
+  1,5,2,5,2,1,4,2,4,2,1,1,3,14,2,11,0,1,4,2,2,8,85,6,1,4,2,4,1,1,3,1,5,1,3,1,4,1,2,4,2,2,2,2,1,2,4,2,6,2,2,1,1,5,6,2,2,2,2,1,
+  1,2,2,10,1,0,4,2,2,2,9,40,1,0,5,2,2,2,9,41,2,0,1,6,2,2,1,1,2,2,0,1,5,1,7,81,7,81,7,81,2,1,0,2,14,2,1,1,4,14,2,1,2,1,2,2,1,9,42,1,
+  1,3,2,2,10,1,5,2,2,6,1,4,2,2,6,1,2,3,2,2,6,1,1,3,2,6,1,1,1,3,2,2,11,1,1,3,14,2,2,0,1,6,6,1,2,2,2,1,0,1,3,2,7,88,1,1,1,2,2,11,
 };
 static const struct { const char *name; u16 sig; } wow_sigs[]={      /* sorted */
-  {"AcquireSRWLockExclusive",150},{"AcquireSRWLockShared",150},{"AddAccessAllowedAce",155},{"AddAccessAllowedAceEx",162},{"AddAccessDeniedAce",155},
-  {"AddAccessDeniedAceEx",162},{"AddMandatoryAce",162},{"AddVectoredContinueHandler",170},{"AddVectoredExceptionHandler",170},{"AdjustTokenPrivileges",176},
-  {"AdjustWindowRect",185},{"AdjustWindowRectEx",191},{"AdjustWindowRectExForDpi",198},{"AllocateAndInitializeSid",206},{"AlphaBlend",220},{"AppendMenuA",234},
-  {"AppendMenuW",234},{"Arc",241},{"AreDpiAwarenessContextsEqual",28},{"AreFileApisANSI",253},{"AssignProcessToJobObject",28},{"AttachConsole",81},
-  {"AvRevertMmThreadCharacteristics",24},{"AvSetMmThreadCharacteristicsA",256},{"AvSetMmThreadCharacteristicsW",256},{"AvSetMmThreadPriority",261},
-  {"BCryptGenRandom",266},{"Beep",273},{"BeginPaint",278},{"BitBlt",284},{"BrandingFormatString",296},{"BuildTrusteeWithNameW",300},{"BuildTrusteeWithSidA",306},
-  {"BuildTrusteeWithSidW",300},{"CLSIDFromString",28},{"CallWindowProcA",312},{"CallWindowProcW",312},{"CancelIo",24},{"CancelIoEx",321},
-  {"CancelMibChangeNotify2",24},{"CancelSynchronousIo",24},{"CancelWaitableTimer",24},{"ChangeWindowMessageFilterEx",155},{"CharLowerA",296},{"CharLowerW",296},
-  {"CharNextA",296},{"CharNextW",296},{"CharPrevA",256},{"CharPrevW",256},{"CharUpperA",296},{"CharUpperBuffW",261},{"CharUpperW",296},{"CheckDlgButton",185},
-  {"CheckMenuItem",185},{"CheckMenuRadioItem",198},{"CheckRadioButton",191},{"CheckTokenMembership",327},{"ChildWindowFromPoint",333},{"ChooseColorA",338},
-  {"ChooseFontA",343},{"Chord",241},{"ClearCommBreak",24},{"ClientToScreen",28},{"CloseClipboard",253},{"CloseDesktop",24},{"CloseHandle",24},
-  {"CloseWindowStation",24},{"CoCreateGuid",24},{"CoCreateInstance",348},{"CoCreateInstanceEx",356},{"CoDecrementMTAUsage",24},{"CoFreeUnusedLibraries",367},
-  {"CoGetApartmentType",28},{"CoGetClassObject",370},{"CoIncrementMTAUsage",378},{"CoInitialize",24},{"CoInitializeEx",261},{"CoInitializeSecurity",382},
-  {"CoSetProxyBlanket",395},{"CoTaskMemAlloc",296},{"CoTaskMemFree",47},{"CoTaskMemRealloc",256},{"CoUninitialize",367},{"CombineRgn",406},
-  {"CommandLineToArgvW",413},{"CompareFileTime",28},{"CompareStringA",418},{"CompareStringEx",427},{"CompareStringOrdinal",439},{"CompareStringW",418},
-  {"ConnectNamedPipe",321},{"ConvertInterfaceIndexToLuid",447},{"ConvertInterfaceLuidToGuid",28},{"ConvertSidToStringSidA",452},{"ConvertSidToStringSidW",452},
-  {"ConvertStringSecurityDescriptorToSecurityDescriptorA",457},{"ConvertStringSecurityDescriptorToSecurityDescriptorW",457},{"ConvertStringSidToSidA",452},
-  {"ConvertStringSidToSidW",452},{"CopyAcceleratorTableA",464},{"CopyAcceleratorTableW",464},{"CopyFileA",464},{"CopyFileExA",470},{"CopyFileExW",470},
-  {"CopyFileW",464},{"CopyIcon",296},{"CopyImage",480},{"CopyRect",28},{"CopySid",488},{"CreateAcceleratorTableA",494},{"CreateAcceleratorTableW",494},
-  {"CreateBitmap",499},{"CreateBitmapIndirect",507},{"CreateBrushIndirect",512},{"CreateCaret",266},{"CreateCompatibleBitmap",517},{"CreateCompatibleDC",296},
-  {"CreateDCA",523},{"CreateDCW",523},{"CreateDIBSection",530},{"CreateDIBitmap",539},{"CreateDesktopW",548},{"CreateDialogIndirectParamA",558},
-  {"CreateDialogIndirectParamW",558},{"CreateDialogParamA",558},{"CreateDialogParamW",558},{"CreateDirectoryA",567},{"CreateDirectoryW",567},
-  {"CreateEllipticRgn",573},{"CreateEllipticRgnIndirect",296},{"CreateEventA",580},{"CreateEventExA",588},{"CreateEventExW",588},{"CreateEventW",580},
-  {"CreateFileA",596},{"CreateFileMappingA",607},{"CreateFileMappingW",607},{"CreateFileW",596},{"CreateFontA",617},{"CreateFontIndirectA",296},
-  {"CreateFontIndirectW",296},{"CreateFontW",617},{"CreateHatchBrush",634},{"CreateICA",523},{"CreateICW",523},{"CreateIcon",639},{"CreateIconFromResource",649},
-  {"CreateIconFromResourceEx",656},{"CreateIconIndirect",666},{"CreateIoCompletionPort",671},{"CreateJobObjectA",678},{"CreateJobObjectW",678},{"CreateMenu",684},
-  {"CreateMutexA",687},{"CreateMutexExA",588},{"CreateMutexExW",588},{"CreateMutexW",687},{"CreateNamedPipeA",694},{"CreateNamedPipeW",694},{"CreatePalette",296},
-  {"CreatePatternBrush",296},{"CreatePen",706},{"CreatePenIndirect",296},{"CreatePipe",712},{"CreatePolygonRgn",517},{"CreatePopupMenu",684},
-  {"CreateProcessA",720},{"CreateProcessAsUserW",737},{"CreateProcessW",755},{"CreateRectRgn",573},{"CreateRectRgnIndirect",296},{"CreateRemoteThread",772},
-  {"CreateRemoteThreadEx",784},{"CreateRestrictedToken",797},{"CreateRoundRectRgn",811},{"CreateSemaphoreA",580},{"CreateSemaphoreExW",820},
-  {"CreateSemaphoreW",580},{"CreateSolidBrush",830},{"CreateSymbolicLinkW",464},{"CreateThread",834},{"CreateToolhelp32Snapshot",634},
-  {"CreateWaitableTimerA",687},{"CreateWaitableTimerExA",588},{"CreateWaitableTimerExW",588},{"CreateWaitableTimerW",687},{"CreateWellKnownSid",845},
-  {"CreateWindowExA",852},{"CreateWindowExW",852},{"CreateWindowStationW",867},{"CryptAcquireContextA",875},{"CryptAcquireContextW",875},{"CryptGenRandom",883},
-  {"CryptReleaseContext",261},{"DebugBreak",367},{"DecodePointer",296},{"DefDlgProcA",5},{"DefDlgProcW",5},{"DefWindowProcA",5},{"DefWindowProcW",5},
-  {"DeleteCriticalSection",889},{"DeleteDC",24},{"DeleteFileA",24},{"DeleteFileW",24},{"DeleteMenu",185},{"DeleteObject",24},{"DeleteProcThreadAttributeList",47},
-  {"DestroyAcceleratorTable",24},{"DestroyCaret",253},{"DestroyIcon",24},{"DestroyMenu",24},{"DestroyWindow",24},{"DeviceIoControl",894},
-  {"DialogBoxIndirectParamA",558},{"DialogBoxIndirectParamW",558},{"DialogBoxParamA",558},{"DialogBoxParamW",558},{"DisableThreadLibraryCalls",24},
-  {"DiscardVirtualMemory",28},{"DisconnectNamedPipe",24},{"DispatchMessageA",906},{"DispatchMessageW",906},{"DisplayConfigGetDeviceInfo",24},{"DrawEdge",266},
-  {"DrawFocusRect",28},{"DrawIcon",155},{"DrawIconEx",911},{"DrawMenuBar",24},{"DrawTextA",923},{"DrawTextExA",931},{"DrawTextExW",931},{"DrawTextW",923},
-  {"DuplicateHandle",940},{"DuplicateIcon",256},{"DuplicateToken",950},{"DuplicateTokenEx",956},{"Ellipse",198},{"EmptyClipboard",253},{"EnableMenuItem",185},
-  {"EnableWindow",261},{"EncodePointer",296},{"EndDialog",28},{"EndPaint",966},{"EnterCriticalSection",889},{"EnumChildWindows",972},{"EnumDisplayDevicesA",979},
-  {"EnumDisplayDevicesW",979},{"EnumDisplayMonitors",986},{"EnumDynamicTimeZoneInformation",447},{"EnumFontFamiliesA",994},{"EnumFontFamiliesExA",1002},
-  {"EnumFontFamiliesExW",1002},{"EnumFontFamiliesW",994},{"EnumProcesses",883},{"EnumSystemLocalesW",1011},{"EnumUILanguagesW",1017},{"EqualPrefixSid",28},
-  {"EqualRect",28},{"EqualRgn",28},{"EqualSid",28},{"ExcludeClipRect",198},{"ExitProcess",1024},{"ExitThread",1024},{"ExitWindowsEx",273},
-  {"ExpandEnvironmentStringsA",464},{"ExpandEnvironmentStringsW",464},{"ExtCreatePen",1028},{"ExtSelectClipRgn",464},{"ExtTextOutA",1037},{"ExtTextOutW",1037},
-  {"ExtractAssociatedIconA",1048},{"ExtractAssociatedIconW",1048},{"ExtractIconA",1054},{"ExtractIconExA",1060},{"ExtractIconExW",1060},{"ExtractIconW",1054},
-  {"FileTimeToSystemTime",28},{"FillConsoleOutputAttribute",162},{"FillConsoleOutputCharacterA",162},{"FillRect",327},{"FillRgn",327},{"FindClose",24},
-  {"FindFirstFileA",256},{"FindFirstFileExW",1068},{"FindFirstFileW",256},{"FindNextFileA",28},{"FindNextFileW",28},{"FindResourceA",1048},
-  {"FindResourceExA",671},{"FindResourceExW",671},{"FindResourceW",1048},{"FindWindowA",256},{"FindWindowExA",523},{"FindWindowExW",523},{"FlashWindow",261},
-  {"FlashWindowEx",1077},{"FlsAlloc",1082},{"FlsFree",81},{"FlsGetValue",830},{"FlsSetValue",447},{"FlushConsoleInputBuffer",24},{"FlushFileBuffers",24},
-  {"FlushInstructionCache",327},{"FlushViewOfFile",28},{"FormatMessageA",1087},{"FormatMessageW",1087},{"FrameRect",327},{"FrameRgn",1097},{"FreeAddrInfoW",1105},
-  {"FreeConsole",253},{"FreeEnvironmentStringsA",24},{"FreeEnvironmentStringsW",24},{"FreeLibrary",24},{"FreeLibraryAndExitThread",76},{"FreeMibTable",47},
-  {"FreeSid",296},{"GdiFlush",253},{"GetACP",253},{"GetAce",950},{"GetAclInformation",266},{"GetActiveWindow",684},{"GetAdaptersAddresses",1110},
-  {"GetAddrInfoW",1119},{"GetAncestor",494},{"GetAsyncKeyState",81},{"GetAwarenessFromDpiAwarenessContext",24},{"GetBestInterface",447},{"GetBestInterfaceEx",28},
-  {"GetBinaryTypeW",28},{"GetBitmapBits",883},{"GetBkColor",24},{"GetBkMode",24},{"GetCPInfo",447},{"GetCapture",684},{"GetCaretBlinkTime",253},
-  {"GetCharABCWidthsFloatA",155},{"GetCharWidth32A",155},{"GetCharWidth32W",155},{"GetCharWidthA",155},{"GetCharWidthW",155},{"GetCharacterPlacementW",1127},
-  {"GetClassInfoA",1137},{"GetClassInfoExA",1144},{"GetClassInfoExW",1151},{"GetClassInfoW",1158},{"GetClassLongA",261},{"GetClassLongW",261},
-  {"GetClientRect",28},{"GetClipBox",28},{"GetClipRgn",28},{"GetClipboardData",830},{"GetClipboardFormatNameA",1165},{"GetClipboardFormatNameW",1165},
-  {"GetClipboardOwner",684},{"GetCommState",28},{"GetCommandLineA",684},{"GetCommandLineW",684},{"GetComputerNameA",28},{"GetComputerNameExW",488},
-  {"GetComputerNameW",28},{"GetConsoleCP",253},{"GetConsoleCursorInfo",28},{"GetConsoleMode",28},{"GetConsoleOutputCP",253},{"GetConsoleScreenBufferInfo",28},
-  {"GetConsoleWindow",684},{"GetCurrentDirectoryA",447},{"GetCurrentDirectoryW",447},{"GetCurrentObject",494},{"GetCurrentProcess",684},
-  {"GetCurrentProcessExplicitAppUserModelID",378},{"GetCurrentProcessId",253},{"GetCurrentProcessToken",1171},{"GetCurrentProcessorNumber",253},
-  {"GetCurrentThread",684},{"GetCurrentThreadId",253},{"GetCurrentThreadStackLimits",1174},{"GetCursorPos",24},{"GetDC",296},{"GetDIBits",1179},
-  {"GetDateFormatW",1189},{"GetDesktopWindow",684},{"GetDeviceCaps",261},{"GetDialogBaseUnits",253},{"GetDiskFreeSpaceA",1198},{"GetDiskFreeSpaceExA",33},
-  {"GetDiskFreeSpaceExW",33},{"GetDiskFreeSpaceW",1198},{"GetDisplayConfigBufferSizes",488},{"GetDlgCtrlID",24},{"GetDlgItem",494},{"GetDlgItemInt",979},
-  {"GetDlgItemTextA",979},{"GetDlgItemTextW",979},{"GetDoubleClickTime",253},{"GetDpiForMonitor",234},{"GetDpiForSystem",253},{"GetDpiForWindow",24},
-  {"GetDriveTypeA",24},{"GetDriveTypeW",24},{"GetDynamicTimeZoneInformation",24},{"GetEffectiveRightsFromAclW",1206},{"GetEnvironmentStrings",684},
-  {"GetEnvironmentStringsA",684},{"GetEnvironmentStringsW",684},{"GetEnvironmentVariableA",464},{"GetEnvironmentVariableW",464},{"GetExitCodeProcess",28},
-  {"GetExitCodeThread",28},{"GetFileAttributesA",24},{"GetFileAttributesExA",883},{"GetFileAttributesExW",883},{"GetFileAttributesW",24},
-  {"GetFileInformationByHandle",28},{"GetFileInformationByHandleEx",979},{"GetFileInformationByName",979},{"GetFileSize",28},{"GetFileSizeEx",28},
-  {"GetFileTime",33},{"GetFileType",24},{"GetFinalPathNameByHandleA",266},{"GetFinalPathNameByHandleW",266},{"GetFocus",684},{"GetForegroundWindow",684},
-  {"GetFullPathNameA",1213},{"GetFullPathNameW",1213},{"GetHandleInformation",28},{"GetIconInfo",1220},{"GetIfEntry2",24},{"GetIpForwardTable2",1226},
-  {"GetIpInterfaceTable",1226},{"GetKernelObjectSecurity",1231},{"GetKeyState",81},{"GetKeyboardLayout",830},{"GetKeyboardLayoutList",1226},
-  {"GetKeyboardState",24},{"GetLastError",253},{"GetLayout",24},{"GetLengthSid",24},{"GetLocalTime",47},{"GetLocaleInfoA",1239},{"GetLocaleInfoEx",979},
-  {"GetLocaleInfoW",1239},{"GetLogicalDriveStringsA",447},{"GetLogicalDrives",253},{"GetLogicalProcessorInformationEx",1246},{"GetLongPathNameA",464},
-  {"GetLongPathNameW",464},{"GetMenu",296},{"GetMenuItemCount",24},{"GetMenuItemID",261},{"GetMenuItemInfoA",1253},{"GetMenuItemInfoW",1261},
-  {"GetMenuItemRect",40},{"GetMenuState",185},{"GetMenuStringA",439},{"GetMenuStringW",439},{"GetMessageA",1269},{"GetMessageExtraInfo",684},
-  {"GetMessagePos",253},{"GetMessageTime",253},{"GetMessageW",1269},{"GetModuleBaseNameA",406},{"GetModuleBaseNameW",406},{"GetModuleFileNameA",464},
-  {"GetModuleFileNameExA",406},{"GetModuleFileNameExW",406},{"GetModuleFileNameW",464},{"GetModuleHandleA",296},{"GetModuleHandleExA",1277},
-  {"GetModuleHandleExW",1277},{"GetModuleHandleW",296},{"GetMonitorInfoA",28},{"GetMonitorInfoW",28},{"GetNamedPipeClientProcessId",28},
-  {"GetNamedPipeHandleStateA",1283},{"GetNamedPipeInfo",1198},{"GetNamedPipeServerProcessId",28},{"GetNamedSecurityInfoW",1293},{"GetNativeSystemInfo",1304},
-  {"GetNextDlgGroupItem",1054},{"GetNextDlgTabItem",1054},{"GetNumberOfConsoleInputEvents",28},{"GetOEMCP",253},{"GetObjectA",883},{"GetObjectType",24},
-  {"GetObjectW",883},{"GetOpenFileNameA",1309},{"GetOpenFileNameW",1314},{"GetOutlineTextMetricsA",1319},{"GetOverlappedResult",1326},
-  {"GetOverlappedResultEx",1334},{"GetParent",296},{"GetPhysicallyInstalledSystemMemory",24},{"GetPixel",185},{"GetPriorityClass",24},
-  {"GetPrivateProfileIntA",40},{"GetPrivateProfileIntW",40},{"GetPrivateProfileStringA",1343},{"GetPrivateProfileStringW",1343},{"GetProcAddress",256},
-  {"GetProcessAffinityMask",1352},{"GetProcessHeap",684},{"GetProcessId",24},{"GetProcessIdOfThread",24},{"GetProcessMemoryInfo",464},{"GetProcessTimes",1198},
-  {"GetProcessWindowStation",684},{"GetProcessWorkingSetSize",1352},{"GetProcessWorkingSetSizeEx",1358},{"GetProductInfo",1365},{"GetProfileIntA",464},
-  {"GetProfileStringA",1373},{"GetPropA",256},{"GetPropW",256},{"GetQueueStatus",81},{"GetQueuedCompletionStatus",1381},{"GetQueuedCompletionStatusEx",1389},
-  {"GetROP2",24},{"GetRgnBox",28},{"GetSaveFileNameA",1309},{"GetSaveFileNameW",1314},{"GetScrollInfo",883},{"GetSecurityDescriptorControl",327},
-  {"GetSecurityDescriptorDacl",1399},{"GetSecurityDescriptorGroup",1406},{"GetSecurityDescriptorLength",24},{"GetSecurityDescriptorOwner",1406},
-  {"GetSecurityDescriptorSacl",1399},{"GetSecurityInfo",1293},{"GetShortPathNameW",464},{"GetSidIdentifierAuthority",296},{"GetSidLengthRequired",81},
-  {"GetSidSubAuthority",494},{"GetSidSubAuthorityCount",296},{"GetStartupInfoA",1412},{"GetStartupInfoW",1417},{"GetStdHandle",830},{"GetStockObject",830},
-  {"GetStretchBltMode",24},{"GetStringTypeA",1422},{"GetStringTypeW",1430},{"GetSubMenu",494},{"GetSysColor",81},{"GetSysColorBrush",830},
-  {"GetSystemDefaultLCID",253},{"GetSystemDefaultLangID",253},{"GetSystemDirectoryA",261},{"GetSystemDirectoryW",261},{"GetSystemFirmwareTable",1239},
-  {"GetSystemInfo",1304},{"GetSystemMenu",494},{"GetSystemMetrics",81},{"GetSystemMetricsForDpi",273},{"GetSystemPowerStatus",24},{"GetSystemTime",47},
-  {"GetSystemTimeAsFileTime",47},{"GetSystemTimePreciseAsFileTime",47},{"GetSystemTimes",327},{"GetTempFileNameW",40},{"GetTempPathA",447},{"GetTempPathW",447},
-  {"GetTextAlign",24},{"GetTextColor",24},{"GetTextExtentExPointA",1437},{"GetTextExtentPoint32A",40},{"GetTextExtentPoint32W",40},{"GetTextExtentPointA",40},
-  {"GetTextExtentPointW",40},{"GetTextFaceA",883},{"GetTextFaceW",883},{"GetTextMetricsA",28},{"GetTextMetricsW",28},{"GetThreadDescription",452},
-  {"GetThreadDesktop",830},{"GetThreadDpiAwarenessContext",684},{"GetThreadIOPendingFlag",28},{"GetThreadId",24},{"GetThreadLocale",253},{"GetThreadPriority",24},
-  {"GetThreadTimes",1198},{"GetThreadUILanguage",253},{"GetTickCount",253},{"GetTickCount64",1447},{"GetTimeFormatW",1189},{"GetTimeZoneInformation",24},
-  {"GetTimeZoneInformationForYear",488},{"GetTokenInformation",1231},{"GetUnicastIpAddressTable",1226},{"GetUserDefaultLCID",253},{"GetUserDefaultLangID",253},
-  {"GetUserDefaultLocaleName",261},{"GetUserDefaultUILanguage",253},{"GetUserNameA",28},{"GetUserNameExW",488},{"GetUserNameW",28},
-  {"GetUserObjectInformationW",1231},{"GetVersion",253},{"GetVersionExA",24},{"GetVersionExW",24},{"GetViewportOrgEx",28},{"GetVolumeInformationA",1450},
-  {"GetVolumeInformationW",1450},{"GetVolumePathNameA",464},{"GetVolumePathNameW",464},{"GetWindow",494},{"GetWindowDC",296},{"GetWindowLongA",261},
-  {"GetWindowLongW",261},{"GetWindowOrgEx",28},{"GetWindowPlacement",28},{"GetWindowRect",28},{"GetWindowTextA",464},{"GetWindowTextLengthA",24},
-  {"GetWindowTextLengthW",24},{"GetWindowTextW",464},{"GetWindowThreadProcessId",28},{"GetWindowsDirectoryA",261},{"GetWindowsDirectoryW",261},
-  {"GlobalAlloc",1461},{"GlobalFree",296},{"GlobalLock",296},{"GlobalMemoryStatus",1466},{"GlobalMemoryStatusEx",24},{"GlobalReAlloc",1054},{"GlobalUnlock",24},
-  {"GradientFill",1471},{"HeapAlloc",1480},{"HeapCreate",1486},{"HeapFree",883},{"HeapQueryInformation",370},{"HeapReAlloc",5},{"HeapSetInformation",234},
-  {"HeapSize",1480},{"HeapValidate",883},{"HideCaret",24},{"HiliteMenuItem",266},{"HttpQueryInfoA",1492},{"IIDFromString",28},{"ILCreateFromPathA",296},
-  {"ILCreateFromPathW",296},{"ILFree",47},{"IcmpCloseHandle",24},{"IcmpCreateFile",684},{"IcmpSendEcho",1500},{"ImmGetCompositionStringW",979},
-  {"ImmGetContext",296},{"ImmReleaseContext",28},{"ImmSetCompositionFontA",28},{"ImmSetCompositionWindow",28},{"ImpersonateSelf",81},{"InetNtopA",1512},
-  {"InetNtopW",1512},{"InetPtonA",488},{"InetPtonW",488},{"InflateRect",185},{"InitCommonControls",367},{"InitCommonControlsEx",24},
-  {"InitOnceBeginInitialize",1519},{"InitOnceComplete",1527},{"InitOnceExecuteOnce",1534},{"InitOnceInitialize",1543},{"InitializeAcl",185},
-  {"InitializeConditionVariable",1548},{"InitializeCriticalSection",889},{"InitializeCriticalSectionAndSpinCount",1553},{"InitializeCriticalSectionEx",1559},
-  {"InitializeProcThreadAttributeList",1566},{"InitializeSListHead",47},{"InitializeSRWLock",150},{"InitializeSecurityDescriptor",261},{"InitializeSid",464},
-  {"InsertMenuA",1573},{"InsertMenuItemA",1581},{"InsertMenuItemW",1589},{"InsertMenuW",1573},{"InterlockedCompareExchange",185},
-  {"InterlockedCompareExchange64",1597},{"InterlockedDecrement",24},{"InterlockedExchange",261},{"InterlockedExchangeAdd",261},{"InterlockedFlushSList",296},
-  {"InterlockedIncrement",24},{"InterlockedPopEntrySList",296},{"InterlockedPushEntrySList",1603},{"InterlockedPushListSListEx",1609},{"InternetCloseHandle",24},
-  {"InternetGetConnectedState",261},{"InternetOpenA",1618},{"InternetOpenUrlA",1626},{"InternetOpenUrlW",1626},{"InternetOpenW",1618},
-  {"InternetQueryDataAvailable",40},{"InternetQueryOptionA",234},{"InternetReadFile",40},{"InternetSetOptionA",979},{"IntersectClipRect",198},
-  {"IntersectRect",327},{"InvalidateRect",464},{"InvalidateRgn",464},{"InvertRect",28},{"IsBadReadPtr",28},{"IsBadWritePtr",28},{"IsCharAlphaA",81},
-  {"IsDBCSLeadByteEx",273},{"IsDebuggerPresent",253},{"IsDialogMessageA",1635},{"IsDialogMessageW",1635},{"IsDlgButtonChecked",261},{"IsIconic",24},{"IsMenu",24},
-  {"IsProcessInJob",327},{"IsProcessorFeaturePresent",81},{"IsRectEmpty",24},{"IsThreadAFiber",253},{"IsThreadDesktopComposited",253},{"IsValidAcl",24},
-  {"IsValidCodePage",81},{"IsValidDpiAwarenessContext",24},{"IsValidLocale",273},{"IsValidSecurityDescriptor",24},{"IsValidSid",24},{"IsWindow",24},
-  {"IsWindowEnabled",24},{"IsWindowVisible",24},{"IsWow64Process",28},{"IsWow64Process2",327},{"IsZoomed",24},{"K32EnumProcessModules",1641},
-  {"K32EnumProcesses",883},{"K32GetModuleBaseNameA",406},{"K32GetModuleBaseNameW",406},{"K32GetModuleFileNameExA",406},{"K32GetModuleFileNameExW",406},
-  {"K32GetProcessMemoryInfo",1648},{"KillTimer",28},{"LCIDToLocaleName",1655},{"LCMapStringA",418},{"LCMapStringEx",427},{"LCMapStringW",418},
-  {"LeaveCriticalSection",889},{"LineTo",185},{"LoadAcceleratorsA",256},{"LoadAcceleratorsW",256},{"LoadBitmapA",256},{"LoadBitmapW",256},{"LoadCursorA",256},
-  {"LoadCursorW",256},{"LoadIconA",256},{"LoadIconW",256},{"LoadImageA",1662},{"LoadImageW",1662},{"LoadLibraryA",296},{"LoadLibraryExA",1054},
-  {"LoadLibraryExW",1054},{"LoadLibraryW",296},{"LoadMenuA",256},{"LoadMenuIndirectA",296},{"LoadMenuIndirectW",296},{"LoadMenuW",256},{"LoadResource",256},
-  {"LoadStringA",979},{"LoadStringW",979},{"LocalAlloc",1461},{"LocalFileTimeToFileTime",28},{"LocalFree",296},{"LocalReAlloc",1054},{"LockFile",198},
-  {"LockFileEx",1671},{"LockResource",296},{"LookupIconIdFromDirectory",261},{"LookupIconIdFromDirectoryEx",198},{"LookupPrivilegeValueA",327},
-  {"LookupPrivilegeValueW",327},{"LsaFreeMemory",24},{"MapDialogRect",28},{"MapViewOfFile",1681},{"MapViewOfFileEx",1689},{"MapVirtualKeyA",273},
-  {"MapVirtualKeyExA",1698},{"MapVirtualKeyExW",1698},{"MapVirtualKeyW",273},{"MapWindowPoints",406},{"MessageBeep",81},{"MessageBoxA",406},
-  {"MessageBoxIndirectW",1704},{"MessageBoxW",406},{"ModifyMenuA",1573},{"ModifyMenuW",1573},{"MonitorFromPoint",1709},{"MonitorFromRect",494},
-  {"MonitorFromWindow",494},{"MoveFileA",28},{"MoveFileExA",464},{"MoveFileExW",464},{"MoveFileW",28},{"MoveFileWithProgressA",1714},
-  {"MoveFileWithProgressW",1714},{"MoveToEx",155},{"MoveWindow",1723},{"MsgWaitForMultipleObjects",1732},{"MsgWaitForMultipleObjectsEx",1732},{"MulDiv",1740},
-  {"MultiByteToWideChar",418},{"NotifyIpInterfaceChange",1746},{"NotifyRouteChange2",1746},{"NotifyUnicastIpAddressChange",1746},{"NtClose",24},
-  {"NtDelayExecution",447},{"NtQueryInformationProcess",1231},{"NtQueryMultipleValueKey",1755},{"NtQueryObject",1231},{"NtQuerySystemInformation",1430},
-  {"NtQueryVolumeInformationFile",1765},{"NtWaitForSingleObject",883},{"NtYieldExecution",253},{"OfferVirtualMemory",464},{"OffsetRect",185},{"OffsetRgn",185},
-  {"OffsetViewportOrgEx",155},{"OffsetWindowOrgEx",155},{"OleInitialize",24},{"OleUninitialize",367},{"OpenClipboard",24},{"OpenDesktopW",649},
-  {"OpenEventA",1774},{"OpenEventW",1774},{"OpenFileMappingA",1774},{"OpenFileMappingW",1774},{"OpenInputDesktop",706},{"OpenMutexW",1774},{"OpenProcess",706},
-  {"OpenProcessToken",950},{"OpenSemaphoreW",1774},{"OpenThread",706},{"OpenThreadToken",1566},{"OpenWaitableTimerW",1774},{"OpenWindowStationW",517},
-  {"OutputDebugStringA",47},{"OutputDebugStringW",47},{"PaintRgn",28},{"PatBlt",1723},{"PathAddBackslashW",296},{"PathAppendA",28},{"PathAppendW",28},
-  {"PathCchAppend",327},{"PathCchCombine",33},{"PathCchCombineEx",1373},{"PathCchRemoveFileSpec",28},{"PathCchSkipRoot",452},{"PathCombineA",1048},
-  {"PathCombineW",1048},{"PathFileExistsA",24},{"PathFileExistsW",24},{"PathFindExtensionA",296},{"PathFindExtensionW",296},{"PathFindFileNameA",296},
-  {"PathFindFileNameW",296},{"PathIsDirectoryA",24},{"PathIsDirectoryW",24},{"PathIsRelativeA",24},{"PathIsRelativeW",24},{"PathRemoveExtensionW",47},
-  {"PathRemoveFileSpecA",24},{"PathRemoveFileSpecW",24},{"PathStripPathA",47},{"PathStripPathW",47},{"PeekConsoleInputA",40},{"PeekConsoleInputW",40},
-  {"PeekMessageA",1780},{"PeekMessageW",1780},{"PeekNamedPipe",1789},{"Pie",241},{"PlaySound",464},{"PlaySoundA",464},{"PlaySoundW",464},{"PolyBezier",464},
-  {"PolyBezierTo",464},{"PolyPolygon",406},{"Polygon",464},{"Polyline",464},{"PolylineTo",464},{"PostMessageA",234},{"PostMessageW",234},
-  {"PostQueuedCompletionStatus",1798},{"PostQuitMessage",1024},{"PostThreadMessageA",1806},{"PostThreadMessageW",1806},{"PrefetchVirtualMemory",1813},
-  {"PrivateExtractIconsW",1821},{"Process32First",1832},{"Process32Next",1832},{"ProcessPrng",28},{"PtInRect",1838},{"PtInRegion",185},{"PulseEvent",24},
-  {"QueryDepthSList",24},{"QueryDisplayConfig",1843},{"QueryFullProcessImageNameW",234},{"QueryInformationJobObject",1231},{"QueryInterruptTime",47},
-  {"QueryInterruptTimePrecise",47},{"QueryPerformanceCounter",24},{"QueryPerformanceFrequency",24},{"QueryUnbiasedInterruptTime",24},
-  {"QueryUnbiasedInterruptTimePrecise",47},{"QueueUserAPC",1852},{"RaiseException",1859},{"RaiseFailFastException",1866},{"ReadConsoleA",1873},
-  {"ReadConsoleInputA",40},{"ReadConsoleInputW",40},{"ReadConsoleW",1873},{"ReadFile",1881},{"ReadFileEx",1890},{"RealizePalette",24},{"ReclaimVirtualMemory",28},
-  {"RectInRegion",28},{"Rectangle",198},{"RedrawWindow",406},{"RegCloseKey",24},{"RegCreateKeyA",1900},{"RegCreateKeyExA",1906},{"RegCreateKeyExW",1906},
-  {"RegCreateKeyW",1900},{"RegDeleteKeyA",28},{"RegDeleteKeyExA",266},{"RegDeleteKeyExW",266},{"RegDeleteKeyW",28},{"RegDeleteTreeA",28},{"RegDeleteTreeW",28},
-  {"RegDeleteValueA",28},{"RegDeleteValueW",28},{"RegEnumKeyA",979},{"RegEnumKeyExA",1919},{"RegEnumKeyExW",1919},{"RegEnumKeyW",979},{"RegEnumValueA",1919},
-  {"RegEnumValueW",1919},{"RegFlushKey",24},{"RegGetValueA",1930},{"RegGetValueW",1930},{"RegNotifyChangeKeyValue",1940},{"RegOpenKeyA",1900},
-  {"RegOpenKeyExA",1948},{"RegOpenKeyExW",1948},{"RegOpenKeyW",1900},{"RegOverridePredefKey",28},{"RegQueryInfoKeyA",1956},{"RegQueryInfoKeyW",1956},
-  {"RegQueryValueA",33},{"RegQueryValueExA",1971},{"RegQueryValueExW",1971},{"RegSetKeyValueA",1980},{"RegSetKeyValueW",1980},{"RegSetValueExA",1989},
-  {"RegSetValueExW",1989},{"RegisterClassA",1998},{"RegisterClassExA",2003},{"RegisterClassExW",2008},{"RegisterClassW",2013},{"RegisterClipboardFormatA",24},
-  {"RegisterClipboardFormatW",24},{"RegisterWaitForSingleObject",2018},{"RegisterWindowMessageA",24},{"RegisterWindowMessageW",24},{"ReleaseCapture",253},
-  {"ReleaseDC",28},{"ReleaseMutex",24},{"ReleaseSRWLockExclusive",150},{"ReleaseSRWLockShared",150},{"ReleaseSemaphore",883},{"RemoveDirectoryA",24},
-  {"RemoveDirectoryW",24},{"RemoveMenu",185},{"RemovePropA",256},{"RemovePropW",256},{"RemoveVectoredContinueHandler",24},{"RemoveVectoredExceptionHandler",24},
-  {"ReplaceFileW",2028},{"ResetEvent",24},{"RestoreDC",261},{"ResumeThread",24},{"RevertToSelf",253},{"RoInitialize",81},{"RoUninitialize",367},
-  {"RoundRect",2037},{"RtlCompareMemory",1048},{"RtlFreeUnicodeString",2047},{"RtlGetNtVersionNumbers",2052},{"RtlGetVersion",24},{"RtlInitUnicodeString",2058},
-  {"RtlIpv4AddressToStringA",256},{"RtlIpv4AddressToStringW",256},{"RtlNtStatusToDosError",81},{"RtlPcToFileHeader",2064},{"RtlUTF8ToUnicodeN",1231},
-  {"RtlUnicodeToUTF8N",1231},{"SHAddToRecentDocs",2069},{"SHAppBarMessage",2074},{"SHChangeNotify",2080},{"SHCreateDirectoryExA",2087},
-  {"SHCreateDirectoryExW",2087},{"SHCreateItemFromParsingName",2094},{"SHGetFileInfoA",2101},{"SHGetFileInfoW",2110},{"SHGetFolderLocation",2119},
-  {"SHGetFolderPathA",1231},{"SHGetFolderPathW",1231},{"SHGetKnownFolderPath",1213},{"SHGetPathFromIDList",28},{"SHGetPathFromIDListA",28},
-  {"SHGetPathFromIDListW",28},{"SHGetPropertyStoreForWindow",1900},{"SHGetSpecialFolderLocation",950},{"SHGetSpecialFolderPathA",266},
-  {"SHGetSpecialFolderPathW",266},{"SHGetStockIconInfo",2127},{"SaveDC",24},{"ScreenToClient",28},{"ScrollConsoleScreenBufferA",2134},
-  {"ScrollConsoleScreenBufferW",2134},{"SearchPathW",2142},{"SelectClipRgn",28},{"SelectObject",256},{"SelectPalette",1054},{"SendDlgItemMessageA",2151},
-  {"SendDlgItemMessageW",2151},{"SendMessageA",5},{"SendMessageTimeoutA",2159},{"SendMessageTimeoutW",2159},{"SendMessageW",5},{"SetActiveWindow",296},
-  {"SetBitmapBits",883},{"SetBkColor",261},{"SetBkMode",261},{"SetBrushOrgEx",155},{"SetCapture",296},{"SetCaretPos",273},{"SetClassLongA",185},
-  {"SetClassLongW",185},{"SetClipboardData",1461},{"SetCommBreak",24},{"SetCommState",28},{"SetCommTimeouts",28},{"SetConsoleCP",81},
-  {"SetConsoleCtrlHandler",2169},{"SetConsoleCursorInfo",28},{"SetConsoleCursorPosition",261},{"SetConsoleMode",261},{"SetConsoleOutputCP",81},
-  {"SetConsoleScreenBufferSize",261},{"SetConsoleTextAttribute",261},{"SetConsoleTitleA",24},{"SetConsoleWindowInfo",883},{"SetCriticalSectionSpinCount",1553},
-  {"SetCurrentDirectoryA",24},{"SetCurrentDirectoryW",24},{"SetCurrentProcessExplicitAppUserModelID",24},{"SetCursor",296},{"SetDIBits",1179},
-  {"SetDIBitsToDevice",2175},{"SetDefaultDllDirectories",81},{"SetDlgItemInt",191},{"SetDlgItemTextA",883},{"SetDlgItemTextW",883},{"SetEndOfFile",24},
-  {"SetEntriesInAclA",2190},{"SetEntriesInAclW",2198},{"SetEnvironmentVariableA",28},{"SetEnvironmentVariableW",28},{"SetErrorMode",81},{"SetEvent",24},
-  {"SetFileAttributesA",261},{"SetFileAttributesW",261},{"SetFileInformationByHandle",979},{"SetFilePointer",979},{"SetFilePointerEx",2206},{"SetFileTime",33},
-  {"SetFocus",296},{"SetForegroundWindow",24},{"SetGraphicsMode",261},{"SetHandleInformation",185},{"SetInformationJobObject",979},
-  {"SetKernelObjectSecurity",883},{"SetKeyboardState",24},{"SetLastError",1024},{"SetLayout",261},{"SetMapMode",261},{"SetMapperFlags",261},{"SetMenu",28},
-  {"SetMenuDefaultItem",185},{"SetMenuInfo",2213},{"SetMenuItemInfoA",1581},{"SetMenuItemInfoW",1589},{"SetNamedPipeHandleState",33},
-  {"SetNamedSecurityInfoW",2219},{"SetPaletteEntries",155},{"SetPixel",191},{"SetPixelV",191},{"SetPolyFillMode",261},{"SetPriorityClass",261},
-  {"SetProcessDefaultLayout",81},{"SetProcessDpiAwarenessContext",24},{"SetProcessWindowStation",24},{"SetProcessWorkingSetSize",327},
-  {"SetProcessWorkingSetSizeEx",406},{"SetPropA",327},{"SetPropW",327},{"SetROP2",261},{"SetRect",198},{"SetRectEmpty",24},{"SetRectRgn",198},
-  {"SetScrollInfo",979},{"SetSecurityDescriptorControl",185},{"SetSecurityDescriptorDacl",979},{"SetSecurityDescriptorGroup",464},
-  {"SetSecurityDescriptorOwner",464},{"SetSecurityDescriptorSacl",979},{"SetSecurityInfo",2219},{"SetStdHandle",447},{"SetStretchBltMode",261},
-  {"SetTextAlign",261},{"SetTextCharacterExtra",261},{"SetTextColor",261},{"SetThreadAffinityMask",256},{"SetThreadDescription",28},{"SetThreadDesktop",24},
-  {"SetThreadDpiAwarenessContext",296},{"SetThreadIdealProcessor",261},{"SetThreadLocale",81},{"SetThreadPriority",261},{"SetThreadPriorityBoost",261},
-  {"SetThreadStackGuarantee",24},{"SetThreadUILanguage",81},{"SetTimer",2229},{"SetTokenInformation",979},{"SetUnhandledExceptionFilter",2237},
-  {"SetViewportOrgEx",155},{"SetWaitableTimer",2242},{"SetWaitableTimerEx",2252},{"SetWindowLongA",185},{"SetWindowLongW",185},{"SetWindowOrgEx",155},
-  {"SetWindowPlacement",28},{"SetWindowPos",2264},{"SetWindowRgn",464},{"SetWindowTextA",28},{"SetWindowTextW",28},{"SetupDiDestroyDeviceInfoList",24},
-  {"SetupDiEnumDeviceInfo",2274},{"SetupDiEnumDeviceInterfaces",2281},{"SetupDiGetClassDevsA",671},{"SetupDiGetClassDevsW",671},{"ShellAboutA",33},
-  {"ShellAboutW",33},{"ShellExecuteA",2291},{"ShellExecuteExA",2300},{"ShellExecuteExW",2305},{"ShellExecuteW",2291},{"Shell_NotifyIconA",2310},
-  {"Shell_NotifyIconGetRect",2316},{"Shell_NotifyIconW",2322},{"ShowCaret",24},{"ShowCursor",81},{"ShowWindow",261},{"SignalObjectAndWait",266},
-  {"SizeofResource",28},{"Sleep",1024},{"SleepConditionVariableCS",2328},{"SleepConditionVariableSRW",2336},{"SleepEx",273},{"StrCmpIW",28},{"StrStrA",256},
-  {"StrStrIA",256},{"StrStrIW",256},{"StrStrW",256},{"StretchBlt",220},{"StretchDIBits",2345},{"StringFromCLSID",452},{"StringFromGUID2",464},
-  {"StringFromIID",452},{"SubtractRect",327},{"SuspendThread",24},{"SwitchDesktop",24},{"SwitchToThread",253},{"SysAllocString",296},{"SysAllocStringLen",494},
-  {"SysFreeString",47},{"SysReAllocString",2361},{"SysStringByteLen",24},{"SysStringLen",24},{"SystemFunction036",261},{"SystemParametersInfoA",1239},
-  {"SystemParametersInfoForDpi",2366},{"SystemParametersInfoW",1239},{"SystemTimeToFileTime",28},{"SystemTimeToTzSpecificLocalTime",327},
-  {"SystemTimeToTzSpecificLocalTimeEx",327},{"TerminateJobObject",261},{"TerminateProcess",261},{"TerminateThread",261},{"TextOutA",1940},{"TextOutW",1940},
-  {"TlsAlloc",253},{"TlsFree",81},{"TlsGetValue",830},{"TlsSetValue",447},{"ToAsciiEx",2374},{"ToUnicode",2383},{"ToUnicodeEx",2392},{"TrackMouseEvent",2402},
-  {"TrackPopupMenu",2407},{"TrackPopupMenuEx",2417},{"TranslateAcceleratorA",2426},{"TranslateAcceleratorW",2426},{"TranslateCharsetInfo",464},
-  {"TranslateMessage",2433},{"TransparentBlt",220},{"TryAcquireSRWLockExclusive",2438},{"TryAcquireSRWLockShared",2438},{"TryEnterCriticalSection",2443},
-  {"TzSpecificLocalTimeToSystemTime",327},{"TzSpecificLocalTimeToSystemTimeEx",327},{"URLDownloadToFileA",2134},{"URLDownloadToFileW",2134},
-  {"UnhandledExceptionFilter",0},{"UnionRect",327},{"UnlockFile",198},{"UnlockFileEx",2448},{"UnmapViewOfFile",24},{"UnrealizeObject",24},{"UnregisterClassA",28},
-  {"UnregisterClassW",28},{"UnregisterWait",24},{"UnregisterWaitEx",28},{"UpdateColors",24},{"UpdateProcThreadAttribute",2457},{"UpdateWindow",24},
-  {"ValidateRgn",28},{"VariantClear",2467},{"VariantInit",2472},{"VerSetConditionMask",2477},{"VerifyVersionInfoA",2483},{"VerifyVersionInfoW",2483},
-  {"VirtualAlloc",2489},{"VirtualAlloc2",2496},{"VirtualAllocEx",2507},{"VirtualFree",464},{"VirtualFreeEx",406},{"VirtualLock",28},{"VirtualProtect",40},
-  {"VirtualProtectEx",2134},{"VirtualQuery",2515},{"VirtualQueryEx",2522},{"VirtualUnlock",28},{"WSAAsyncSelect",266},{"WSACleanup",253},{"WSAGetLastError",253},
-  {"WSAIoctl",2530},{"WSASetLastError",1024},{"WSASocketA",2544},{"WSASocketW",2544},{"WSAStartup",2553},{"WaitForInputIdle",261},{"WaitForMultipleObjects",2559},
-  {"WaitForMultipleObjectsEx",1732},{"WaitForSingleObject",261},{"WaitForSingleObjectEx",185},{"WaitNamedPipeA",261},{"WaitNamedPipeW",261},{"WaitOnAddress",406},
-  {"WakeAllConditionVariable",1548},{"WakeByAddressAll",47},{"WakeByAddressSingle",47},{"WakeConditionVariable",1548},{"WideCharToMultiByte",2566},
-  {"WinHelpA",40},{"WinHelpW",40},{"WindowFromPoint",2577},{"WriteConsoleA",1873},{"WriteConsoleW",1873},{"WriteFile",1881},{"WritePrivateProfileStringA",33},
-  {"WritePrivateProfileStringW",33},{"ZwClose",24},{"ZwDelayExecution",447},{"_TrackMouseEvent",2402},{"__WSAFDIsSet",2581},{"___lc_codepage_func",126},
-  {"___mb_cur_max_func",126},{"__acrt_iob_func",2587},{"__daylight",1171},{"__doserrno",1171},{"__dstbias",1171},{"__fpe_flt_rounds",126},{"__iob_func",2591},
-  {"__iscsym",2594},{"__iscsymf",2594},{"__p___argc",1171},{"__p___argv",2598},{"__p___wargc",1171},{"__p___wargv",2598},{"__p__commode",1171},
-  {"__p__environ",2598},{"__p__fmode",1171},{"__p__pgmptr",2598},{"__p__wenviron",2598},{"__p__wpgmptr",2598},{"__pctype_func",1171},{"__set_app_type",146},
-  {"__setusermatherr",2601},{"__stdio_common_vfprintf",2606},{"__stdio_common_vfprintf_p",2606},{"__stdio_common_vfprintf_s",2606},
-  {"__stdio_common_vfscanf",2606},{"__stdio_common_vfwprintf",2606},{"__stdio_common_vfwprintf_p",2606},{"__stdio_common_vfwprintf_s",2606},
-  {"__stdio_common_vfwscanf",2606},{"__stdio_common_vsnprintf_s",2615},{"__stdio_common_vsnwprintf_s",2615},{"__stdio_common_vsprintf",2626},
-  {"__stdio_common_vsprintf_p",2626},{"__stdio_common_vsprintf_s",2626},{"__stdio_common_vsscanf",2626},{"__stdio_common_vswprintf",2626},
-  {"__stdio_common_vswprintf_p",2626},{"__stdio_common_vswprintf_s",2626},{"__stdio_common_vswscanf",2626},{"__sys_errlist",2598},{"__sys_nerr",1171},
-  {"__timezone",1171},{"__tzname",2598},{"_abs64",2636},{"_access",2640},{"_access_s",2640},{"_aligned_free",111},{"_aligned_malloc",2645},
-  {"_aligned_msize",2650},{"_aligned_offset_malloc",2650},{"_aligned_realloc",2650},{"_amsg_exit",146},{"_assert",2656},{"_atoi64",2662},{"_beginthread",2666},
-  {"_beginthreadex",2673},{"_c_exit",115},{"_callnewh",2683},{"_calloc_base",2645},{"_cexit",115},{"_chdir",2683},{"_chgsign",2687},{"_chmod",2640},
-  {"_chsize",2691},{"_chsize_s",2696},{"_clearfp",126},{"_close",2594},{"_commit",2594},{"_configthreadlocale",2594},{"_configure_narrow_argv",2594},
-  {"_configure_wide_argv",2594},{"_control87",2691},{"_controlfp",2691},{"_controlfp_s",2701},{"_copysign",2707},{"_copysignf",2712},{"_create_locale",2717},
-  {"_crt_atexit",2722},{"_ctime64",2727},{"_dclass",2731},{"_difftime32",2735},{"_difftime64",2740},{"_dsign",2731},{"_dup",2594},{"_dup2",2691},
-  {"_dupenv_s",2745},{"_endthread",115},{"_endthreadex",146},{"_eof",2594},{"_errno",1171},{"_execute_onexit_table",2751},{"_exit",146},{"_expand",2645},
-  {"_fcloseall",126},{"_fdclass",2756},{"_fdopen",2760},{"_fdsign",2756},{"_fflush_nolock",2765},{"_fgetc_nolock",2765},{"_fgetwc_nolock",2765},
-  {"_filelength",2594},{"_filelengthi64",2769},{"_fileno",2765},{"_finite",2731},{"_finitef",2756},{"_flushall",126},{"_fpreset",115},{"_fputc_nolock",2773},
-  {"_fputwc_nolock",2773},{"_fread_nolock",2778},{"_free_base",111},{"_free_locale",2785},{"_fseek_nolock",2790},{"_fseeki64",2796},{"_fseeki64_nolock",2796},
-  {"_fsopen",2802},{"_fstat64",2808},{"_fstat64i32",2808},{"_ftell_nolock",2765},{"_ftelli64",2813},{"_ftelli64_nolock",2813},{"_ftime64",111},
-  {"_ftime64_s",2683},{"_fullpath",2650},{"_fwrite_nolock",2778},{"_get_current_locale",1171},{"_get_daylight",2683},{"_get_dstbias",2683},{"_get_errno",2683},
-  {"_get_initial_narrow_environment",2598},{"_get_initial_wide_environment",2598},{"_get_invalid_parameter_handler",1171},
-  {"_get_narrow_winmain_command_line",1171},{"_get_osfhandle",2817},{"_get_pgmptr",2821},{"_get_timezone",2683},{"_get_tzname",2825},
-  {"_get_wide_winmain_command_line",1171},{"_get_wpgmptr",2821},{"_getc_nolock",2765},{"_getch",126},{"_getcwd",2832},{"_getdcwd",2837},{"_getdrives",126},
-  {"_getmaxstdio",126},{"_getpid",126},{"_gmtime32",2727},{"_gmtime32_s",135},{"_gmtime64",2727},{"_gmtime64_s",135},{"_hypot",2707},{"_hypotf",2712},
-  {"_i64toa",2843},{"_i64toa_s",2849},{"_i64tow",2843},{"_i64tow_s",2849},{"_initialize_narrow_environment",126},{"_initialize_onexit_table",2751},
-  {"_initialize_wide_environment",126},{"_initterm",2856},{"_initterm_e",2861},{"_invalid_parameter_noinfo",115},{"_invalid_parameter_noinfo_noreturn",115},
-  {"_isatty",2594},{"_isctype",2691},{"_isctype_l",2866},{"_isnan",2731},{"_isnanf",2756},{"_iswctype_l",2866},{"_itoa",2837},{"_itoa_s",2873},{"_itow",2837},
-  {"_itow_s",2873},{"_kbhit",126},{"_localtime64",2727},{"_localtime64_s",135},{"_lock",146},{"_lock_file",2880},{"_locking",2884},{"_logb",2687},{"_lseek",2884},
-  {"_lseeki64",2890},{"_ltoa",2837},{"_ltoa_s",2873},{"_ltow",2837},{"_ltow_s",2873},{"_malloc_base",2727},{"_mbclen",2727},{"_mbschr",2832},{"_mbsdec",2645},
-  {"_mbsinc",2727},{"_mbslen",2727},{"_mbstowcs_s_l",2896},{"_memicmp",140},{"_mkdir",2683},{"_mktemp",2727},{"_mktemp_s",135},{"_mktime64",2662},{"_msize",2727},
-  {"_msize_base",2727},{"_onexit",2906},{"_open",2701},{"_open_osfhandle",2640},{"_pipe",2701},{"_putc_nolock",2773},{"_putenv",2683},{"_putenv_s",135},
-  {"_query_new_handler",1171},{"_read",2911},{"_realloc_base",2645},{"_recalloc",2650},{"_register_onexit_function",2917},
-  {"_register_thread_local_exe_atexit_callback",2924},{"_rmdir",2683},{"_scalb",2929},{"_seh_filter_dll",2808},{"_seh_filter_exe",2808},
-  {"_set_abort_behavior",2691},{"_set_app_type",146},{"_set_errno",2594},{"_set_fmode",2594},{"_set_invalid_parameter_handler",2934},{"_set_new_mode",2594},
-  {"_setmaxstdio",2594},{"_setmode",2691},{"_snprintf",2939},{"_snwprintf",2946},{"_sopen",2953},{"_sopen_s",2960},{"_stat64",135},{"_stat64i32",135},
-  {"_statusfp",126},{"_strcoll_l",2968},{"_strdate",2727},{"_strdup",2727},{"_stricmp",135},{"_stricoll",135},{"_strlwr",2727},{"_strlwr_s",135},
-  {"_strnicmp",140},{"_strrev",2727},{"_strtime",2727},{"_strtod_l",2975},{"_strtoi64",2982},{"_strtoui64",2982},{"_strupr",2727},{"_strupr_s",135},
-  {"_tell",2594},{"_telli64",2769},{"_time32",2683},{"_time64",2662},{"_tolower",2594},{"_toupper",2594},{"_towlower_l",2988},{"_towupper_l",2988},{"_tzset",115},
-  {"_ui64toa",2843},{"_ui64toa_s",2849},{"_ui64tow",2843},{"_ui64tow_s",2849},{"_ultoa",2837},{"_ultoa_s",2873},{"_ultow",2837},{"_ungetc_nolock",2773},
-  {"_ungetwc_nolock",2773},{"_unlink",2683},{"_unlock",146},{"_unlock_file",2880},{"_vscprintf",135},{"_vscwprintf",135},{"_vsnprintf",2994},{"_vsnwprintf",2994},
-  {"_waccess",2640},{"_waccess_s",2640},{"_wasctime",2727},{"_wassert",2656},{"_wchdir",2683},{"_wchmod",2640},{"_wcreate_locale",2717},{"_wcsdup",2727},
-  {"_wcserror",2817},{"_wcserror_s",3001},{"_wcsicmp",135},{"_wcsicmp_l",2968},{"_wcsicoll",135},{"_wcslwr",2727},{"_wcslwr_s",135},{"_wcsnicmp",140},
-  {"_wcsnset",3007},{"_wcsrev",2727},{"_wcsset",2832},{"_wcstod_l",2975},{"_wcstoi64",2982},{"_wcstombs_l",3013},{"_wcstoui64",2982},{"_wcsupr",2727},
-  {"_wcsupr_s",135},{"_wctime64",2727},{"_wdupenv_s",2745},{"_wfdopen",2760},{"_wfopen",3021},{"_wfopen_s",3026},{"_wfreopen",3032},{"_wfreopen_s",3038},
-  {"_wfsopen",2802},{"_wfullpath",2650},{"_wgetcwd",2832},{"_wgetdcwd",2837},{"_wgetenv",2727},{"_wgetenv_s",3045},{"_wmkdir",2683},{"_wmktemp_s",135},
-  {"_wopen",2701},{"_wputenv",2683},{"_wputenv_s",135},{"_wremove",2683},{"_wrename",135},{"_write",2911},{"_wrmdir",2683},{"_wsetlocale",2717},{"_wsopen",2953},
-  {"_wsopen_s",2960},{"_wstat64",135},{"_wstat64i32",135},{"_wtof",3052},{"_wtoi",2683},{"_wtoi64",2662},{"_wtol",2683},{"_wtoll",2662},{"_wunlink",2683},
-  {"abort",115},{"abs",2594},{"accept",1048},{"acos",2687},{"acosf",3056},{"acosh",2687},{"acoshf",3056},{"asctime",2727},{"asctime_s",140},{"asin",2687},
-  {"asinf",3056},{"asinh",2687},{"asinhf",3056},{"atan",2687},{"atan2",2707},{"atan2f",2712},{"atanf",3056},{"atanh",2687},{"atanhf",3056},{"atexit",2722},
-  {"atof",3052},{"atoi",2683},{"atol",2683},{"atoll",2662},{"bind",464},{"bsearch",3060},{"btowc",2594},{"calloc",2645},{"cbrt",2687},{"cbrtf",3056},
-  {"ceil",2687},{"ceilf",3056},{"clearerr",2880},{"clearerr_s",2765},{"clock",126},{"closesocket",24},{"connect",464},{"copysign",2707},{"copysignf",2712},
-  {"cos",2687},{"cosf",3056},{"cosh",2687},{"coshf",3056},{"div",3069},{"erf",2687},{"erfc",2687},{"erfcf",3056},{"erff",3056},{"exit",146},{"exp",2687},
-  {"exp2",2687},{"exp2f",3056},{"expf",3056},{"expm1",2687},{"expm1f",3056},{"fabs",2687},{"fabsf",3056},{"fclose",2765},{"fdim",2707},{"feclearexcept",2594},
-  {"fegetenv",2683},{"fegetround",126},{"feholdexcept",2683},{"feof",2765},{"ferror",2765},{"fesetenv",2683},{"fesetround",2594},{"fetestexcept",2594},
-  {"fflush",2765},{"fgetc",2765},{"fgetpos",3074},{"fgets",3079},{"fgetwc",2765},{"fgetws",3079},{"floor",2687},{"floorf",3056},{"fma",3085},{"fmaf",3091},
-  {"fmax",2707},{"fmaxf",2712},{"fmin",2707},{"fminf",2712},{"fmod",2707},{"fmodf",2712},{"fopen",3021},{"fopen_s",3026},{"fprintf",3097},{"fputc",2773},
-  {"fputs",3103},{"fputwc",2773},{"fputws",3103},{"fread",2778},{"free",111},{"freeaddrinfo",3108},{"freopen",3032},{"freopen_s",3038},{"frexp",3113},
-  {"frexpf",3118},{"fseek",2790},{"fsetpos",3074},{"ftell",2765},{"fwprintf",3123},{"fwrite",2778},{"getaddrinfo",3129},{"getc",2765},{"getchar",126},
-  {"getenv",2727},{"getenv_s",3045},{"gethostbyname",296},{"gethostname",261},{"getpeername",327},{"getsockname",327},{"getsockopt",1573},{"getwc",2765},
-  {"gmtime",2727},{"htonl",81},{"htons",81},{"hypot",2707},{"hypotf",2712},{"if_indextoname",1461},{"if_nametoindex",24},{"ilogb",2731},{"imaxabs",2636},
-  {"inet_addr",24},{"inet_ntoa",830},{"inet_ntop",1512},{"inet_pton",488},{"ioctlsocket",883},{"isalnum",2594},{"isalpha",2594},{"isblank",2594},{"iscntrl",2594},
-  {"isdigit",2594},{"isgraph",2594},{"islower",2594},{"isprint",2594},{"ispunct",2594},{"isspace",2594},{"isupper",2594},{"iswalnum",2594},{"iswalpha",2594},
-  {"iswcntrl",2594},{"iswctype",2691},{"iswdigit",2594},{"iswgraph",2594},{"iswlower",2594},{"iswprint",2594},{"iswpunct",2594},{"iswspace",2594},
-  {"iswupper",2594},{"iswxdigit",2594},{"isxdigit",2594},{"labs",2594},{"ldexp",2929},{"ldexpf",3137},{"ldiv",3069},{"lgamma",2687},{"lgammaf",3056},
-  {"lgammal",2687},{"listen",261},{"llabs",2636},{"llrint",3142},{"llrintf",3146},{"llround",3142},{"llroundf",3146},{"localeconv",1171},{"log",2687},
-  {"log10",2687},{"log10f",3056},{"log1p",2687},{"log1pf",3056},{"log2",2687},{"log2f",3056},{"logb",2687},{"logf",3056},{"lrint",2731},{"lrintf",2756},
-  {"lround",2731},{"lroundf",2756},{"lstrcatA",256},{"lstrcatW",256},{"lstrcmpA",28},{"lstrcmpW",28},{"lstrcmpiA",28},{"lstrcmpiW",28},{"lstrcpyA",256},
-  {"lstrcpyW",256},{"lstrcpynA",1054},{"lstrcpynW",1054},{"lstrlenA",24},{"lstrlenW",24},{"malloc",2727},{"mblen",135},{"mbrlen",2650},{"mbrtowc",3150},
-  {"mbsrtowcs",3157},{"mbstowcs",2650},{"mbstowcs_s",3164},{"mbtowc",140},{"memchr",3007},{"memcmp",140},{"memcpy",2650},{"memcpy_s",2994},{"memmove",2650},
-  {"memmove_s",2994},{"memset",3007},{"modf",3113},{"modff",3118},{"nearbyint",2687},{"nearbyintf",3056},{"nextafter",2707},{"nextafterf",2712},
-  {"nexttoward",2707},{"ntohl",81},{"ntohs",81},{"perror",111},{"pow",2707},{"powf",2712},{"printf",3172},{"putc",2773},{"putchar",2594},{"puts",2683},
-  {"putwc",2773},{"qsort",3177},{"qsort_s",3185},{"raise",2594},{"rand",126},{"rand_s",2683},{"realloc",2645},{"recv",266},{"recvfrom",3194},{"remainder",2707},
-  {"remainderf",2712},{"remove",2683},{"rename",135},{"rewind",2880},{"rint",2687},{"rintf",3056},{"round",2687},{"roundf",3056},{"scalbln",2929},{"scalbn",2929},
-  {"scalbnf",3137},{"select",3203},{"send",266},{"sendto",1989},{"setbuf",3214},{"setlocale",2717},{"setsockopt",1940},{"setvbuf",3219},{"shutdown",261},
-  {"signal",3226},{"sin",2687},{"sinf",3056},{"sinh",2687},{"sinhf",3056},{"sndPlaySoundA",261},{"sndPlaySoundW",261},{"snprintf",2939},{"socket",706},
-  {"sprintf",3232},{"sprintf_s",2939},{"sqrt",2687},{"sqrtf",3056},{"srand",146},{"sscanf",3232},{"strcat",2645},{"strcat_s",140},{"strchr",2832},{"strcmp",135},
-  {"strcoll",135},{"strcpy",2645},{"strcpy_s",140},{"strcspn",2645},{"strdup",2727},{"strerror",2817},{"strerror_s",3001},{"strftime",3150},{"strlen",2727},
-  {"strncat",2650},{"strncat_s",2994},{"strncmp",140},{"strncpy",2650},{"strncpy_s",2994},{"strnlen",2645},{"strpbrk",2645},{"strrchr",2832},{"strspn",2645},
-  {"strstr",2645},{"strtod",3238},{"strtof",3243},{"strtoimax",2982},{"strtok",2645},{"strtok_s",3248},{"strtol",3254},{"strtold",3238},{"strtoll",2982},
-  {"strtoul",3254},{"strtoull",2982},{"strtoumax",2982},{"strxfrm",2650},{"swprintf",2946},{"swprintf_s",2946},{"swscanf",3260},{"system",2683},{"tan",2687},
-  {"tanf",3056},{"tanh",2687},{"tanhf",3056},{"terminate",115},{"tgamma",2687},{"tgammaf",3056},{"time",2662},{"timeBeginPeriod",81},{"timeEndPeriod",81},
-  {"timeGetDevCaps",261},{"timeGetTime",253},{"tmpfile",2591},{"tmpfile_s",2821},{"tolower",2594},{"toupper",2594},{"towlower",2594},{"towupper",2594},
-  {"trunc",2687},{"truncf",3056},{"ungetc",2773},{"ungetwc",2773},{"vfprintf",3266},{"vfwprintf",3266},{"vprintf",135},{"vsnprintf",2994},{"vsprintf",140},
-  {"vsscanf",140},{"vswprintf",2994},{"waveOutClose",24},{"waveOutGetDevCapsA",464},{"waveOutGetDevCapsW",464},{"waveOutGetErrorTextA",1165},
-  {"waveOutGetErrorTextW",1165},{"waveOutGetID",28},{"waveOutGetNumDevs",253},{"waveOutGetPosition",464},{"waveOutGetVolume",28},{"waveOutMessage",234},
-  {"waveOutOpen",3272},{"waveOutPause",24},{"waveOutPrepareHeader",3281},{"waveOutReset",24},{"waveOutRestart",24},{"waveOutSetVolume",261},
-  {"waveOutUnprepareHeader",3281},{"waveOutWrite",3281},{"wcrtomb",3007},{"wcscat",2645},{"wcscat_s",140},{"wcschr",2832},{"wcscmp",135},{"wcscoll",135},
-  {"wcscpy",2645},{"wcscpy_s",140},{"wcscspn",2645},{"wcsdup",2727},{"wcsftime",3150},{"wcslen",2727},{"wcsncat",2650},{"wcsncat_s",2994},{"wcsncmp",140},
-  {"wcsncpy",2650},{"wcsncpy_s",2994},{"wcsnlen",2645},{"wcspbrk",2645},{"wcsrchr",2832},{"wcsrtombs",3157},{"wcsspn",2645},{"wcsstr",2645},{"wcstod",3238},
-  {"wcstof",3243},{"wcstok",3248},{"wcstok_s",3248},{"wcstol",3254},{"wcstold",3238},{"wcstoll",2982},{"wcstombs",2650},{"wcstombs_s",3164},{"wcstoul",3254},
-  {"wcstoull",2982},{"wcsxfrm",2650},{"wctob",2594},{"wctomb",2640},{"wmemchr",3007},{"wmemcmp",140},{"wmemcpy",2650},{"wmemcpy_s",2994},{"wmemmove",2650},
-  {"wmemmove_s",2994},{"wmemset",3007},{"wprintf",3288},{"wsprintfA",3232},{"wsprintfW",3260},{"wvsprintfA",327},
+  {"AcquireSRWLockExclusive",315},{"AcquireSRWLockShared",315},{"AddAccessAllowedAce",320},{"AddAccessAllowedAceEx",327},{"AddAccessDeniedAce",320},
+  {"AddAccessDeniedAceEx",327},{"AddMandatoryAce",327},{"AddVectoredContinueHandler",335},{"AddVectoredExceptionHandler",335},{"AdjustTokenPrivileges",341},
+  {"AdjustWindowRect",350},{"AdjustWindowRectEx",356},{"AdjustWindowRectExForDpi",363},{"AllocateAndInitializeSid",371},{"AlphaBlend",385},{"AppendMenuA",239},
+  {"AppendMenuW",239},{"Arc",399},{"AreDpiAwarenessContextsEqual",28},{"AreFileApisANSI",411},{"AssignProcessToJobObject",28},{"AttachConsole",246},
+  {"AvRevertMmThreadCharacteristics",24},{"AvSetMmThreadCharacteristicsA",414},{"AvSetMmThreadCharacteristicsW",414},{"AvSetMmThreadPriority",419},
+  {"BCryptGenRandom",424},{"Beep",431},{"BeginPaint",436},{"BitBlt",442},{"BrandingFormatString",454},{"BuildTrusteeWithNameW",458},{"BuildTrusteeWithSidA",464},
+  {"BuildTrusteeWithSidW",458},{"CLSIDFromString",28},{"CallWindowProcA",470},{"CallWindowProcW",470},{"CancelIo",24},{"CancelIoEx",479},
+  {"CancelMibChangeNotify2",24},{"CancelSynchronousIo",24},{"CancelWaitableTimer",24},{"ChangeWindowMessageFilterEx",320},{"CharLowerA",454},{"CharLowerW",454},
+  {"CharNextA",454},{"CharNextW",454},{"CharPrevA",414},{"CharPrevW",414},{"CharUpperA",454},{"CharUpperBuffW",419},{"CharUpperW",454},{"CheckDlgButton",350},
+  {"CheckMenuItem",350},{"CheckMenuRadioItem",363},{"CheckRadioButton",356},{"CheckTokenMembership",485},{"ChildWindowFromPoint",491},{"ChooseColorA",496},
+  {"ChooseFontA",501},{"Chord",399},{"ClearCommBreak",24},{"ClientToScreen",28},{"CloseClipboard",411},{"CloseDesktop",24},{"CloseHandle",24},
+  {"CloseWindowStation",24},{"CoCreateGuid",24},{"CoCreateInstance",506},{"CoCreateInstanceEx",514},{"CoDecrementMTAUsage",24},{"CoFreeUnusedLibraries",525},
+  {"CoGetApartmentType",28},{"CoGetClassObject",528},{"CoIncrementMTAUsage",536},{"CoInitialize",24},{"CoInitializeEx",419},{"CoInitializeSecurity",540},
+  {"CoSetProxyBlanket",553},{"CoTaskMemAlloc",454},{"CoTaskMemFree",47},{"CoTaskMemRealloc",414},{"CoUninitialize",525},{"CombineRgn",564},
+  {"CommandLineToArgvW",571},{"CompareFileTime",28},{"CompareStringA",576},{"CompareStringEx",585},{"CompareStringOrdinal",597},{"CompareStringW",576},
+  {"ConnectNamedPipe",479},{"ConvertInterfaceIndexToLuid",605},{"ConvertInterfaceLuidToGuid",28},{"ConvertSidToStringSidA",58},{"ConvertSidToStringSidW",58},
+  {"ConvertStringSecurityDescriptorToSecurityDescriptorA",610},{"ConvertStringSecurityDescriptorToSecurityDescriptorW",610},{"ConvertStringSidToSidA",58},
+  {"ConvertStringSidToSidW",58},{"CopyAcceleratorTableA",617},{"CopyAcceleratorTableW",617},{"CopyFileA",617},{"CopyFileExA",623},{"CopyFileExW",623},
+  {"CopyFileW",617},{"CopyIcon",454},{"CopyImage",633},{"CopyRect",28},{"CopySid",641},{"CreateAcceleratorTableA",647},{"CreateAcceleratorTableW",647},
+  {"CreateBitmap",652},{"CreateBitmapIndirect",660},{"CreateBrushIndirect",665},{"CreateCaret",424},{"CreateCompatibleBitmap",670},{"CreateCompatibleDC",454},
+  {"CreateDCA",676},{"CreateDCW",676},{"CreateDIBSection",683},{"CreateDIBitmap",692},{"CreateDesktopW",701},{"CreateDialogIndirectParamA",711},
+  {"CreateDialogIndirectParamW",711},{"CreateDialogParamA",711},{"CreateDialogParamW",711},{"CreateDirectoryA",720},{"CreateDirectoryW",720},
+  {"CreateEllipticRgn",726},{"CreateEllipticRgnIndirect",454},{"CreateEventA",733},{"CreateEventExA",741},{"CreateEventExW",741},{"CreateEventW",733},
+  {"CreateFileA",749},{"CreateFileMappingA",760},{"CreateFileMappingW",760},{"CreateFileW",749},{"CreateFontA",770},{"CreateFontIndirectA",454},
+  {"CreateFontIndirectW",454},{"CreateFontW",770},{"CreateHatchBrush",787},{"CreateICA",676},{"CreateICW",676},{"CreateIcon",792},{"CreateIconFromResource",802},
+  {"CreateIconFromResourceEx",809},{"CreateIconIndirect",819},{"CreateIoCompletionPort",824},{"CreateJobObjectA",831},{"CreateJobObjectW",831},{"CreateMenu",837},
+  {"CreateMutexA",840},{"CreateMutexExA",741},{"CreateMutexExW",741},{"CreateMutexW",840},{"CreateNamedPipeA",847},{"CreateNamedPipeW",847},{"CreatePalette",454},
+  {"CreatePatternBrush",454},{"CreatePen",859},{"CreatePenIndirect",454},{"CreatePipe",865},{"CreatePolygonRgn",670},{"CreatePopupMenu",837},
+  {"CreateProcessA",873},{"CreateProcessAsUserW",890},{"CreateProcessW",908},{"CreateRectRgn",726},{"CreateRectRgnIndirect",454},{"CreateRemoteThread",925},
+  {"CreateRemoteThreadEx",937},{"CreateRestrictedToken",950},{"CreateRoundRectRgn",964},{"CreateSemaphoreA",733},{"CreateSemaphoreExW",973},
+  {"CreateSemaphoreW",733},{"CreateSolidBrush",983},{"CreateSymbolicLinkW",617},{"CreateThread",987},{"CreateToolhelp32Snapshot",787},
+  {"CreateWaitableTimerA",840},{"CreateWaitableTimerExA",741},{"CreateWaitableTimerExW",741},{"CreateWaitableTimerW",840},{"CreateWellKnownSid",998},
+  {"CreateWindowExA",1005},{"CreateWindowExW",1005},{"CreateWindowStationW",1020},{"CryptAcquireContextA",1028},{"CryptAcquireContextW",1028},
+  {"CryptGenRandom",1036},{"CryptReleaseContext",419},{"DebugBreak",525},{"DecodePointer",454},{"DefDlgProcA",5},{"DefDlgProcW",5},{"DefWindowProcA",5},
+  {"DefWindowProcW",5},{"DeleteCriticalSection",1042},{"DeleteDC",24},{"DeleteFileA",24},{"DeleteFileW",24},{"DeleteMenu",350},{"DeleteObject",24},
+  {"DeleteProcThreadAttributeList",47},{"DestroyAcceleratorTable",24},{"DestroyCaret",411},{"DestroyIcon",24},{"DestroyMenu",24},{"DestroyWindow",24},
+  {"DeviceIoControl",1047},{"DialogBoxIndirectParamA",711},{"DialogBoxIndirectParamW",711},{"DialogBoxParamA",711},{"DialogBoxParamW",711},
+  {"DisableThreadLibraryCalls",24},{"DiscardVirtualMemory",28},{"DisconnectNamedPipe",24},{"DispatchMessageA",1059},{"DispatchMessageW",1059},
+  {"DisplayConfigGetDeviceInfo",24},{"DrawEdge",424},{"DrawFocusRect",28},{"DrawIcon",320},{"DrawIconEx",1064},{"DrawMenuBar",24},{"DrawTextA",1076},
+  {"DrawTextExA",1084},{"DrawTextExW",1084},{"DrawTextW",1076},{"DuplicateHandle",1093},{"DuplicateIcon",414},{"DuplicateToken",1103},{"DuplicateTokenEx",1109},
+  {"Ellipse",363},{"EmptyClipboard",411},{"EnableMenuItem",350},{"EnableWindow",419},{"EncodePointer",454},{"EndDialog",28},{"EndPaint",1119},
+  {"EnterCriticalSection",1042},{"EnumChildWindows",1125},{"EnumDisplayDevicesA",1132},{"EnumDisplayDevicesW",1132},{"EnumDisplayMonitors",1139},
+  {"EnumDisplaySettingsA",1036},{"EnumDisplaySettingsExW",1132},{"EnumDisplaySettingsW",1036},{"EnumDynamicTimeZoneInformation",605},{"EnumFontFamiliesA",1147},
+  {"EnumFontFamiliesExA",1155},{"EnumFontFamiliesExW",1155},{"EnumFontFamiliesW",1147},{"EnumProcesses",1036},{"EnumSystemLocalesW",1164},
+  {"EnumUILanguagesW",1170},{"EqualPrefixSid",28},{"EqualRect",28},{"EqualRgn",28},{"EqualSid",28},{"ExcludeClipRect",363},{"ExitProcess",1177},
+  {"ExitThread",1177},{"ExitWindowsEx",431},{"ExpandEnvironmentStringsA",617},{"ExpandEnvironmentStringsW",617},{"ExtCreatePen",1181},{"ExtSelectClipRgn",617},
+  {"ExtTextOutA",1190},{"ExtTextOutW",1190},{"ExtractAssociatedIconA",1201},{"ExtractAssociatedIconW",1201},{"ExtractIconA",1207},{"ExtractIconExA",1213},
+  {"ExtractIconExW",1213},{"ExtractIconW",1207},{"FileTimeToSystemTime",28},{"FillConsoleOutputAttribute",327},{"FillConsoleOutputCharacterA",327},
+  {"FillRect",485},{"FillRgn",485},{"FindClose",24},{"FindFirstFileA",414},{"FindFirstFileExW",1221},{"FindFirstFileW",414},{"FindNextFileA",28},
+  {"FindNextFileW",28},{"FindResourceA",1201},{"FindResourceExA",824},{"FindResourceExW",824},{"FindResourceW",1201},{"FindWindowA",414},{"FindWindowExA",676},
+  {"FindWindowExW",676},{"FlashWindow",419},{"FlashWindowEx",1230},{"FlsAlloc",1235},{"FlsFree",246},{"FlsGetValue",983},{"FlsSetValue",605},
+  {"FlushConsoleInputBuffer",24},{"FlushFileBuffers",24},{"FlushInstructionCache",485},{"FlushViewOfFile",28},{"FormatMessageA",1240},{"FormatMessageW",1240},
+  {"FrameRect",485},{"FrameRgn",1250},{"FreeAddrInfoW",1258},{"FreeConsole",411},{"FreeEnvironmentStringsA",24},{"FreeEnvironmentStringsW",24},{"FreeLibrary",24},
+  {"FreeLibraryAndExitThread",234},{"FreeMibTable",47},{"FreeSid",454},{"GdiFlush",411},{"GetACP",411},{"GetAce",1103},{"GetAclInformation",424},
+  {"GetActiveWindow",837},{"GetAdaptersAddresses",1263},{"GetAddrInfoW",1272},{"GetAncestor",647},{"GetAsyncKeyState",246},
+  {"GetAwarenessFromDpiAwarenessContext",24},{"GetBestInterface",605},{"GetBestInterfaceEx",28},{"GetBinaryTypeW",28},{"GetBitmapBits",1036},{"GetBkColor",24},
+  {"GetBkMode",24},{"GetCPInfo",605},{"GetCapture",837},{"GetCaretBlinkTime",411},{"GetCharABCWidthsFloatA",320},{"GetCharWidth32A",320},{"GetCharWidth32W",320},
+  {"GetCharWidthA",320},{"GetCharWidthW",320},{"GetCharacterPlacementW",1280},{"GetClassInfoA",1290},{"GetClassInfoExA",1297},{"GetClassInfoExW",1304},
+  {"GetClassInfoW",1311},{"GetClassLongA",419},{"GetClassLongW",419},{"GetClientRect",28},{"GetClipBox",28},{"GetClipRgn",28},{"GetClipboardData",983},
+  {"GetClipboardFormatNameA",1318},{"GetClipboardFormatNameW",1318},{"GetClipboardOwner",837},{"GetCommState",28},{"GetCommandLineA",837},{"GetCommandLineW",837},
+  {"GetComputerNameA",28},{"GetComputerNameExW",641},{"GetComputerNameW",28},{"GetConsoleCP",411},{"GetConsoleCursorInfo",28},{"GetConsoleMode",28},
+  {"GetConsoleOutputCP",411},{"GetConsoleScreenBufferInfo",28},{"GetConsoleWindow",837},{"GetCurrentDirectoryA",605},{"GetCurrentDirectoryW",605},
+  {"GetCurrentObject",647},{"GetCurrentProcess",837},{"GetCurrentProcessExplicitAppUserModelID",536},{"GetCurrentProcessId",411},{"GetCurrentProcessToken",1324},
+  {"GetCurrentProcessorNumber",411},{"GetCurrentThread",837},{"GetCurrentThreadId",411},{"GetCurrentThreadStackLimits",1327},{"GetCursorPos",24},{"GetDC",454},
+  {"GetDIBits",1332},{"GetDateFormatW",1342},{"GetDesktopWindow",837},{"GetDeviceCaps",419},{"GetDialogBaseUnits",411},{"GetDiskFreeSpaceA",1351},
+  {"GetDiskFreeSpaceExA",33},{"GetDiskFreeSpaceExW",33},{"GetDiskFreeSpaceW",1351},{"GetDisplayConfigBufferSizes",641},{"GetDlgCtrlID",24},{"GetDlgItem",647},
+  {"GetDlgItemInt",1132},{"GetDlgItemTextA",1132},{"GetDlgItemTextW",1132},{"GetDoubleClickTime",411},{"GetDpiForMonitor",239},{"GetDpiForSystem",411},
+  {"GetDpiForWindow",24},{"GetDriveTypeA",24},{"GetDriveTypeW",24},{"GetDynamicTimeZoneInformation",24},{"GetEffectiveRightsFromAclW",1359},
+  {"GetEnvironmentStrings",837},{"GetEnvironmentStringsA",837},{"GetEnvironmentStringsW",837},{"GetEnvironmentVariableA",617},{"GetEnvironmentVariableW",617},
+  {"GetExitCodeProcess",28},{"GetExitCodeThread",28},{"GetFileAttributesA",24},{"GetFileAttributesExA",1036},{"GetFileAttributesExW",1036},
+  {"GetFileAttributesW",24},{"GetFileInformationByHandle",28},{"GetFileInformationByHandleEx",1132},{"GetFileInformationByName",1132},{"GetFileSize",28},
+  {"GetFileSizeEx",28},{"GetFileTime",33},{"GetFileType",24},{"GetFinalPathNameByHandleA",424},{"GetFinalPathNameByHandleW",424},{"GetFocus",837},
+  {"GetForegroundWindow",837},{"GetFullPathNameA",1366},{"GetFullPathNameW",1366},{"GetHandleInformation",28},{"GetIconInfo",1373},{"GetIfEntry2",24},
+  {"GetIpForwardTable2",1379},{"GetIpInterfaceTable",1379},{"GetKernelObjectSecurity",1384},{"GetKeyState",246},{"GetKeyboardLayout",983},
+  {"GetKeyboardLayoutList",1379},{"GetKeyboardState",24},{"GetLastError",411},{"GetLayout",24},{"GetLengthSid",24},{"GetLocalTime",47},{"GetLocaleInfoA",1392},
+  {"GetLocaleInfoEx",1132},{"GetLocaleInfoW",1392},{"GetLogicalDriveStringsA",605},{"GetLogicalDriveStringsW",605},{"GetLogicalDrives",411},
+  {"GetLogicalProcessorInformationEx",1399},{"GetLongPathNameA",617},{"GetLongPathNameW",617},{"GetMenu",454},{"GetMenuItemCount",24},{"GetMenuItemID",419},
+  {"GetMenuItemInfoA",1406},{"GetMenuItemInfoW",1414},{"GetMenuItemRect",40},{"GetMenuState",350},{"GetMenuStringA",597},{"GetMenuStringW",597},
+  {"GetMessageA",1422},{"GetMessageExtraInfo",837},{"GetMessagePos",411},{"GetMessageTime",411},{"GetMessageW",1422},{"GetModuleBaseNameA",564},
+  {"GetModuleBaseNameW",564},{"GetModuleFileNameA",617},{"GetModuleFileNameExA",564},{"GetModuleFileNameExW",564},{"GetModuleFileNameW",617},
+  {"GetModuleHandleA",454},{"GetModuleHandleExA",1430},{"GetModuleHandleExW",1430},{"GetModuleHandleW",454},{"GetMonitorInfoA",28},{"GetMonitorInfoW",28},
+  {"GetNamedPipeClientProcessId",28},{"GetNamedPipeHandleStateA",1436},{"GetNamedPipeInfo",1351},{"GetNamedPipeServerProcessId",28},
+  {"GetNamedSecurityInfoW",1446},{"GetNativeSystemInfo",1457},{"GetNextDlgGroupItem",1207},{"GetNextDlgTabItem",1207},{"GetNumberOfConsoleInputEvents",28},
+  {"GetOEMCP",411},{"GetObjectA",1036},{"GetObjectType",24},{"GetObjectW",1036},{"GetOpenFileNameA",1462},{"GetOpenFileNameW",1467},
+  {"GetOutlineTextMetricsA",1472},{"GetOverlappedResult",1479},{"GetOverlappedResultEx",1487},{"GetParent",454},{"GetPhysicallyInstalledSystemMemory",24},
+  {"GetPixel",350},{"GetPriorityClass",24},{"GetPrivateProfileIntA",40},{"GetPrivateProfileIntW",40},{"GetPrivateProfileStringA",1496},
+  {"GetPrivateProfileStringW",1496},{"GetProcAddress",414},{"GetProcessAffinityMask",1505},{"GetProcessHeap",837},{"GetProcessId",24},{"GetProcessIdOfThread",24},
+  {"GetProcessMemoryInfo",617},{"GetProcessTimes",1351},{"GetProcessWindowStation",837},{"GetProcessWorkingSetSize",1505},{"GetProcessWorkingSetSizeEx",1511},
+  {"GetProductInfo",1518},{"GetProfileIntA",617},{"GetProfileStringA",1526},{"GetPropA",414},{"GetPropW",414},{"GetQueueStatus",246},
+  {"GetQueuedCompletionStatus",1534},{"GetQueuedCompletionStatusEx",1542},{"GetROP2",24},{"GetRgnBox",28},{"GetSaveFileNameA",1462},{"GetSaveFileNameW",1467},
+  {"GetScrollInfo",1036},{"GetSecurityDescriptorControl",485},{"GetSecurityDescriptorDacl",1552},{"GetSecurityDescriptorGroup",1559},
+  {"GetSecurityDescriptorLength",24},{"GetSecurityDescriptorOwner",1559},{"GetSecurityDescriptorSacl",1552},{"GetSecurityInfo",1446},{"GetShortPathNameW",617},
+  {"GetSidIdentifierAuthority",454},{"GetSidLengthRequired",246},{"GetSidSubAuthority",647},{"GetSidSubAuthorityCount",454},{"GetStartupInfoA",1565},
+  {"GetStartupInfoW",1570},{"GetStdHandle",983},{"GetStockObject",983},{"GetStretchBltMode",24},{"GetStringTypeA",1575},{"GetStringTypeW",1583},
+  {"GetSubMenu",647},{"GetSysColor",246},{"GetSysColorBrush",983},{"GetSystemDefaultLCID",411},{"GetSystemDefaultLangID",411},{"GetSystemDirectoryA",419},
+  {"GetSystemDirectoryW",419},{"GetSystemFirmwareTable",1392},{"GetSystemInfo",1457},{"GetSystemMenu",647},{"GetSystemMetrics",246},
+  {"GetSystemMetricsForDpi",431},{"GetSystemPowerStatus",24},{"GetSystemTime",47},{"GetSystemTimeAsFileTime",47},{"GetSystemTimePreciseAsFileTime",47},
+  {"GetSystemTimes",485},{"GetTempFileNameA",40},{"GetTempFileNameW",40},{"GetTempPathA",605},{"GetTempPathW",605},{"GetTextAlign",24},{"GetTextColor",24},
+  {"GetTextExtentExPointA",1590},{"GetTextExtentPoint32A",40},{"GetTextExtentPoint32W",40},{"GetTextExtentPointA",40},{"GetTextExtentPointW",40},
+  {"GetTextFaceA",1036},{"GetTextFaceW",1036},{"GetTextMetricsA",28},{"GetTextMetricsW",28},{"GetThreadDescription",58},{"GetThreadDesktop",983},
+  {"GetThreadDpiAwarenessContext",837},{"GetThreadIOPendingFlag",28},{"GetThreadId",24},{"GetThreadLocale",411},{"GetThreadPriority",24},{"GetThreadTimes",1351},
+  {"GetThreadUILanguage",411},{"GetTickCount",411},{"GetTickCount64",1600},{"GetTimeFormatW",1342},{"GetTimeZoneInformation",24},
+  {"GetTimeZoneInformationForYear",641},{"GetTokenInformation",1384},{"GetUnicastIpAddressTable",1379},{"GetUserDefaultLCID",411},{"GetUserDefaultLangID",411},
+  {"GetUserDefaultLocaleName",419},{"GetUserDefaultUILanguage",411},{"GetUserNameA",28},{"GetUserNameExW",641},{"GetUserNameW",28},
+  {"GetUserObjectInformationW",1384},{"GetVersion",411},{"GetVersionExA",24},{"GetVersionExW",24},{"GetViewportOrgEx",28},{"GetVolumeInformationA",1603},
+  {"GetVolumeInformationW",1603},{"GetVolumePathNameA",617},{"GetVolumePathNameW",617},{"GetWindow",647},{"GetWindowDC",454},{"GetWindowLongA",419},
+  {"GetWindowLongW",419},{"GetWindowOrgEx",28},{"GetWindowPlacement",28},{"GetWindowRect",28},{"GetWindowTextA",617},{"GetWindowTextLengthA",24},
+  {"GetWindowTextLengthW",24},{"GetWindowTextW",617},{"GetWindowThreadProcessId",28},{"GetWindowsDirectoryA",419},{"GetWindowsDirectoryW",419},
+  {"GlobalAlloc",1614},{"GlobalFree",454},{"GlobalLock",454},{"GlobalMemoryStatus",1619},{"GlobalMemoryStatusEx",24},{"GlobalReAlloc",1207},{"GlobalUnlock",24},
+  {"GradientFill",1624},{"HeapAlloc",1633},{"HeapCreate",1639},{"HeapFree",1036},{"HeapQueryInformation",528},{"HeapReAlloc",5},{"HeapSetInformation",239},
+  {"HeapSize",1633},{"HeapValidate",1036},{"HideCaret",24},{"HiliteMenuItem",424},{"HttpQueryInfoA",1645},{"IIDFromString",28},{"ILCreateFromPathA",454},
+  {"ILCreateFromPathW",454},{"ILFree",47},{"IcmpCloseHandle",24},{"IcmpCreateFile",837},{"IcmpSendEcho",1653},{"ImageList_Add",485},{"ImageList_AddMasked",617},
+  {"ImageList_Create",1665},{"ImageList_Destroy",24},{"ImageList_GetImageCount",24},{"ImageList_ReplaceIcon",1036},{"ImageList_SetBkColor",419},
+  {"ImmGetCompositionStringW",1132},{"ImmGetContext",454},{"ImmReleaseContext",28},{"ImmSetCompositionFontA",28},{"ImmSetCompositionWindow",28},
+  {"ImpersonateSelf",246},{"InetNtopA",1673},{"InetNtopW",1673},{"InetPtonA",641},{"InetPtonW",641},{"InflateRect",350},{"InitCommonControls",525},
+  {"InitCommonControlsEx",24},{"InitOnceBeginInitialize",1680},{"InitOnceComplete",1688},{"InitOnceExecuteOnce",1695},{"InitOnceInitialize",1704},
+  {"InitSecurityInterfaceA",837},{"InitSecurityInterfaceW",837},{"InitializeAcl",350},{"InitializeConditionVariable",1709},{"InitializeCriticalSection",1042},
+  {"InitializeCriticalSectionAndSpinCount",1714},{"InitializeCriticalSectionEx",1720},{"InitializeProcThreadAttributeList",1727},{"InitializeSListHead",47},
+  {"InitializeSRWLock",315},{"InitializeSecurityDescriptor",419},{"InitializeSid",617},{"InsertMenuA",1734},{"InsertMenuItemA",1742},{"InsertMenuItemW",1750},
+  {"InsertMenuW",1734},{"InterlockedCompareExchange",350},{"InterlockedCompareExchange64",1758},{"InterlockedDecrement",24},{"InterlockedExchange",419},
+  {"InterlockedExchangeAdd",419},{"InterlockedFlushSList",454},{"InterlockedIncrement",24},{"InterlockedPopEntrySList",454},{"InterlockedPushEntrySList",1764},
+  {"InterlockedPushListSListEx",1770},{"InternetCloseHandle",24},{"InternetGetConnectedState",419},{"InternetOpenA",1779},{"InternetOpenUrlA",1787},
+  {"InternetOpenUrlW",1787},{"InternetOpenW",1779},{"InternetQueryDataAvailable",40},{"InternetQueryOptionA",239},{"InternetReadFile",40},
+  {"InternetSetOptionA",1132},{"IntersectClipRect",363},{"IntersectRect",485},{"InvalidateRect",617},{"InvalidateRgn",617},{"InvertRect",28},{"IsBadReadPtr",28},
+  {"IsBadWritePtr",28},{"IsCharAlphaA",246},{"IsDBCSLeadByteEx",431},{"IsDebuggerPresent",411},{"IsDialogMessageA",1796},{"IsDialogMessageW",1796},
+  {"IsDlgButtonChecked",419},{"IsIconic",24},{"IsMenu",24},{"IsOS",246},{"IsProcessInJob",485},{"IsProcessorFeaturePresent",246},{"IsRectEmpty",24},
+  {"IsThreadAFiber",411},{"IsThreadDesktopComposited",411},{"IsUserAnAdmin",411},{"IsValidAcl",24},{"IsValidCodePage",246},{"IsValidDpiAwarenessContext",24},
+  {"IsValidLocale",431},{"IsValidSecurityDescriptor",24},{"IsValidSid",24},{"IsWindow",24},{"IsWindowEnabled",24},{"IsWindowVisible",24},{"IsWow64Process",28},
+  {"IsWow64Process2",485},{"IsZoomed",24},{"K32EnumProcessModules",1802},{"K32EnumProcesses",1036},{"K32GetModuleBaseNameA",564},{"K32GetModuleBaseNameW",564},
+  {"K32GetModuleFileNameExA",564},{"K32GetModuleFileNameExW",564},{"K32GetProcessMemoryInfo",1809},{"KillTimer",28},{"LCIDToLocaleName",1816},
+  {"LCMapStringA",576},{"LCMapStringEx",585},{"LCMapStringW",576},{"LeaveCriticalSection",1042},{"LineTo",350},{"LoadAcceleratorsA",414},
+  {"LoadAcceleratorsW",414},{"LoadBitmapA",414},{"LoadBitmapW",414},{"LoadCursorA",414},{"LoadCursorW",414},{"LoadIconA",414},{"LoadIconW",414},
+  {"LoadImageA",1823},{"LoadImageW",1823},{"LoadLibraryA",454},{"LoadLibraryExA",1207},{"LoadLibraryExW",1207},{"LoadLibraryW",454},{"LoadMenuA",414},
+  {"LoadMenuIndirectA",454},{"LoadMenuIndirectW",454},{"LoadMenuW",414},{"LoadResource",414},{"LoadStringA",1132},{"LoadStringW",1132},{"LocalAlloc",1614},
+  {"LocalFileTimeToFileTime",28},{"LocalFree",454},{"LocalReAlloc",1207},{"LockFile",363},{"LockFileEx",1832},{"LockResource",454},
+  {"LookupIconIdFromDirectory",419},{"LookupIconIdFromDirectoryEx",363},{"LookupPrivilegeValueA",485},{"LookupPrivilegeValueW",485},{"LsaFreeMemory",24},
+  {"MapDialogRect",28},{"MapViewOfFile",1842},{"MapViewOfFileEx",1850},{"MapVirtualKeyA",431},{"MapVirtualKeyExA",1859},{"MapVirtualKeyExW",1859},
+  {"MapVirtualKeyW",431},{"MapWindowPoints",564},{"MessageBeep",246},{"MessageBoxA",564},{"MessageBoxIndirectW",1865},{"MessageBoxW",564},{"ModifyMenuA",1734},
+  {"ModifyMenuW",1734},{"MonitorFromPoint",1870},{"MonitorFromRect",647},{"MonitorFromWindow",647},{"MoveFileA",28},{"MoveFileExA",617},{"MoveFileExW",617},
+  {"MoveFileW",28},{"MoveFileWithProgressA",1875},{"MoveFileWithProgressW",1875},{"MoveToEx",320},{"MoveWindow",1884},{"MsgWaitForMultipleObjects",1893},
+  {"MsgWaitForMultipleObjectsEx",1893},{"MulDiv",1901},{"MultiByteToWideChar",576},{"NotifyIpInterfaceChange",1907},{"NotifyRouteChange2",1907},
+  {"NotifyUnicastIpAddressChange",1907},{"NtClose",24},{"NtDelayExecution",605},{"NtQueryInformationProcess",1384},{"NtQueryMultipleValueKey",1916},
+  {"NtQueryObject",1384},{"NtQuerySystemInformation",1583},{"NtQueryVolumeInformationFile",1926},{"NtWaitForSingleObject",1036},{"NtYieldExecution",411},
+  {"OfferVirtualMemory",617},{"OffsetRect",350},{"OffsetRgn",350},{"OffsetViewportOrgEx",320},{"OffsetWindowOrgEx",320},{"OleInitialize",24},
+  {"OleUninitialize",525},{"OpenClipboard",24},{"OpenDesktopW",802},{"OpenEventA",1935},{"OpenEventW",1935},{"OpenFileMappingA",1935},{"OpenFileMappingW",1935},
+  {"OpenInputDesktop",859},{"OpenMutexW",1935},{"OpenProcess",859},{"OpenProcessToken",1103},{"OpenSemaphoreW",1935},{"OpenThread",859},{"OpenThreadToken",1727},
+  {"OpenWaitableTimerW",1935},{"OpenWindowStationW",670},{"OutputDebugStringA",47},{"OutputDebugStringW",47},{"PaintRgn",28},{"PatBlt",1884},
+  {"PathAddBackslashW",454},{"PathAppendA",28},{"PathAppendW",28},{"PathCchAppend",485},{"PathCchCombine",33},{"PathCchCombineEx",1526},
+  {"PathCchRemoveFileSpec",28},{"PathCchSkipRoot",58},{"PathCombineA",1201},{"PathCombineW",1201},{"PathFileExistsA",24},{"PathFileExistsW",24},
+  {"PathFindExtensionA",454},{"PathFindExtensionW",454},{"PathFindFileNameA",454},{"PathFindFileNameW",454},{"PathIsDirectoryA",24},{"PathIsDirectoryW",24},
+  {"PathIsRelativeA",24},{"PathIsRelativeW",24},{"PathRemoveExtensionW",47},{"PathRemoveFileSpecA",24},{"PathRemoveFileSpecW",24},{"PathStripPathA",47},
+  {"PathStripPathW",47},{"PeekConsoleInputA",40},{"PeekConsoleInputW",40},{"PeekMessageA",1941},{"PeekMessageW",1941},{"PeekNamedPipe",1950},{"Pie",399},
+  {"PlaySound",617},{"PlaySoundA",617},{"PlaySoundW",617},{"PolyBezier",617},{"PolyBezierTo",617},{"PolyPolygon",564},{"Polygon",617},{"Polyline",617},
+  {"PolylineTo",617},{"PostMessageA",239},{"PostMessageW",239},{"PostQueuedCompletionStatus",1959},{"PostQuitMessage",1177},{"PostThreadMessageA",1967},
+  {"PostThreadMessageW",1967},{"PrefetchVirtualMemory",1974},{"PrivateExtractIconsW",1982},{"Process32First",1993},{"Process32FirstW",1999},
+  {"Process32Next",1993},{"Process32NextW",1999},{"ProcessPrng",28},{"PtInRect",2005},{"PtInRegion",350},{"PulseEvent",24},{"QueryDepthSList",24},
+  {"QueryDisplayConfig",2010},{"QueryFullProcessImageNameW",239},{"QueryInformationJobObject",1384},{"QueryInterruptTime",47},{"QueryInterruptTimePrecise",47},
+  {"QueryPerformanceCounter",24},{"QueryPerformanceFrequency",24},{"QueryUnbiasedInterruptTime",24},{"QueryUnbiasedInterruptTimePrecise",47},
+  {"QueueUserAPC",2019},{"RaiseException",2026},{"RaiseFailFastException",2033},{"ReadConsoleA",2040},{"ReadConsoleInputA",40},{"ReadConsoleInputW",40},
+  {"ReadConsoleW",2040},{"ReadFile",2048},{"ReadFileEx",2057},{"RealizePalette",24},{"ReclaimVirtualMemory",28},{"RectInRegion",28},{"Rectangle",363},
+  {"RedrawWindow",564},{"RegCloseKey",24},{"RegCreateKeyA",2067},{"RegCreateKeyExA",2073},{"RegCreateKeyExW",2073},{"RegCreateKeyW",2067},{"RegDeleteKeyA",28},
+  {"RegDeleteKeyExA",424},{"RegDeleteKeyExW",424},{"RegDeleteKeyW",28},{"RegDeleteTreeA",28},{"RegDeleteTreeW",28},{"RegDeleteValueA",28},{"RegDeleteValueW",28},
+  {"RegEnumKeyA",1132},{"RegEnumKeyExA",2086},{"RegEnumKeyExW",2086},{"RegEnumKeyW",1132},{"RegEnumValueA",2086},{"RegEnumValueW",2086},{"RegFlushKey",24},
+  {"RegGetValueA",2097},{"RegGetValueW",2097},{"RegNotifyChangeKeyValue",2107},{"RegOpenKeyA",2067},{"RegOpenKeyExA",2115},{"RegOpenKeyExW",2115},
+  {"RegOpenKeyW",2067},{"RegOverridePredefKey",28},{"RegQueryInfoKeyA",2123},{"RegQueryInfoKeyW",2123},{"RegQueryValueA",33},{"RegQueryValueExA",2138},
+  {"RegQueryValueExW",2138},{"RegSetKeyValueA",2147},{"RegSetKeyValueW",2147},{"RegSetValueExA",2156},{"RegSetValueExW",2156},{"RegisterClassA",2165},
+  {"RegisterClassExA",2170},{"RegisterClassExW",2175},{"RegisterClassW",2180},{"RegisterClipboardFormatA",24},{"RegisterClipboardFormatW",24},
+  {"RegisterWaitForSingleObject",2185},{"RegisterWindowMessageA",24},{"RegisterWindowMessageW",24},{"ReleaseCapture",411},{"ReleaseDC",28},{"ReleaseMutex",24},
+  {"ReleaseSRWLockExclusive",315},{"ReleaseSRWLockShared",315},{"ReleaseSemaphore",1036},{"RemoveDirectoryA",24},{"RemoveDirectoryW",24},{"RemoveMenu",350},
+  {"RemovePropA",414},{"RemovePropW",414},{"RemoveVectoredContinueHandler",24},{"RemoveVectoredExceptionHandler",24},{"ReplaceFileW",2195},{"ResetEvent",24},
+  {"RestoreDC",419},{"ResumeThread",24},{"RevertToSelf",411},{"RoInitialize",246},{"RoUninitialize",525},{"RoundRect",2204},{"RtlCompareMemory",1201},
+  {"RtlFreeUnicodeString",2214},{"RtlGetNtVersionNumbers",2219},{"RtlGetVersion",24},{"RtlInitUnicodeString",2225},{"RtlIpv4AddressToStringA",414},
+  {"RtlIpv4AddressToStringW",414},{"RtlNtStatusToDosError",246},{"RtlPcToFileHeader",2231},{"RtlUTF8ToUnicodeN",1384},{"RtlUnicodeToUTF8N",1384},
+  {"SHAddToRecentDocs",2236},{"SHAppBarMessage",2241},{"SHBrowseForFolderA",2247},{"SHBrowseForFolderW",2252},{"SHChangeNotify",2257},
+  {"SHCloneSpecialIDList",670},{"SHCreateDirectoryExA",2264},{"SHCreateDirectoryExW",2264},{"SHCreateItemFromParsingName",2271},{"SHFileOperationA",2278},
+  {"SHFileOperationW",2283},{"SHGetFileInfoA",2288},{"SHGetFileInfoW",2297},{"SHGetFolderLocation",2306},{"SHGetFolderPathA",1384},{"SHGetFolderPathW",1384},
+  {"SHGetKnownFolderPath",1366},{"SHGetPathFromIDList",28},{"SHGetPathFromIDListA",28},{"SHGetPathFromIDListW",28},{"SHGetPropertyStoreForWindow",2067},
+  {"SHGetSpecialFolderLocation",1103},{"SHGetSpecialFolderPathA",424},{"SHGetSpecialFolderPathW",424},{"SHGetStockIconInfo",2314},{"SaveDC",24},
+  {"ScreenToClient",28},{"ScrollConsoleScreenBufferA",2321},{"ScrollConsoleScreenBufferW",2321},{"SearchPathW",2329},{"SelectClipRgn",28},{"SelectObject",414},
+  {"SelectPalette",1207},{"SendDlgItemMessageA",2338},{"SendDlgItemMessageW",2338},{"SendMessageA",5},{"SendMessageTimeoutA",2346},{"SendMessageTimeoutW",2346},
+  {"SendMessageW",5},{"SetActiveWindow",454},{"SetBitmapBits",1036},{"SetBkColor",419},{"SetBkMode",419},{"SetBrushOrgEx",320},{"SetCapture",454},
+  {"SetCaretPos",431},{"SetClassLongA",350},{"SetClassLongW",350},{"SetClipboardData",1614},{"SetCommBreak",24},{"SetCommState",28},{"SetCommTimeouts",28},
+  {"SetConsoleCP",246},{"SetConsoleCtrlHandler",2356},{"SetConsoleCursorInfo",28},{"SetConsoleCursorPosition",419},{"SetConsoleMode",419},
+  {"SetConsoleOutputCP",246},{"SetConsoleScreenBufferSize",419},{"SetConsoleTextAttribute",419},{"SetConsoleTitleA",24},{"SetConsoleWindowInfo",1036},
+  {"SetCriticalSectionSpinCount",1714},{"SetCurrentDirectoryA",24},{"SetCurrentDirectoryW",24},{"SetCurrentProcessExplicitAppUserModelID",24},{"SetCursor",454},
+  {"SetDIBits",1332},{"SetDIBitsToDevice",2362},{"SetDefaultDllDirectories",246},{"SetDlgItemInt",356},{"SetDlgItemTextA",1036},{"SetDlgItemTextW",1036},
+  {"SetEndOfFile",24},{"SetEntriesInAclA",2377},{"SetEntriesInAclW",2385},{"SetEnvironmentVariableA",28},{"SetEnvironmentVariableW",28},{"SetErrorMode",246},
+  {"SetEvent",24},{"SetFileAttributesA",419},{"SetFileAttributesW",419},{"SetFileInformationByHandle",1132},{"SetFilePointer",1132},{"SetFilePointerEx",2393},
+  {"SetFileTime",33},{"SetFocus",454},{"SetForegroundWindow",24},{"SetGraphicsMode",419},{"SetHandleInformation",350},{"SetInformationJobObject",1132},
+  {"SetKernelObjectSecurity",1036},{"SetKeyboardState",24},{"SetLastError",1177},{"SetLayeredWindowAttributes",356},{"SetLayout",419},{"SetMapMode",419},
+  {"SetMapperFlags",419},{"SetMenu",28},{"SetMenuDefaultItem",350},{"SetMenuInfo",2400},{"SetMenuItemInfoA",1742},{"SetMenuItemInfoW",1750},
+  {"SetNamedPipeHandleState",33},{"SetNamedSecurityInfoW",2406},{"SetPaletteEntries",320},{"SetPixel",356},{"SetPixelV",356},{"SetPolyFillMode",419},
+  {"SetPriorityClass",419},{"SetProcessDefaultLayout",246},{"SetProcessDpiAwarenessContext",24},{"SetProcessWindowStation",24},{"SetProcessWorkingSetSize",485},
+  {"SetProcessWorkingSetSizeEx",564},{"SetPropA",485},{"SetPropW",485},{"SetROP2",419},{"SetRect",363},{"SetRectEmpty",24},{"SetRectRgn",363},
+  {"SetScrollInfo",1132},{"SetSecurityDescriptorControl",350},{"SetSecurityDescriptorDacl",1132},{"SetSecurityDescriptorGroup",617},
+  {"SetSecurityDescriptorOwner",617},{"SetSecurityDescriptorSacl",1132},{"SetSecurityInfo",2406},{"SetStdHandle",605},{"SetStretchBltMode",419},
+  {"SetTextAlign",419},{"SetTextCharacterExtra",419},{"SetTextColor",419},{"SetThreadAffinityMask",414},{"SetThreadDescription",28},{"SetThreadDesktop",24},
+  {"SetThreadDpiAwarenessContext",454},{"SetThreadIdealProcessor",419},{"SetThreadLocale",246},{"SetThreadPriority",419},{"SetThreadPriorityBoost",419},
+  {"SetThreadStackGuarantee",24},{"SetThreadUILanguage",246},{"SetTimer",2416},{"SetTokenInformation",1132},{"SetUnhandledExceptionFilter",2424},
+  {"SetViewportOrgEx",320},{"SetWaitableTimer",2429},{"SetWaitableTimerEx",2439},{"SetWindowLongA",350},{"SetWindowLongW",350},{"SetWindowOrgEx",320},
+  {"SetWindowPlacement",28},{"SetWindowPos",2451},{"SetWindowRgn",617},{"SetWindowTextA",28},{"SetWindowTextW",28},{"SetupDiDestroyDeviceInfoList",24},
+  {"SetupDiEnumDeviceInfo",2461},{"SetupDiEnumDeviceInterfaces",2468},{"SetupDiGetClassDevsA",824},{"SetupDiGetClassDevsW",824},{"ShellAboutA",33},
+  {"ShellAboutW",33},{"ShellExecuteA",2478},{"ShellExecuteExA",2487},{"ShellExecuteExW",2492},{"ShellExecuteW",2478},{"Shell_NotifyIconA",2497},
+  {"Shell_NotifyIconGetRect",2503},{"Shell_NotifyIconW",2509},{"ShowCaret",24},{"ShowCursor",246},{"ShowWindow",419},{"SignalObjectAndWait",424},
+  {"SizeofResource",28},{"Sleep",1177},{"SleepConditionVariableCS",2515},{"SleepConditionVariableSRW",2523},{"SleepEx",431},{"StrCmpIW",28},{"StrStrA",414},
+  {"StrStrIA",414},{"StrStrIW",414},{"StrStrW",414},{"StretchBlt",385},{"StretchDIBits",2532},{"StringFromCLSID",58},{"StringFromGUID2",617},{"StringFromIID",58},
+  {"SubtractRect",485},{"SuspendThread",24},{"SwitchDesktop",24},{"SwitchToThread",411},{"SysAllocString",454},{"SysAllocStringLen",647},{"SysFreeString",47},
+  {"SysReAllocString",2548},{"SysStringByteLen",24},{"SysStringLen",24},{"SystemFunction036",419},{"SystemParametersInfoA",1392},
+  {"SystemParametersInfoForDpi",2553},{"SystemParametersInfoW",1392},{"SystemTimeToFileTime",28},{"SystemTimeToTzSpecificLocalTime",485},
+  {"SystemTimeToTzSpecificLocalTimeEx",485},{"TerminateJobObject",419},{"TerminateProcess",419},{"TerminateThread",419},{"TextOutA",2107},{"TextOutW",2107},
+  {"TlsAlloc",411},{"TlsFree",246},{"TlsGetValue",983},{"TlsSetValue",605},{"ToAsciiEx",2561},{"ToUnicode",2570},{"ToUnicodeEx",2579},{"TrackMouseEvent",2589},
+  {"TrackPopupMenu",2594},{"TrackPopupMenuEx",2604},{"TranslateAcceleratorA",2613},{"TranslateAcceleratorW",2613},{"TranslateCharsetInfo",617},
+  {"TranslateMessage",2620},{"TransparentBlt",385},{"TryAcquireSRWLockExclusive",2625},{"TryAcquireSRWLockShared",2625},{"TryEnterCriticalSection",2630},
+  {"TzSpecificLocalTimeToSystemTime",485},{"TzSpecificLocalTimeToSystemTimeEx",485},{"URLDownloadToFileA",2321},{"URLDownloadToFileW",2321},
+  {"UnhandledExceptionFilter",0},{"UnionRect",485},{"UnlockFile",363},{"UnlockFileEx",2635},{"UnmapViewOfFile",24},{"UnrealizeObject",24},{"UnregisterClassA",28},
+  {"UnregisterClassW",28},{"UnregisterWait",24},{"UnregisterWaitEx",28},{"UpdateColors",24},{"UpdateProcThreadAttribute",2644},{"UpdateWindow",24},
+  {"ValidateRgn",28},{"VariantClear",2654},{"VariantInit",2659},{"VerSetConditionMask",2664},{"VerifyVersionInfoA",2670},{"VerifyVersionInfoW",2670},
+  {"VirtualAlloc",2676},{"VirtualAlloc2",2683},{"VirtualAllocEx",2694},{"VirtualFree",617},{"VirtualFreeEx",564},{"VirtualLock",28},{"VirtualProtect",40},
+  {"VirtualProtectEx",2321},{"VirtualQuery",2702},{"VirtualQueryEx",2709},{"VirtualUnlock",28},{"WSAAsyncSelect",424},{"WSACleanup",411},{"WSAGetLastError",411},
+  {"WSAIoctl",2717},{"WSASetLastError",1177},{"WSASocketA",2731},{"WSASocketW",2731},{"WSAStartup",2740},{"WaitForInputIdle",419},{"WaitForMultipleObjects",2746},
+  {"WaitForMultipleObjectsEx",1893},{"WaitForSingleObject",419},{"WaitForSingleObjectEx",350},{"WaitNamedPipeA",419},{"WaitNamedPipeW",419},{"WaitOnAddress",564},
+  {"WakeAllConditionVariable",1709},{"WakeByAddressAll",47},{"WakeByAddressSingle",47},{"WakeConditionVariable",1709},{"WideCharToMultiByte",2753},
+  {"WinHelpA",40},{"WinHelpW",40},{"WindowFromPoint",2764},{"WriteConsoleA",2040},{"WriteConsoleW",2040},{"WriteFile",2048},{"WritePrivateProfileStringA",33},
+  {"WritePrivateProfileStringW",33},{"ZwClose",24},{"ZwDelayExecution",605},{"_TrackMouseEvent",2589},{"__WSAFDIsSet",2768},{"___lc_codepage_func",291},
+  {"___mb_cur_max_func",291},{"__acrt_iob_func",2774},{"__daylight",1324},{"__doserrno",1324},{"__dstbias",1324},{"__fpe_flt_rounds",291},{"__iob_func",2778},
+  {"__iscsym",2781},{"__iscsymf",2781},{"__p___argc",1324},{"__p___argv",2785},{"__p___wargc",1324},{"__p___wargv",2785},{"__p__commode",1324},
+  {"__p__environ",2785},{"__p__fmode",1324},{"__p__pgmptr",2785},{"__p__wenviron",2785},{"__p__wpgmptr",2785},{"__pctype_func",1324},{"__set_app_type",311},
+  {"__setusermatherr",2788},{"__stdio_common_vfprintf",2793},{"__stdio_common_vfprintf_p",2793},{"__stdio_common_vfprintf_s",2793},
+  {"__stdio_common_vfscanf",2793},{"__stdio_common_vfwprintf",2793},{"__stdio_common_vfwprintf_p",2793},{"__stdio_common_vfwprintf_s",2793},
+  {"__stdio_common_vfwscanf",2793},{"__stdio_common_vsnprintf_s",2802},{"__stdio_common_vsnwprintf_s",2802},{"__stdio_common_vsprintf",2813},
+  {"__stdio_common_vsprintf_p",2813},{"__stdio_common_vsprintf_s",2813},{"__stdio_common_vsscanf",2813},{"__stdio_common_vswprintf",2813},
+  {"__stdio_common_vswprintf_p",2813},{"__stdio_common_vswprintf_s",2813},{"__stdio_common_vswscanf",2813},{"__sys_errlist",2785},{"__sys_nerr",1324},
+  {"__timezone",1324},{"__tzname",2785},{"_abs64",2823},{"_access",2827},{"_access_s",2827},{"_aligned_free",276},{"_aligned_malloc",2832},
+  {"_aligned_msize",2837},{"_aligned_offset_malloc",2837},{"_aligned_realloc",2837},{"_amsg_exit",311},{"_assert",2843},{"_atoi64",2849},{"_beginthread",2853},
+  {"_beginthreadex",2860},{"_c_exit",280},{"_callnewh",2870},{"_calloc_base",2832},{"_cexit",280},{"_chdir",2870},{"_chgsign",2874},{"_chmod",2827},
+  {"_chsize",2878},{"_chsize_s",2883},{"_clearfp",291},{"_close",2781},{"_commit",2781},{"_configthreadlocale",2781},{"_configure_narrow_argv",2781},
+  {"_configure_wide_argv",2781},{"_control87",2878},{"_controlfp",2878},{"_controlfp_s",2888},{"_copysign",2894},{"_copysignf",2899},{"_create_locale",2904},
+  {"_crt_atexit",2909},{"_ctime64",2914},{"_dclass",2918},{"_difftime32",2922},{"_difftime64",2927},{"_dsign",2918},{"_dup",2781},{"_dup2",2878},
+  {"_dupenv_s",2932},{"_endthread",280},{"_endthreadex",311},{"_eof",2781},{"_errno",1324},{"_execute_onexit_table",2938},{"_exit",311},{"_expand",2832},
+  {"_fcloseall",291},{"_fdclass",2943},{"_fdopen",2947},{"_fdsign",2943},{"_fflush_nolock",2952},{"_fgetc_nolock",2952},{"_fgetwc_nolock",2952},
+  {"_filelength",2781},{"_filelengthi64",2956},{"_fileno",2952},{"_finite",2918},{"_finitef",2943},{"_flushall",291},{"_fpreset",280},{"_fputc_nolock",2960},
+  {"_fputwc_nolock",2960},{"_fread_nolock",2965},{"_free_base",276},{"_free_locale",2972},{"_fseek_nolock",2977},{"_fseeki64",2983},{"_fseeki64_nolock",2983},
+  {"_fsopen",2989},{"_fstat64",2995},{"_fstat64i32",2995},{"_ftell_nolock",2952},{"_ftelli64",3000},{"_ftelli64_nolock",3000},{"_ftime64",276},
+  {"_ftime64_s",2870},{"_fullpath",2837},{"_fwrite_nolock",2965},{"_get_current_locale",1324},{"_get_daylight",2870},{"_get_dstbias",2870},{"_get_errno",2870},
+  {"_get_fmode",2870},{"_get_initial_narrow_environment",2785},{"_get_initial_wide_environment",2785},{"_get_invalid_parameter_handler",1324},
+  {"_get_narrow_winmain_command_line",1324},{"_get_osfhandle",3004},{"_get_pgmptr",3008},{"_get_timezone",2870},{"_get_tzname",3012},
+  {"_get_wide_winmain_command_line",1324},{"_get_wpgmptr",3008},{"_getc_nolock",2952},{"_getch",291},{"_getcwd",3019},{"_getdcwd",3024},{"_getdrives",291},
+  {"_getmaxstdio",291},{"_getpid",291},{"_gmtime32",2914},{"_gmtime32_s",300},{"_gmtime64",2914},{"_gmtime64_s",300},{"_hypot",2894},{"_hypotf",2899},
+  {"_i64toa",3030},{"_i64toa_s",3036},{"_i64tow",3030},{"_i64tow_s",3036},{"_initialize_narrow_environment",291},{"_initialize_onexit_table",2938},
+  {"_initialize_wide_environment",291},{"_initterm",3043},{"_initterm_e",3048},{"_invalid_parameter_noinfo",280},{"_invalid_parameter_noinfo_noreturn",280},
+  {"_isatty",2781},{"_isctype",2878},{"_isctype_l",3053},{"_isnan",2918},{"_isnanf",2943},{"_iswctype_l",3053},{"_itoa",3024},{"_itoa_s",3060},{"_itow",3024},
+  {"_itow_s",3060},{"_kbhit",291},{"_localtime64",2914},{"_localtime64_s",300},{"_lock",311},{"_lock_file",3067},{"_locking",3071},{"_logb",2874},{"_lseek",3071},
+  {"_lseeki64",3077},{"_ltoa",3024},{"_ltoa_s",3060},{"_ltow",3024},{"_ltow_s",3060},{"_malloc_base",2914},{"_mbclen",2914},{"_mbschr",3019},{"_mbsdec",2832},
+  {"_mbsinc",2914},{"_mbslen",2914},{"_mbstowcs_s_l",3083},{"_memicmp",305},{"_mkdir",2870},{"_mktemp",2914},{"_mktemp_s",300},{"_mktime64",2849},{"_msize",2914},
+  {"_msize_base",2914},{"_onexit",3093},{"_open",2888},{"_open_osfhandle",2827},{"_pipe",2888},{"_putc_nolock",2960},{"_putenv",2870},{"_putenv_s",300},
+  {"_query_new_handler",1324},{"_read",3098},{"_realloc_base",2832},{"_recalloc",2837},{"_register_onexit_function",3104},
+  {"_register_thread_local_exe_atexit_callback",3111},{"_rmdir",2870},{"_scalb",3116},{"_seh_filter_dll",2995},{"_seh_filter_exe",2995},
+  {"_set_abort_behavior",2878},{"_set_app_type",311},{"_set_errno",2781},{"_set_fmode",2781},{"_set_invalid_parameter_handler",3121},{"_set_new_mode",2781},
+  {"_setmaxstdio",2781},{"_setmode",2878},{"_snprintf",3126},{"_snwprintf",3133},{"_sopen",3140},{"_sopen_s",3147},{"_stat64",300},{"_stat64i32",300},
+  {"_statusfp",291},{"_strcoll_l",3155},{"_strdate",2914},{"_strdup",2914},{"_stricmp",300},{"_stricoll",300},{"_strlwr",2914},{"_strlwr_s",300},
+  {"_strnicmp",305},{"_strrev",2914},{"_strtime",2914},{"_strtod_l",3162},{"_strtoi64",3169},{"_strtoui64",3169},{"_strupr",2914},{"_strupr_s",300},
+  {"_tell",2781},{"_telli64",2956},{"_time32",2870},{"_time64",2849},{"_tolower",2781},{"_toupper",2781},{"_towlower_l",3175},{"_towupper_l",3175},{"_tzset",280},
+  {"_ui64toa",3030},{"_ui64toa_s",3036},{"_ui64tow",3030},{"_ui64tow_s",3036},{"_ultoa",3024},{"_ultoa_s",3060},{"_ultow",3024},{"_ungetc_nolock",2960},
+  {"_ungetwc_nolock",2960},{"_unlink",2870},{"_unlock",311},{"_unlock_file",3067},{"_vscprintf",300},{"_vscwprintf",300},{"_vsnprintf",3181},{"_vsnwprintf",3181},
+  {"_waccess",2827},{"_waccess_s",2827},{"_wasctime",2914},{"_wassert",2843},{"_wchdir",2870},{"_wchmod",2827},{"_wcreate_locale",2904},{"_wcsdup",2914},
+  {"_wcserror",3004},{"_wcserror_s",3188},{"_wcsicmp",300},{"_wcsicmp_l",3155},{"_wcsicoll",300},{"_wcslwr",2914},{"_wcslwr_s",300},{"_wcsnicmp",305},
+  {"_wcsnset",3194},{"_wcsrev",2914},{"_wcsset",3019},{"_wcstod_l",3162},{"_wcstoi64",3169},{"_wcstombs_l",3200},{"_wcstoui64",3169},{"_wcsupr",2914},
+  {"_wcsupr_s",300},{"_wctime64",2914},{"_wdupenv_s",2932},{"_wfdopen",2947},{"_wfopen",3208},{"_wfopen_s",3213},{"_wfreopen",3219},{"_wfreopen_s",3225},
+  {"_wfsopen",2989},{"_wfullpath",2837},{"_wgetcwd",3019},{"_wgetdcwd",3024},{"_wgetenv",2914},{"_wgetenv_s",3232},{"_wmkdir",2870},{"_wmktemp_s",300},
+  {"_wopen",2888},{"_wputenv",2870},{"_wputenv_s",300},{"_wremove",2870},{"_wrename",300},{"_write",3098},{"_wrmdir",2870},{"_wsetlocale",2904},{"_wsopen",3140},
+  {"_wsopen_s",3147},{"_wstat64",300},{"_wstat64i32",300},{"_wtof",3239},{"_wtoi",2870},{"_wtoi64",2849},{"_wtol",2870},{"_wtoll",2849},{"_wunlink",2870},
+  {"abort",280},{"abs",2781},{"accept",1201},{"acos",2874},{"acosf",3243},{"acosh",2874},{"acoshf",3243},{"asctime",2914},{"asctime_s",305},{"asin",2874},
+  {"asinf",3243},{"asinh",2874},{"asinhf",3243},{"atan",2874},{"atan2",2894},{"atan2f",2899},{"atanf",3243},{"atanh",2874},{"atanhf",3243},{"atexit",2909},
+  {"atof",3239},{"atoi",2870},{"atol",2870},{"atoll",2849},{"bind",617},{"bsearch",3247},{"btowc",2781},{"calloc",2832},{"cbrt",2874},{"cbrtf",3243},
+  {"ceil",2874},{"ceilf",3243},{"clearerr",3067},{"clearerr_s",2952},{"clock",291},{"closesocket",24},{"connect",617},{"copysign",2894},{"copysignf",2899},
+  {"cos",2874},{"cosf",3243},{"cosh",2874},{"coshf",3243},{"div",3256},{"erf",2874},{"erfc",2874},{"erfcf",3243},{"erff",3243},{"exit",311},{"exp",2874},
+  {"exp2",2874},{"exp2f",3243},{"expf",3243},{"expm1",2874},{"expm1f",3243},{"fabs",2874},{"fabsf",3243},{"fclose",2952},{"fdim",2894},{"feclearexcept",2781},
+  {"fegetenv",2870},{"fegetround",291},{"feholdexcept",2870},{"feof",2952},{"ferror",2952},{"fesetenv",2870},{"fesetround",2781},{"fetestexcept",2781},
+  {"fflush",2952},{"fgetc",2952},{"fgetpos",3261},{"fgets",3266},{"fgetwc",2952},{"fgetws",3266},{"floor",2874},{"floorf",3243},{"fma",3272},{"fmaf",3278},
+  {"fmax",2894},{"fmaxf",2899},{"fmin",2894},{"fminf",2899},{"fmod",2894},{"fmodf",2899},{"fopen",3208},{"fopen_s",3213},{"fprintf",3284},{"fputc",2960},
+  {"fputs",3290},{"fputwc",2960},{"fputws",3290},{"fread",2965},{"free",276},{"freeaddrinfo",3295},{"freopen",3219},{"freopen_s",3225},{"frexp",3300},
+  {"frexpf",3305},{"fseek",2977},{"fsetpos",3261},{"ftell",2952},{"fwprintf",3310},{"fwrite",2965},{"getaddrinfo",3316},{"getc",2952},{"getchar",291},
+  {"getenv",2914},{"getenv_s",3232},{"gethostbyname",454},{"gethostname",419},{"getpeername",485},{"getsockname",485},{"getsockopt",1734},{"getwc",2952},
+  {"gmtime",2914},{"htonl",246},{"htons",246},{"hypot",2894},{"hypotf",2899},{"if_indextoname",1614},{"if_nametoindex",24},{"ilogb",2918},{"imaxabs",2823},
+  {"inet_addr",24},{"inet_ntoa",983},{"inet_ntop",1673},{"inet_pton",641},{"ioctlsocket",1036},{"isalnum",2781},{"isalpha",2781},{"isblank",2781},
+  {"iscntrl",2781},{"isdigit",2781},{"isgraph",2781},{"islower",2781},{"isprint",2781},{"ispunct",2781},{"isspace",2781},{"isupper",2781},{"iswalnum",2781},
+  {"iswalpha",2781},{"iswcntrl",2781},{"iswctype",2878},{"iswdigit",2781},{"iswgraph",2781},{"iswlower",2781},{"iswprint",2781},{"iswpunct",2781},
+  {"iswspace",2781},{"iswupper",2781},{"iswxdigit",2781},{"isxdigit",2781},{"labs",2781},{"ldexp",3116},{"ldexpf",3324},{"ldiv",3256},{"lgamma",2874},
+  {"lgammaf",3243},{"lgammal",2874},{"listen",419},{"llabs",2823},{"llrint",3329},{"llrintf",3333},{"llround",3329},{"llroundf",3333},{"localeconv",1324},
+  {"log",2874},{"log10",2874},{"log10f",3243},{"log1p",2874},{"log1pf",3243},{"log2",2874},{"log2f",3243},{"logb",2874},{"logf",3243},{"lrint",2918},
+  {"lrintf",2943},{"lround",2918},{"lroundf",2943},{"lstrcatA",414},{"lstrcatW",414},{"lstrcmpA",28},{"lstrcmpW",28},{"lstrcmpiA",28},{"lstrcmpiW",28},
+  {"lstrcpyA",414},{"lstrcpyW",414},{"lstrcpynA",1207},{"lstrcpynW",1207},{"lstrlenA",24},{"lstrlenW",24},{"malloc",2914},{"mblen",300},{"mbrlen",2837},
+  {"mbrtowc",3337},{"mbsrtowcs",3344},{"mbstowcs",2837},{"mbstowcs_s",3351},{"mbtowc",305},{"memchr",3194},{"memcmp",305},{"memcpy",2837},{"memcpy_s",3181},
+  {"memmove",2837},{"memmove_s",3181},{"memset",3194},{"modf",3300},{"modff",3305},{"nearbyint",2874},{"nearbyintf",3243},{"nextafter",2894},{"nextafterf",2899},
+  {"nexttoward",2894},{"ntohl",246},{"ntohs",246},{"perror",276},{"pow",2894},{"powf",2899},{"printf",3359},{"putc",2960},{"putchar",2781},{"puts",2870},
+  {"putwc",2960},{"qsort",3364},{"qsort_s",3372},{"raise",2781},{"rand",291},{"rand_s",2870},{"realloc",2832},{"recv",424},{"recvfrom",3381},{"remainder",2894},
+  {"remainderf",2899},{"remove",2870},{"rename",300},{"rewind",3067},{"rint",2874},{"rintf",3243},{"round",2874},{"roundf",3243},{"scalbln",3116},{"scalbn",3116},
+  {"scalbnf",3324},{"select",3390},{"send",424},{"sendto",2156},{"setbuf",3401},{"setlocale",2904},{"setsockopt",2107},{"setvbuf",3406},{"shutdown",419},
+  {"signal",3413},{"sin",2874},{"sinf",3243},{"sinh",2874},{"sinhf",3243},{"sndPlaySoundA",419},{"sndPlaySoundW",419},{"snprintf",3126},{"socket",859},
+  {"sprintf",3419},{"sprintf_s",3126},{"sqrt",2874},{"sqrtf",3243},{"srand",311},{"sscanf",3419},{"strcat",2832},{"strcat_s",305},{"strchr",3019},{"strcmp",300},
+  {"strcoll",300},{"strcpy",2832},{"strcpy_s",305},{"strcspn",2832},{"strdup",2914},{"strerror",3004},{"strerror_s",3188},{"strftime",3337},{"strlen",2914},
+  {"strncat",2837},{"strncat_s",3181},{"strncmp",305},{"strncpy",2837},{"strncpy_s",3181},{"strnlen",2832},{"strpbrk",2832},{"strrchr",3019},{"strspn",2832},
+  {"strstr",2832},{"strtod",3425},{"strtof",3430},{"strtoimax",3169},{"strtok",2832},{"strtok_s",3435},{"strtol",3441},{"strtold",3425},{"strtoll",3169},
+  {"strtoul",3441},{"strtoull",3169},{"strtoumax",3169},{"strxfrm",2837},{"swprintf",3133},{"swprintf_s",3133},{"swscanf",3447},{"system",2870},{"tan",2874},
+  {"tanf",3243},{"tanh",2874},{"tanhf",3243},{"terminate",280},{"tgamma",2874},{"tgammaf",3243},{"time",2849},{"timeBeginPeriod",246},{"timeEndPeriod",246},
+  {"timeGetDevCaps",419},{"timeGetTime",411},{"tmpfile",2778},{"tmpfile_s",3008},{"tolower",2781},{"toupper",2781},{"towlower",2781},{"towupper",2781},
+  {"trunc",2874},{"truncf",3243},{"ungetc",2960},{"ungetwc",2960},{"vfprintf",3453},{"vfwprintf",3453},{"vprintf",300},{"vsnprintf",3181},{"vsprintf",305},
+  {"vsscanf",305},{"vswprintf",3181},{"waveOutClose",24},{"waveOutGetDevCapsA",617},{"waveOutGetDevCapsW",617},{"waveOutGetErrorTextA",1318},
+  {"waveOutGetErrorTextW",1318},{"waveOutGetID",28},{"waveOutGetNumDevs",411},{"waveOutGetPosition",617},{"waveOutGetVolume",28},{"waveOutMessage",239},
+  {"waveOutOpen",3459},{"waveOutPause",24},{"waveOutPrepareHeader",3468},{"waveOutReset",24},{"waveOutRestart",24},{"waveOutSetVolume",419},
+  {"waveOutUnprepareHeader",3468},{"waveOutWrite",3468},{"wcrtomb",3194},{"wcscat",2832},{"wcscat_s",305},{"wcschr",3019},{"wcscmp",300},{"wcscoll",300},
+  {"wcscpy",2832},{"wcscpy_s",305},{"wcscspn",2832},{"wcsdup",2914},{"wcsftime",3337},{"wcslen",2914},{"wcsncat",2837},{"wcsncat_s",3181},{"wcsncmp",305},
+  {"wcsncpy",2837},{"wcsncpy_s",3181},{"wcsnlen",2832},{"wcspbrk",2832},{"wcsrchr",3019},{"wcsrtombs",3344},{"wcsspn",2832},{"wcsstr",2832},{"wcstod",3425},
+  {"wcstof",3430},{"wcstok",3435},{"wcstok_s",3435},{"wcstol",3441},{"wcstold",3425},{"wcstoll",3169},{"wcstombs",2837},{"wcstombs_s",3351},{"wcstoul",3441},
+  {"wcstoull",3169},{"wcsxfrm",2837},{"wctob",2781},{"wctomb",2827},{"wmemchr",3194},{"wmemcmp",305},{"wmemcpy",2837},{"wmemcpy_s",3181},{"wmemmove",2837},
+  {"wmemmove_s",3181},{"wmemset",3194},{"wprintf",3475},{"wsprintfA",3419},{"wsprintfW",3447},{"wvsprintfA",485},{"wvsprintfW",485},
 };
 static const u16 wow_cbs[]={      /* functions of programs that Windows calls */
   0,    /* 0: long (struct _EXCEPTION_POINTERS *) */
@@ -380,23 +387,40 @@ static const u16 wow_cbs[]={      /* functions of programs that Windows calls */
   40,    /* 6: int (const struct tagLOGFONTA *, const struct tagTEXTMETRICA *, unsigned long, long) */
   47,    /* 7: void (void *) */
   51,    /* 8: int (struct _RTL_RUN_ONCE *, void *, void **) */
-  58,    /* 9: void (struct tagHELPINFO *) */
-  63,    /* 10: void (void *, struct _MIB_IPINTERFACE_ROW *, enum _MIB_NOTIFICATION_TYPE) */
-  69,    /* 11: void (unsigned long, unsigned long, struct _OVERLAPPED *) */
-  76,    /* 12: void (void *, unsigned char) */
-  81,    /* 13: int (unsigned long) */
-  85,    /* 14: void (struct HWND__ *, unsigned int, unsigned int, unsigned long) */
-  92,    /* 15: void (void *, unsigned long, unsigned long) */
-  98,    /* 16: void (unsigned long, unsigned long, struct _OVERLAPPED *, unsigned long) */
-  106,    /* 17: int (struct _exception *) */
-  111,    /* 18: void (void *) */
-  115,    /* 19: void (void) */
-  118,    /* 20: void (const unsigned short *, const unsigned short *, const unsigned short *, unsigned int, unsigned int) */
-  126,    /* 21: int (void) */
-  129,    /* 22: void (void *, unsigned long, void *) */
-  135,    /* 23: int (const void *, const void *) */
-  140,    /* 24: int (void *, const void *, const void *) */
-  146,    /* 25: void (int) */
+  58,    /* 9: long (unsigned long *, struct _SecPkgInfoA **) */
+  63,    /* 10: long (struct _SecHandle *, unsigned long, void *) */
+  70,    /* 11: void (void *, void *, unsigned long, void **, long *) */
+  78,    /* 12: long (char *, char *, unsigned long, void *, void *, void (*)(void *, void *, unsigned long, void **, long *) , void *, struct _SecHandle *, union _LARGE_INTEGER *) */
+  92,    /* 13: long (struct _SecHandle *) */
+  97,    /* 14: long (struct _SecHandle *, struct _SecHandle *, char *, unsigned long, unsigned long, unsigned long, struct _SecBufferDesc *, unsigned long, struct _SecHandle *, struct _SecBufferDesc *, unsigned long *, union _LARGE_INTEGER *) */
+  117,    /* 15: long (struct _SecHandle *, struct _SecHandle *, struct _SecBufferDesc *, unsigned long, unsigned long, struct _SecHandle *, struct _SecBufferDesc *, unsigned long *, union _LARGE_INTEGER *) */
+  134,    /* 16: long (struct _SecHandle *, struct _SecBufferDesc *) */
+  141,    /* 17: long (struct _SecHandle *, unsigned long, struct _SecBufferDesc *, unsigned long) */
+  150,    /* 18: long (struct _SecHandle *, struct _SecBufferDesc *, unsigned long, unsigned long *) */
+  159,    /* 19: long (struct _SecHandle *, unsigned long, struct _SecBuffer *, void **) */
+  168,    /* 20: long (char *, struct _SecBuffer *, void *, struct _SecHandle *) */
+  177,    /* 21: long (struct _SecHandle *, char *, char *, unsigned long, void *, void (*)(void *, void *, unsigned long, void **, long *) , void *, union _LARGE_INTEGER *) */
+  190,    /* 22: long (struct _SecHandle *, void **) */
+  196,    /* 23: long (struct _SecHandle *, unsigned long, void *, unsigned long) */
+  204,    /* 24: long (char *, char *, char *, char *, char *, unsigned char, unsigned long, struct _SecBufferDesc *) */
+  216,    /* 25: void (struct tagHELPINFO *) */
+  221,    /* 26: void (void *, struct _MIB_IPINTERFACE_ROW *, enum _MIB_NOTIFICATION_TYPE) */
+  227,    /* 27: void (unsigned long, unsigned long, struct _OVERLAPPED *) */
+  234,    /* 28: void (void *, unsigned char) */
+  239,    /* 29: int (struct HWND__ *, unsigned int, long, long) */
+  246,    /* 30: int (unsigned long) */
+  250,    /* 31: void (struct HWND__ *, unsigned int, unsigned int, unsigned long) */
+  257,    /* 32: void (void *, unsigned long, unsigned long) */
+  263,    /* 33: void (unsigned long, unsigned long, struct _OVERLAPPED *, unsigned long) */
+  271,    /* 34: int (struct _exception *) */
+  276,    /* 35: void (void *) */
+  280,    /* 36: void (void) */
+  283,    /* 37: void (const unsigned short *, const unsigned short *, const unsigned short *, unsigned int, unsigned int) */
+  291,    /* 38: int (void) */
+  294,    /* 39: void (void *, unsigned long, void *) */
+  300,    /* 40: int (const void *, const void *) */
+  305,    /* 41: int (void *, const void *, const void *) */
+  311,    /* 42: void (int) */
 };
 static const struct wow_field { u8 kind; u16 o32, o64, n; } wow_fields[]={      /* kind: 0 n bytes, 1 n numbers as wide as an address, 2 a function (wow_cbs[n]), 3 the structure's size */
   {1,0,0,1},{1,0,0,1},{1,4,8,1},{1,0,0,1},{0,4,8,60},{1,0,0,1},{0,4,8,12},{1,16,24,1},{1,0,0,1},{0,4,8,12},{1,16,24,1},{1,0,0,1},
@@ -420,25 +444,34 @@ static const struct wow_field { u8 kind; u16 o32, o64, n; } wow_fields[]={      
   {1,16,32,1},{0,20,40,8},{1,28,48,1},{0,32,56,4},{1,36,64,1},{0,40,72,4},{1,44,80,1},{1,48,88,1},{0,52,96,8},{1,60,104,1},{1,64,112,1},{2,68,120,1},
   {1,72,128,1},{1,76,136,1},{0,80,144,8},{0,0,0,71},{0,72,72,124},{1,196,200,1},{1,200,208,1},{1,204,216,1},{1,208,224,1},{1,0,0,1},{1,4,8,1},{1,8,16,1},
   {0,12,24,4},{0,0,0,8},{1,8,8,1},{1,12,16,1},{1,16,24,1},{1,20,32,1},{1,24,40,1},{1,28,48,1},{0,0,0,4},{1,4,8,1},{1,0,0,1},{1,0,0,1},
-  {1,0,0,1},{3,0,0,4},{0,4,4,4},{1,8,8,1},{1,12,16,1},{1,16,24,1},{1,20,32,1},{1,24,40,1},{1,28,48,1},{1,32,56,1},{1,36,64,1},{3,0,0,4},
-  {0,4,4,8},{1,12,16,1},{1,16,24,1},{0,20,32,8},{3,0,0,4},{1,4,8,1},{1,8,16,1},{1,12,24,1},{1,16,32,1},{0,20,40,4},{1,24,48,1},{1,28,56,1},
-  {2,32,64,9},{0,36,72,4},{1,0,0,1},{0,4,8,12},{1,0,0,1},{1,4,8,1},{1,0,0,1},{1,4,8,1},{3,0,0,4},{0,4,4,8},{1,12,16,1},{0,16,24,280},
-  {0,0,0,8},{1,8,8,1},{1,12,16,1},{0,16,24,4},{1,20,32,15},{0,0,0,4},{1,4,8,1},{3,0,0,4},{1,4,8,1},{0,8,16,24},{1,32,40,1},{1,0,0,1},
-  {0,4,8,348},{1,0,0,1},{0,4,8,688},{3,0,0,4},{1,4,8,1},{0,8,16,528},{0,0,0,12},{1,12,16,1},{0,16,24,12},{1,28,40,1},{0,0,0,12},{1,12,16,1},
-  {0,16,24,12},{1,28,40,1},{3,0,0,4},{0,4,4,12},{1,16,16,1},{0,20,24,4},{1,24,32,1},{0,0,0,8},{1,8,8,1},{0,12,16,8},{1,20,24,1},{3,0,0,4},
-  {0,4,4,20},{1,24,24,1},{3,0,0,4},{0,4,4,20},{1,24,24,1},{3,0,0,4},{0,4,4,4},{1,8,8,1},{1,12,16,1},{1,16,24,1},{1,20,32,1},{1,24,40,1},
-  {0,28,48,4},{1,32,56,1},{1,36,64,1},{1,40,72,1},{1,44,80,1},{0,48,88,4},{1,52,96,1},{1,56,104,1},{3,0,0,4},{0,4,4,4},{1,8,8,1},{1,12,16,1},
-  {1,16,24,1},{1,20,32,1},{1,24,40,1},{0,28,48,4},{1,32,56,1},{1,36,64,1},{1,40,72,1},{1,44,80,1},{0,48,88,4},{1,52,96,1},{1,56,104,1},{3,0,0,4},
-  {1,4,8,1},{0,8,16,12},{1,20,32,1},{0,24,40,480},{1,504,520,1},{3,0,0,4},{1,4,8,1},{0,8,16,20},{3,0,0,4},{1,4,8,1},{0,8,16,12},{1,20,32,1},
-  {0,24,40,928},{1,952,968,1},{3,0,0,4},{0,4,4,4},{1,8,8,1},{0,12,16,4},{0,0,0,8},{1,8,8,1},{1,12,16,1},{0,0,0,16},{1,0,0,1},{1,4,8,1},
-  {0,8,16,4},{1,12,24,1},{0,16,32,12},{0,0,0,4},{0,4,16,386},{0,390,4,4},{1,396,8,1},{0,0,0,4},{1,4,8,64},{0,0,0,4},{1,4,8,1},{0,8,16,24},
-  {1,0,0,1},{1,4,8,1},{1,0,0,1},{1,4,8,1},{1,8,16,1},{0,0,0,16},{1,16,16,1},{1,20,24,1},{1,24,32,1},{1,28,40,1},{1,0,0,1},{1,4,8,1},
-  {0,8,16,4},{1,12,24,1},{1,0,0,1},{1,4,8,1},{1,8,16,1},{1,12,24,1},{1,16,32,1},{1,20,40,1},{1,24,48,1},{1,28,56,1},{1,32,64,1},{1,36,72,1},
-  {0,40,80,8},{1,48,88,1},{1,52,96,1},{1,56,104,1},{1,60,112,1},{1,64,120,1},{1,68,128,1},{1,72,136,1},{1,76,144,1},{1,0,0,1},{0,4,8,8},{1,12,16,1},
-  {0,16,24,8},{1,24,32,1},{1,28,40,1},{1,0,0,1},{1,4,8,1},{1,8,16,1},{1,12,24,1},{0,16,32,20},{1,36,56,1},{1,40,64,1},{0,44,72,4},{1,0,0,1},
-  {1,4,8,1},{0,8,16,20},{0,0,0,48},{1,48,48,1},{0,0,0,20},{1,20,24,1},{1,24,32,1},{0,28,40,16},{1,44,56,1},{0,0,0,20},{1,20,24,1},{0,0,0,12},
-  {1,12,16,1},{1,16,24,1},{0,0,0,8},{1,8,8,1},{0,12,16,4},{1,16,24,1},{0,20,32,4},{1,24,40,1},{0,28,48,4},{1,0,0,1},{0,4,8,4},{1,8,16,1},
-  {1,0,0,1},{1,4,8,1},{0,8,16,4},{1,0,0,1},{1,4,8,1},{1,8,16,1},{0,12,24,20},{1,32,48,1},
+  {1,4,8,1},{0,0,0,8},{1,8,8,1},{0,0,0,8},{1,8,8,1},{0,0,0,4},{2,4,8,9},{2,8,16,10},{2,12,24,12},{2,16,32,13},{1,20,40,1},{2,24,48,14},
+  {2,28,56,15},{2,32,64,16},{2,36,72,13},{2,40,80,16},{2,44,88,10},{2,48,96,13},{2,52,104,13},{2,56,112,17},{2,60,120,18},{2,64,128,3},{2,68,136,9},{1,72,144,1},
+  {1,76,152,1},{2,80,160,19},{2,84,168,20},{2,88,176,21},{1,92,184,1},{2,96,192,22},{2,100,200,17},{2,104,208,18},{2,108,216,23},{2,112,224,23},{2,116,232,24},{2,120,240,23},
+  {2,124,248,23},{0,0,0,4},{2,4,8,9},{2,8,16,10},{2,12,24,12},{2,16,32,13},{1,20,40,1},{2,24,48,14},{2,28,56,15},{2,32,64,16},{2,36,72,13},{2,40,80,16},
+  {2,44,88,10},{2,48,96,13},{2,52,104,13},{2,56,112,17},{2,60,120,18},{2,64,128,3},{2,68,136,9},{1,72,144,1},{1,76,152,1},{2,80,160,19},{2,84,168,20},{2,88,176,21},
+  {1,92,184,1},{2,96,192,22},{2,100,200,17},{2,104,208,18},{2,108,216,23},{2,112,224,23},{2,116,232,24},{2,120,240,23},{2,124,248,23},{1,0,0,1},{1,0,0,1},{3,0,0,4},
+  {0,4,4,4},{1,8,8,1},{1,12,16,1},{1,16,24,1},{1,20,32,1},{1,24,40,1},{1,28,48,1},{1,32,56,1},{1,36,64,1},{3,0,0,4},{0,4,4,8},{1,12,16,1},
+  {1,16,24,1},{0,20,32,8},{3,0,0,4},{1,4,8,1},{1,8,16,1},{1,12,24,1},{1,16,32,1},{0,20,40,4},{1,24,48,1},{1,28,56,1},{2,32,64,25},{0,36,72,4},
+  {1,0,0,1},{0,4,8,12},{1,0,0,1},{1,4,8,1},{1,0,0,1},{1,4,8,1},{3,0,0,4},{0,4,4,8},{1,12,16,1},{0,16,24,280},{3,0,0,4},{0,4,4,8},
+  {1,12,16,1},{0,16,24,540},{0,0,0,8},{1,8,8,1},{1,12,16,1},{0,16,24,4},{1,20,32,15},{0,0,0,4},{1,4,8,1},{3,0,0,4},{1,4,8,1},{0,8,16,24},
+  {1,32,40,1},{1,0,0,1},{1,4,8,1},{1,8,16,1},{1,12,24,1},{0,16,32,4},{2,20,40,29},{1,24,48,1},{0,28,56,4},{1,0,0,1},{1,4,8,1},{1,8,16,1},
+  {1,12,24,1},{0,16,32,4},{2,20,40,29},{1,24,48,1},{0,28,56,4},{1,0,0,1},{0,4,8,4},{1,8,16,1},{1,12,24,1},{0,16,32,2},{0,18,36,4},{1,22,40,1},
+  {1,26,48,1},{1,0,0,1},{0,4,8,4},{1,8,16,1},{1,12,24,1},{0,16,32,2},{0,18,36,4},{1,22,40,1},{1,26,48,1},{1,0,0,1},{0,4,8,348},{1,0,0,1},
+  {0,4,8,688},{3,0,0,4},{1,4,8,1},{0,8,16,528},{0,0,0,12},{1,12,16,1},{0,16,24,12},{1,28,40,1},{0,0,0,12},{1,12,16,1},{0,16,24,12},{1,28,40,1},
+  {3,0,0,4},{0,4,4,12},{1,16,16,1},{0,20,24,4},{1,24,32,1},{0,0,0,8},{1,8,8,1},{0,12,16,8},{1,20,24,1},{3,0,0,4},{0,4,4,20},{1,24,24,1},
+  {3,0,0,4},{0,4,4,20},{1,24,24,1},{3,0,0,4},{0,4,4,4},{1,8,8,1},{1,12,16,1},{1,16,24,1},{1,20,32,1},{1,24,40,1},{0,28,48,4},{1,32,56,1},
+  {1,36,64,1},{1,40,72,1},{1,44,80,1},{0,48,88,4},{1,52,96,1},{1,56,104,1},{3,0,0,4},{0,4,4,4},{1,8,8,1},{1,12,16,1},{1,16,24,1},{1,20,32,1},
+  {1,24,40,1},{0,28,48,4},{1,32,56,1},{1,36,64,1},{1,40,72,1},{1,44,80,1},{0,48,88,4},{1,52,96,1},{1,56,104,1},{3,0,0,4},{1,4,8,1},{0,8,16,12},
+  {1,20,32,1},{0,24,40,480},{1,504,520,1},{3,0,0,4},{1,4,8,1},{0,8,16,20},{3,0,0,4},{1,4,8,1},{0,8,16,12},{1,20,32,1},{0,24,40,928},{1,952,968,1},
+  {3,0,0,4},{0,4,4,4},{1,8,8,1},{0,12,16,4},{0,0,0,8},{1,8,8,1},{1,12,16,1},{0,0,0,16},{1,0,0,1},{1,4,8,1},{0,8,16,4},{1,12,24,1},
+  {0,16,32,12},{0,0,0,4},{0,4,16,386},{0,390,4,4},{1,396,8,1},{0,0,0,4},{1,4,8,64},{0,0,0,4},{1,4,8,1},{0,8,16,24},{1,0,0,1},{1,4,8,1},
+  {1,0,0,1},{1,4,8,1},{1,8,16,1},{0,0,0,16},{1,16,16,1},{1,20,24,1},{1,24,32,1},{1,28,40,1},{1,0,0,1},{1,4,8,1},{0,8,16,4},{1,12,24,1},
+  {1,0,0,1},{1,4,8,1},{1,8,16,1},{1,12,24,1},{1,16,32,1},{1,20,40,1},{1,24,48,1},{1,28,56,1},{1,32,64,1},{1,36,72,1},{0,40,80,8},{1,48,88,1},
+  {1,52,96,1},{1,56,104,1},{1,60,112,1},{1,64,120,1},{1,68,128,1},{1,72,136,1},{1,76,144,1},{1,0,0,1},{0,4,8,8},{1,12,16,1},{0,16,24,8},{1,24,32,1},
+  {1,28,40,1},{1,0,0,1},{1,4,8,1},{1,8,16,1},{1,12,24,1},{0,16,32,20},{1,36,56,1},{1,40,64,1},{0,44,72,4},{1,0,0,1},{1,4,8,1},{0,8,16,20},
+  {0,0,0,48},{1,48,48,1},{0,0,0,20},{1,20,24,1},{1,24,32,1},{0,28,40,16},{1,44,56,1},{0,0,0,20},{1,20,24,1},{0,0,0,12},{1,12,16,1},{1,16,24,1},
+  {0,0,0,8},{1,8,8,1},{0,12,16,4},{1,16,24,1},{0,20,32,4},{1,24,40,1},{0,28,48,4},{1,0,0,1},{0,4,8,4},{1,8,16,1},{1,0,0,1},{1,4,8,1},
+  {0,8,16,4},{1,0,0,1},{1,4,8,1},{1,8,16,1},{0,12,24,20},{1,32,48,1},
 };
 static const struct { u16 s32, s64, first, n; } wow_structs[]={
   {4,8,0,1},    /* 0: struct _RTL_SRWLOCK */
@@ -481,57 +514,67 @@ static const struct { u16 s32, s64, first, n; } wow_structs[]={
   {32,56,241,7},    /* 37: struct _MEMORYSTATUS */
   {8,16,248,2},    /* 38: struct ip_option_information */
   {4,8,250,1},    /* 39: struct _RTL_RUN_ONCE */
-  {4,8,251,1},    /* 40: struct _RTL_CONDITION_VARIABLE */
-  {4,16,252,1},    /* 41: struct _SINGLE_LIST_ENTRY */
-  {40,72,253,10},    /* 42: struct _PROCESS_MEMORY_COUNTERS */
-  {28,40,263,5},    /* 43: struct tagHELPINFO */
-  {40,80,268,10},    /* 44: struct tagMSGBOXPARAMSW */
-  {16,24,278,2},    /* 45: struct _KEY_VALUE_ENTRY */
-  {8,16,280,2},    /* 46: struct _IO_STATUS_BLOCK */
-  {8,16,282,2},    /* 47: struct _WIN32_MEMORY_RANGE_ENTRY */
-  {296,304,284,4},    /* 48: struct tagPROCESSENTRY32 */
-  {80,152,288,5},    /* 49: struct _EXCEPTION_RECORD */
-  {8,16,293,2},    /* 50: struct _UNICODE_STRING */
-  {36,48,295,4},    /* 51: struct _AppBarData */
-  {352,360,299,2},    /* 52: struct _SHFILEINFOA */
-  {692,696,301,2},    /* 53: struct _SHFILEINFOW */
-  {536,544,303,3},    /* 54: struct _SHSTOCKICONINFO */
-  {32,48,306,4},    /* 55: struct _EXPLICIT_ACCESS_A */
-  {32,48,310,4},    /* 56: struct _EXPLICIT_ACCESS_W */
-  {28,40,314,5},    /* 57: struct tagMENUINFO */
-  {24,32,319,4},    /* 58: struct _REASON_CONTEXT */
-  {28,32,323,3},    /* 59: struct _SP_DEVINFO_DATA */
-  {28,32,326,3},    /* 60: struct _SP_DEVICE_INTERFACE_DATA */
-  {60,112,329,15},    /* 61: struct _SHELLEXECUTEINFOA */
-  {60,112,344,15},    /* 62: struct _SHELLEXECUTEINFOW */
-  {508,528,359,6},    /* 63: struct _NOTIFYICONDATAA */
-  {28,40,365,3},    /* 64: struct _NOTIFYICONIDENTIFIER */
-  {956,976,368,6},    /* 65: struct _NOTIFYICONDATAW */
-  {16,24,374,4},    /* 66: struct tagTRACKMOUSEEVENT */
-  {16,24,378,3},    /* 67: struct tagVARIANT */
-  {16,16,381,1},    /* 68: struct MEM_EXTENDED_PARAMETER */
-  {28,48,382,5},    /* 69: struct _MEMORY_BASIC_INFORMATION */
-  {400,408,387,4},    /* 70: struct WSAData */
-  {260,520,391,2},    /* 71: struct fd_set */
-  {32,40,393,3},    /* 72: struct _exception */
-  {8,16,396,2},    /* 73: struct localeinfo_struct */
-  {12,24,398,3},    /* 74: struct _onexit_table_t */
-  {32,48,401,5},    /* 75: struct addrinfo */
-  {16,32,406,4},    /* 76: struct hostent */
-  {80,152,410,19},    /* 77: struct lconv */
-  {32,48,429,6},    /* 78: struct wavehdr_tag */
-  {48,80,435,8},    /* 79: struct tagCREATESTRUCTW */
-  {28,40,443,3},    /* 80: struct tagWINDOWPOS */
-  {52,56,446,2},    /* 81: struct tagNCCALCSIZE_PARAMS */
-  {48,64,448,5},    /* 82: struct tagDRAWITEMSTRUCT */
-  {24,32,453,2},    /* 83: struct tagMEASUREITEMSTRUCT */
-  {20,32,455,3},    /* 84: struct tagDELETEITEMSTRUCT */
-  {32,56,458,7},    /* 85: struct tagCOMPAREITEMSTRUCT */
-  {12,24,465,3},    /* 86: struct tagCOPYDATASTRUCT */
-  {12,24,468,3},    /* 87: struct tagNMHDR */
-  {36,56,471,5},    /* 88: struct tagMDICREATESTRUCTW */
+  {8,16,251,2},    /* 40: struct _SecHandle */
+  {12,16,253,2},    /* 41: struct _SecBufferDesc */
+  {12,16,255,2},    /* 42: struct _SecBuffer */
+  {128,256,257,32},    /* 43: struct _SECURITY_FUNCTION_TABLE_A */
+  {128,256,289,32},    /* 44: struct _SECURITY_FUNCTION_TABLE_W */
+  {4,8,321,1},    /* 45: struct _RTL_CONDITION_VARIABLE */
+  {4,16,322,1},    /* 46: struct _SINGLE_LIST_ENTRY */
+  {40,72,323,10},    /* 47: struct _PROCESS_MEMORY_COUNTERS */
+  {28,40,333,5},    /* 48: struct tagHELPINFO */
+  {40,80,338,10},    /* 49: struct tagMSGBOXPARAMSW */
+  {16,24,348,2},    /* 50: struct _KEY_VALUE_ENTRY */
+  {8,16,350,2},    /* 51: struct _IO_STATUS_BLOCK */
+  {8,16,352,2},    /* 52: struct _WIN32_MEMORY_RANGE_ENTRY */
+  {296,304,354,4},    /* 53: struct tagPROCESSENTRY32 */
+  {556,568,358,4},    /* 54: struct tagPROCESSENTRY32W */
+  {80,152,362,5},    /* 55: struct _EXCEPTION_RECORD */
+  {8,16,367,2},    /* 56: struct _UNICODE_STRING */
+  {36,48,369,4},    /* 57: struct _AppBarData */
+  {32,64,373,8},    /* 58: struct _browseinfoA */
+  {32,64,381,8},    /* 59: struct _browseinfoW */
+  {30,56,389,8},    /* 60: struct _SHFILEOPSTRUCTA */
+  {30,56,397,8},    /* 61: struct _SHFILEOPSTRUCTW */
+  {352,360,405,2},    /* 62: struct _SHFILEINFOA */
+  {692,696,407,2},    /* 63: struct _SHFILEINFOW */
+  {536,544,409,3},    /* 64: struct _SHSTOCKICONINFO */
+  {32,48,412,4},    /* 65: struct _EXPLICIT_ACCESS_A */
+  {32,48,416,4},    /* 66: struct _EXPLICIT_ACCESS_W */
+  {28,40,420,5},    /* 67: struct tagMENUINFO */
+  {24,32,425,4},    /* 68: struct _REASON_CONTEXT */
+  {28,32,429,3},    /* 69: struct _SP_DEVINFO_DATA */
+  {28,32,432,3},    /* 70: struct _SP_DEVICE_INTERFACE_DATA */
+  {60,112,435,15},    /* 71: struct _SHELLEXECUTEINFOA */
+  {60,112,450,15},    /* 72: struct _SHELLEXECUTEINFOW */
+  {508,528,465,6},    /* 73: struct _NOTIFYICONDATAA */
+  {28,40,471,3},    /* 74: struct _NOTIFYICONIDENTIFIER */
+  {956,976,474,6},    /* 75: struct _NOTIFYICONDATAW */
+  {16,24,480,4},    /* 76: struct tagTRACKMOUSEEVENT */
+  {16,24,484,3},    /* 77: struct tagVARIANT */
+  {16,16,487,1},    /* 78: struct MEM_EXTENDED_PARAMETER */
+  {28,48,488,5},    /* 79: struct _MEMORY_BASIC_INFORMATION */
+  {400,408,493,4},    /* 80: struct WSAData */
+  {260,520,497,2},    /* 81: struct fd_set */
+  {32,40,499,3},    /* 82: struct _exception */
+  {8,16,502,2},    /* 83: struct localeinfo_struct */
+  {12,24,504,3},    /* 84: struct _onexit_table_t */
+  {32,48,507,5},    /* 85: struct addrinfo */
+  {16,32,512,4},    /* 86: struct hostent */
+  {80,152,516,19},    /* 87: struct lconv */
+  {32,48,535,6},    /* 88: struct wavehdr_tag */
+  {48,80,541,8},    /* 89: struct tagCREATESTRUCTW */
+  {28,40,549,3},    /* 90: struct tagWINDOWPOS */
+  {52,56,552,2},    /* 91: struct tagNCCALCSIZE_PARAMS */
+  {48,64,554,5},    /* 92: struct tagDRAWITEMSTRUCT */
+  {24,32,559,2},    /* 93: struct tagMEASUREITEMSTRUCT */
+  {20,32,561,3},    /* 94: struct tagDELETEITEMSTRUCT */
+  {32,56,564,7},    /* 95: struct tagCOMPAREITEMSTRUCT */
+  {12,24,571,3},    /* 96: struct tagCOPYDATASTRUCT */
+  {12,24,574,3},    /* 97: struct tagNMHDR */
+  {36,56,577,5},    /* 98: struct tagMDICREATESTRUCTW */
 };
-enum {WS_RTL_SRWLOCK=0,WS_EXCEPTION_POINTERS=1,WS_tagPAINTSTRUCT=2,WS_TRUSTEE_W=3,WS_TRUSTEE_A=4,WS_OVERLAPPED=5,WS_tagCHOOSECOLORA=6,WS_tagCHOOSEFONTA=7,WS_COSERVERINFO=8,WS_tagMULTI_QI=9,WS_tagSOLE_AUTHENTICATION_SERVICE=10,WS_tagBITMAP=11,WS_tagLOGBRUSH=12,WS_SECURITY_ATTRIBUTES=13,WS_ICONINFO=14,WS_STARTUPINFOA=15,WS_PROCESS_INFORMATION=16,WS_STARTUPINFOW=17,WS_SID_AND_ATTRIBUTES=18,WS_RTL_CRITICAL_SECTION=19,WS_tagMSG=20,WS_FLASHWINFO=21,WS_addrinfoW=22,WS_IP_ADAPTER_ADDRESSES_LH=23,WS_tagGCP_RESULTSW=24,WS_tagWNDCLASSA=25,WS_tagWNDCLASSEXA=26,WS_tagWNDCLASSEXW=27,WS_tagWNDCLASSW=28,WS_SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX=29,WS_tagMENUITEMINFOA=30,WS_tagMENUITEMINFOW=31,WS_SYSTEM_INFO=32,WS_tagOFNA=33,WS_tagOFNW=34,WS_OUTLINETEXTMETRICA=35,WS_OVERLAPPED_ENTRY=36,WS_MEMORYSTATUS=37,WS_ip_option_information=38,WS_RTL_RUN_ONCE=39,WS_RTL_CONDITION_VARIABLE=40,WS_SINGLE_LIST_ENTRY=41,WS_PROCESS_MEMORY_COUNTERS=42,WS_tagHELPINFO=43,WS_tagMSGBOXPARAMSW=44,WS_KEY_VALUE_ENTRY=45,WS_IO_STATUS_BLOCK=46,WS_WIN32_MEMORY_RANGE_ENTRY=47,WS_tagPROCESSENTRY32=48,WS_EXCEPTION_RECORD=49,WS_UNICODE_STRING=50,WS_AppBarData=51,WS_SHFILEINFOA=52,WS_SHFILEINFOW=53,WS_SHSTOCKICONINFO=54,WS_EXPLICIT_ACCESS_A=55,WS_EXPLICIT_ACCESS_W=56,WS_tagMENUINFO=57,WS_REASON_CONTEXT=58,WS_SP_DEVINFO_DATA=59,WS_SP_DEVICE_INTERFACE_DATA=60,WS_SHELLEXECUTEINFOA=61,WS_SHELLEXECUTEINFOW=62,WS_NOTIFYICONDATAA=63,WS_NOTIFYICONIDENTIFIER=64,WS_NOTIFYICONDATAW=65,WS_tagTRACKMOUSEEVENT=66,WS_tagVARIANT=67,WS_MEM_EXTENDED_PARAMETER=68,WS_MEMORY_BASIC_INFORMATION=69,WS_WSAData=70,WS_fd_set=71,WS_exception=72,WS_localeinfo_struct=73,WS_onexit_table_t=74,WS_addrinfo=75,WS_hostent=76,WS_lconv=77,WS_wavehdr_tag=78,WS_tagCREATESTRUCTW=79,WS_tagWINDOWPOS=80,WS_tagNCCALCSIZE_PARAMS=81,WS_tagDRAWITEMSTRUCT=82,WS_tagMEASUREITEMSTRUCT=83,WS_tagDELETEITEMSTRUCT=84,WS_tagCOMPAREITEMSTRUCT=85,WS_tagCOPYDATASTRUCT=86,WS_tagNMHDR=87,WS_tagMDICREATESTRUCTW=88};
+enum {WS_RTL_SRWLOCK=0,WS_EXCEPTION_POINTERS=1,WS_tagPAINTSTRUCT=2,WS_TRUSTEE_W=3,WS_TRUSTEE_A=4,WS_OVERLAPPED=5,WS_tagCHOOSECOLORA=6,WS_tagCHOOSEFONTA=7,WS_COSERVERINFO=8,WS_tagMULTI_QI=9,WS_tagSOLE_AUTHENTICATION_SERVICE=10,WS_tagBITMAP=11,WS_tagLOGBRUSH=12,WS_SECURITY_ATTRIBUTES=13,WS_ICONINFO=14,WS_STARTUPINFOA=15,WS_PROCESS_INFORMATION=16,WS_STARTUPINFOW=17,WS_SID_AND_ATTRIBUTES=18,WS_RTL_CRITICAL_SECTION=19,WS_tagMSG=20,WS_FLASHWINFO=21,WS_addrinfoW=22,WS_IP_ADAPTER_ADDRESSES_LH=23,WS_tagGCP_RESULTSW=24,WS_tagWNDCLASSA=25,WS_tagWNDCLASSEXA=26,WS_tagWNDCLASSEXW=27,WS_tagWNDCLASSW=28,WS_SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX=29,WS_tagMENUITEMINFOA=30,WS_tagMENUITEMINFOW=31,WS_SYSTEM_INFO=32,WS_tagOFNA=33,WS_tagOFNW=34,WS_OUTLINETEXTMETRICA=35,WS_OVERLAPPED_ENTRY=36,WS_MEMORYSTATUS=37,WS_ip_option_information=38,WS_RTL_RUN_ONCE=39,WS_SecHandle=40,WS_SecBufferDesc=41,WS_SecBuffer=42,WS_SECURITY_FUNCTION_TABLE_A=43,WS_SECURITY_FUNCTION_TABLE_W=44,WS_RTL_CONDITION_VARIABLE=45,WS_SINGLE_LIST_ENTRY=46,WS_PROCESS_MEMORY_COUNTERS=47,WS_tagHELPINFO=48,WS_tagMSGBOXPARAMSW=49,WS_KEY_VALUE_ENTRY=50,WS_IO_STATUS_BLOCK=51,WS_WIN32_MEMORY_RANGE_ENTRY=52,WS_tagPROCESSENTRY32=53,WS_tagPROCESSENTRY32W=54,WS_EXCEPTION_RECORD=55,WS_UNICODE_STRING=56,WS_AppBarData=57,WS_browseinfoA=58,WS_browseinfoW=59,WS_SHFILEOPSTRUCTA=60,WS_SHFILEOPSTRUCTW=61,WS_SHFILEINFOA=62,WS_SHFILEINFOW=63,WS_SHSTOCKICONINFO=64,WS_EXPLICIT_ACCESS_A=65,WS_EXPLICIT_ACCESS_W=66,WS_tagMENUINFO=67,WS_REASON_CONTEXT=68,WS_SP_DEVINFO_DATA=69,WS_SP_DEVICE_INTERFACE_DATA=70,WS_SHELLEXECUTEINFOA=71,WS_SHELLEXECUTEINFOW=72,WS_NOTIFYICONDATAA=73,WS_NOTIFYICONIDENTIFIER=74,WS_NOTIFYICONDATAW=75,WS_tagTRACKMOUSEEVENT=76,WS_tagVARIANT=77,WS_MEM_EXTENDED_PARAMETER=78,WS_MEMORY_BASIC_INFORMATION=79,WS_WSAData=80,WS_fd_set=81,WS_exception=82,WS_localeinfo_struct=83,WS_onexit_table_t=84,WS_addrinfo=85,WS_hostent=86,WS_lconv=87,WS_wavehdr_tag=88,WS_tagCREATESTRUCTW=89,WS_tagWINDOWPOS=90,WS_tagNCCALCSIZE_PARAMS=91,WS_tagDRAWITEMSTRUCT=92,WS_tagMEASUREITEMSTRUCT=93,WS_tagDELETEITEMSTRUCT=94,WS_tagCOMPAREITEMSTRUCT=95,WS_tagCOPYDATASTRUCT=96,WS_tagNMHDR=97,WS_tagMDICREATESTRUCTW=98};
 static const struct { u8 n; const char *names; } wow_pops[]={      /* functions that Willows does not have: words of arguments, names */
   {0,
    " AllocConsole AllowForegroundActivation AnyLinkedFonts AnyPopup BaseAttachCompleteThunk BaseDumpAppcompatCache BaseDumpAppcompatCacheWorker BaseFlushAppcompatCache "
@@ -552,19 +595,18 @@ static const struct { u8 n; const char *names; } wow_pops[]={      /* functions 
    "GetMaximumProcessorGroupCount GetMenuCheckMarkDimensions GetNumberOfConsoleFonts GetOpenClipboardWindow GetProgmanWindow GetShellChangeNotifyWindow GetShellWindow "
    "GetSystemDEPPolicy GetSystemDefaultUILanguage GetTaskmanWindow GetThemeAppProperties GetThreadDpiHostingBehavior GetThreadEnabledXStateFeatures GetThreadErrorMode "
    "GetUnpredictedMessagePos GetUrlmonThreadNotificationHwnd GetWPAOACSupportLevel IEGetUserPrivateNamespaceName I_CryptAllocTls I_ScIsSecurityProcess Icmp6CreateFile "
-   "ImageList_EndDrag ImmCreateContext InSendMessage InitDManipHook InitNetworkAddressControl InitSecurityInterfaceA InitSecurityInterfaceW "
-   "InternetClearAllPerSiteCookieDecisions IsAppThemed IsCompositionActive IsInternetESCEnabled IsMouseInPointerEnabled IsOneCoreTransformMode IsProcess16Bit "
-   "IsProcessDPIAware IsProcessRestricted IsProfilesEnabled IsPwrHibernateAllowed IsPwrShutdownAllowed IsPwrSuspendAllowed IsQueueAttached IsSETEnabled "
-   "IsSystemResumeAutomatic IsThemeActive IsTimeZoneRedirectionEnabled IsUserAdmin IsUserAnAdmin IsWow64Message LoadAppInitDlls LoadLocalFonts LoadRemoteFonts "
-   "LoadUrlCacheContent LockWorkStation LpkGetEditControl LpkPresent LsaConfigureAutoLogonCredentials MITGetCursorUpdateHandle MLFreeLibrary ModerncoreGdiInit MyFree "
-   "NetpDbgPrint NetpLocalTimeZoneOffset NetpReleasePrivilege NetpUpgradePreNT5JoinInfo NlsGetCacheUpdateCount OACleanup OaBuildVersion OaEnablePerUserTLibRegistration "
-   "OleBuildVersion OleFlushClipboard OpenProfileUserMapping OpenState PerfClose PowerApplyPowerRequestOverride PowerCleanupOverrides PowerCustomizePlatformPowerSettings "
-   "PowerDeterminePlatformRole PowerInternalRestoreDefaultPowerSchemes PowerReapplyActiveScheme PowerReplaceDefaultPowerSchemes PowerRestoreDefaultPowerSchemes "
-   "ProcessIdleTasks QueryBSDRWindow QueryFontAssocStatus RegDisablePredefinedCache RegDisablePredefinedCacheEx RegisterDManipHook ReleaseDwmHitTestWaiters "
-   "ResetUrlmonLanguageData RsopLoggingEnabled SHFlushSFCache SHGetCurColorRes SHLoadNonloadedIconOverlayIdentifiers SHReleaseThreadRef SHUpdateRecycleBinIcon "
-   "ScriptApplyDigitSubstitution ScriptBreak ScriptCPtoX ScriptGetCMap ScriptGetFontProperties ScriptGetLogicalWidths ScriptGetProperties ScriptItemize ScriptShape "
-   "ScriptTextOut ScriptXtoCP SeciFreeCallContext SetFileApisToANSI SetFileApisToOEM SetLastConsoleEventActive SetProcessDPIAware SetupCancelTemporarySourceList SetupCloseLog "
-   "SetupDiApplyPowerScheme SetupGetNonInteractiveMode SetupGetThreadLogToken SetupOpenFileQueue SetupOpenMasterInf SetupWriteTextLog SetupWriteTextLogError "
+   "ImageList_EndDrag ImmCreateContext InSendMessage InitDManipHook InitNetworkAddressControl InternetClearAllPerSiteCookieDecisions IsAppThemed IsCompositionActive "
+   "IsInternetESCEnabled IsMouseInPointerEnabled IsOneCoreTransformMode IsProcess16Bit IsProcessDPIAware IsProcessRestricted IsProfilesEnabled IsPwrHibernateAllowed "
+   "IsPwrShutdownAllowed IsPwrSuspendAllowed IsQueueAttached IsSETEnabled IsSystemResumeAutomatic IsThemeActive IsTimeZoneRedirectionEnabled IsUserAdmin IsWow64Message "
+   "LoadAppInitDlls LoadLocalFonts LoadRemoteFonts LoadUrlCacheContent LockWorkStation LpkGetEditControl LpkPresent LsaConfigureAutoLogonCredentials MITGetCursorUpdateHandle "
+   "MLFreeLibrary ModerncoreGdiInit MyFree NetpDbgPrint NetpLocalTimeZoneOffset NetpReleasePrivilege NetpUpgradePreNT5JoinInfo NlsGetCacheUpdateCount OACleanup OaBuildVersion "
+   "OaEnablePerUserTLibRegistration OleBuildVersion OleFlushClipboard OpenProfileUserMapping OpenState PerfClose PowerApplyPowerRequestOverride PowerCleanupOverrides "
+   "PowerCustomizePlatformPowerSettings PowerDeterminePlatformRole PowerInternalRestoreDefaultPowerSchemes PowerReapplyActiveScheme PowerReplaceDefaultPowerSchemes "
+   "PowerRestoreDefaultPowerSchemes ProcessIdleTasks QueryBSDRWindow QueryFontAssocStatus RegDisablePredefinedCache RegDisablePredefinedCacheEx RegisterDManipHook "
+   "ReleaseDwmHitTestWaiters ResetUrlmonLanguageData RsopLoggingEnabled SHFlushSFCache SHGetCurColorRes SHLoadNonloadedIconOverlayIdentifiers SHReleaseThreadRef "
+   "SHUpdateRecycleBinIcon ScriptApplyDigitSubstitution ScriptBreak ScriptCPtoX ScriptGetCMap ScriptGetFontProperties ScriptGetLogicalWidths ScriptGetProperties ScriptItemize "
+   "ScriptShape ScriptTextOut ScriptXtoCP SeciFreeCallContext SetFileApisToANSI SetFileApisToOEM SetLastConsoleEventActive SetProcessDPIAware SetupCancelTemporarySourceList "
+   "SetupCloseLog SetupDiApplyPowerScheme SetupGetNonInteractiveMode SetupGetThreadLogToken SetupOpenFileQueue SetupOpenMasterInf SetupWriteTextLog SetupWriteTextLogError "
    "SfmDxReportPendingBindingsToDwm SheGetCurDrive ShellMessageBoxA ShellMessageBoxW SignalRedirectionStartComplete SoundSentry SpoolerInit Sysprep_Generalize_Power "
    "TermsrvAppInstallMode UnregisterApplicationRecoveryCallback UnregisterApplicationRestart UnregisterConsoleIME UnregisterMessagePumpHook UnregisterSessionPort "
    "UnregisterUserApiHook UnregisterWebPlatformPermanentSecurityManager UpdateDCOMSettings UrlCacheReloadSettings UrlCacheServer UrlZonesDetach UrlmonCleanupCurrentThread "
@@ -701,40 +743,39 @@ static const struct { u8 n; const char *names; } wow_pops[]={      /* functions 
    "ILGetSize ILRemoveLastID IMPQueryIMEA IMPQueryIMEW IStream_Reset IUnknown_AtomicRelease IUnknown_HasFocusIO I_BrowserResetNetlogonState I_BrowserResetStatistics "
    "I_CryptAddRefLruEntry I_CryptAllocTlsEx I_CryptDetachTls I_CryptDisableLruOfEntries I_CryptEnumMatchingLruEntries I_CryptGetAsn1Decoder I_CryptGetAsn1Encoder "
    "I_CryptGetDefaultCryptProv I_CryptGetLruEntryData I_CryptGetLruEntryIdentifier I_CryptGetOssGlobal I_CryptGetTls I_CryptReleaseLruEntry I_CryptUninstallAsn1Module "
-   "I_CryptUninstallOssGlobal I_CryptUnregisterSmartCardStore I_NetDfsIsThisADomainName ImageList_Destroy ImageList_DestroyShared ImageList_DragLeave ImageList_DragShowNolock "
-   "ImageList_DrawIndirect ImageList_Duplicate ImageList_GetBkColor ImageList_GetFlags ImageList_GetImageCount ImageList_Read ImmActivateLayout ImmCreateIMCC "
-   "ImmDestroyContext ImmDestroyIMCC ImmDestroySoftKeyboard ImmDisableIME ImmDisableIme ImmDisableTextFrameService ImmFreeLayout ImmGenerateMessage ImmGetAppCompatFlags "
-   "ImmGetDefaultIMEWnd ImmGetIMCCLockCount ImmGetIMCCSize ImmGetIMCLockCount ImmGetOpenStatus ImmGetVirtualKey ImmIMPQueryIMEA ImmIMPQueryIMEW ImmIsIME ImmLoadIME "
-   "ImmLockClientImc ImmLockIMC ImmLockIMCC ImmLockImeDpi ImmPutImeMenuItemsIntoMappedFile ImmUnlockClientImc ImmUnlockIMC ImmUnlockIMCC ImmUnlockImeDpi "
-   "ImmWINNLSGetEnableStatus ImmWINNLSGetIMEHotkey ImpersonateAnonymousToken ImpersonateLoggedOnUser ImpersonateNamedPipeClient ImpersonateSecurityContext ImportCookieFileA "
-   "ImportCookieFileW InSendMessageEx InitAtomTable InitMUILanguage InitializeCompartmentEntry InitializeFlatSB InitializeIpForwardEntry InitializeIpInterfaceEntry "
-   "InitializeLpkHooks InitializeProcessForWsWatch InitializeUnicastIpAddressEntry InitializeWin32EntryTable InstallApplication InstallELAMCertificateInfo "
-   "InternalCreateIpForwardEntry InternalCreateIpNetEntry InternalDeleteIpForwardEntry InternalDeleteIpNetEntry InternalDeleteObject InternalIcmpCreateFileEx "
-   "InternalSetIfEntry InternalSetIpForwardEntry InternalSetIpNetEntry InternalSetIpStats InternalSetTcpEntry InternalSetTeredoPort InternetAttemptConnect "
-   "InternetAutodialHangup InternetFreeProxyInfoList InternetInitializeAutoProxyDll InternetUnlockRequestFile IpReleaseAddress IpRenewAddress IsAdminOverrideActive "
-   "IsAsyncMoniker IsBadCodePtr IsCharAlphaNumericA IsCharAlphaNumericW IsCharAlphaW IsCharLowerA IsCharLowerW IsCharSpaceA IsCharSpaceW IsCharUpperA IsCharUpperW "
-   "IsClipboardFormatAvailable IsDBCSLeadByte IsDWORDProperty IsEnclaveTypeSupported IsGUIThread IsHungAppWindow IsImmersiveProcess IsInDesktopWindowBand IsLFNDrive "
-   "IsLFNDriveA IsLFNDriveW IsLoggingEnabledA IsLoggingEnabledW IsNativeVhdBoot IsNetDrive IsOS IsServerSideWindow IsStringProperty IsThemeDialogTextureEnabled "
-   "IsThreadMessageQueueAttached IsThreadTSFEventAware IsThreadpoolTimerSet IsTokenRestricted IsTokenUntrusted IsTopLevelWindow IsUserCetAvailableInEnvironment IsValidIid "
-   "IsValidInterface IsValidLocaleName IsWinEventHookInstalled IsWindowArranged IsWindowInDestroy IsWindowRedirectedForPrint IsWindowUnicode K32EmptyWorkingSet "
-   "K32InitializeProcessForWsWatch LeaveCriticalPolicySection LoadCursorFromFileA LoadCursorFromFileW LocalCompact LocalFlags LocalHandle LocalLock LocalSize LocalUnlock "
-   "LockServiceDatabase LockSetForegroundWindow LockWindowStation LockWindowUpdate LpkInitialize LsaClearAuditLog LsaClose LsaConnectUntrusted LsaDelete "
-   "LsaDeregisterLogonProcess LsaDisableUserArso LsaEnableUserArso LsaFreeReturnBuffer LsaGetDeviceRegistrationInfo LsaIsUserArsoAllowed LsaNtStatusToWinError "
-   "LsaProfileDeleted LsaValidateProcUniqueLuid MB_GetString MD4Final MD4Init MD5Final MD5Init MITSetLastInputRecipient MITSynthesizeTouchInput MakeDragList "
-   "MakeThreadTSFEventAware MessageBoxIndirectA ModerncoreDeleteDC MyMalloc NeedCurrentDirectoryForExePathA NeedCurrentDirectoryForExePathW NetApiBufferFree "
-   "NetRegisterDomainNameChangeNotification NetRplClose NetUnregisterDomainNameChangeNotification NetValidatePasswordPolicyFree Netbios NetpAllocStrFromWStr "
-   "NetpAllocWStrFromStr NetpAllocWStrFromWStr NetpApiStatusToNtStatus NetpCleanFtinfoContext NetpCloseConfigData NetpCopyFtinfoContext NetpDeleteSecurityObject "
-   "NetpEventlogClose NetpGetComputerName NetpGetDomainName NetpInitFtinfoContext NetpIsUncComputerNameValid NetpNetBiosReset NetpNetBiosStatusToApiStatus "
-   "NetpNtStatusToApiStatus NetpParmsUserPropertyFree NetpStoreIntialDcRecord NetpTStrArrayEntryCount NotifyBootConfigStatus OOBEComplete OemKeyScan "
-   "OleCreatePropertyFrameIndirect OleCreatePropertyFrameIndirectExt OleDestroyMenuDescriptor OleGetClipboard OleIsCurrentClipboard OleIsRunning OleQueryCreateFromData "
-   "OleQueryLinkFromData OleRun OleSetClipboard OpenIcon OpenLsaPerformanceData OpenTraceA OpenTraceW OperationEnd OperationStart PATHOBJ_vEnumStart PFXIsPFXBlob "
-   "PageSetupDlgA PageSetupDlgW PaintDesktop PathAddBackslashA PathFindNextComponentA PathFindNextComponentW PathGetArgsA PathGetArgsW PathGetCharTypeA PathGetCharTypeW "
-   "PathGetDriveNumberA PathGetDriveNumberW PathGetShortPath PathIsDirectoryEmptyA PathIsDirectoryEmptyW PathIsExe PathIsFileSpecA PathIsFileSpecW PathIsLFNFileSpecA "
-   "PathIsLFNFileSpecW PathIsNetworkPathA PathIsNetworkPathW PathIsRootA PathIsRootW PathIsUNCA PathIsUNCServerA PathIsUNCServerShareA PathIsUNCServerShareW PathIsUNCServerW "
-   "PathIsUNCW PathIsURLA PathIsURLW PathMakePrettyA PathMakePrettyW PathMakeSystemFolderA PathMakeSystemFolderW PathParseIconLocationA PathParseIconLocationW PathQualify "
-   "PathQuoteSpacesA PathQuoteSpacesW PathRemoveArgsA PathRemoveArgsW PathRemoveBackslashA PathRemoveBackslashW PathRemoveBlanksA PathRemoveBlanksW PathRemoveExtensionA "
-   "PathSkipRootA PathSkipRootW PathStripToRootA PathStripToRootW PathToRegion PathUndecorateA PathUndecorateW PathUnmakeSystemFolderA PathUnmakeSystemFolderW "
-   "PathUnquoteSpacesA PathUnquoteSpacesW PerfCloseQueryHandle PerfOpen PerfRegCloseKey PerfStopProvider PnpRepairWindowsProtectedDriver "
+   "I_CryptUninstallOssGlobal I_CryptUnregisterSmartCardStore I_NetDfsIsThisADomainName ImageList_DestroyShared ImageList_DragLeave ImageList_DragShowNolock "
+   "ImageList_DrawIndirect ImageList_Duplicate ImageList_GetBkColor ImageList_GetFlags ImageList_Read ImmActivateLayout ImmCreateIMCC ImmDestroyContext ImmDestroyIMCC "
+   "ImmDestroySoftKeyboard ImmDisableIME ImmDisableIme ImmDisableTextFrameService ImmFreeLayout ImmGenerateMessage ImmGetAppCompatFlags ImmGetDefaultIMEWnd "
+   "ImmGetIMCCLockCount ImmGetIMCCSize ImmGetIMCLockCount ImmGetOpenStatus ImmGetVirtualKey ImmIMPQueryIMEA ImmIMPQueryIMEW ImmIsIME ImmLoadIME ImmLockClientImc ImmLockIMC "
+   "ImmLockIMCC ImmLockImeDpi ImmPutImeMenuItemsIntoMappedFile ImmUnlockClientImc ImmUnlockIMC ImmUnlockIMCC ImmUnlockImeDpi ImmWINNLSGetEnableStatus ImmWINNLSGetIMEHotkey "
+   "ImpersonateAnonymousToken ImpersonateLoggedOnUser ImpersonateNamedPipeClient ImpersonateSecurityContext ImportCookieFileA ImportCookieFileW InSendMessageEx InitAtomTable "
+   "InitMUILanguage InitializeCompartmentEntry InitializeFlatSB InitializeIpForwardEntry InitializeIpInterfaceEntry InitializeLpkHooks InitializeProcessForWsWatch "
+   "InitializeUnicastIpAddressEntry InitializeWin32EntryTable InstallApplication InstallELAMCertificateInfo InternalCreateIpForwardEntry InternalCreateIpNetEntry "
+   "InternalDeleteIpForwardEntry InternalDeleteIpNetEntry InternalDeleteObject InternalIcmpCreateFileEx InternalSetIfEntry InternalSetIpForwardEntry InternalSetIpNetEntry "
+   "InternalSetIpStats InternalSetTcpEntry InternalSetTeredoPort InternetAttemptConnect InternetAutodialHangup InternetFreeProxyInfoList InternetInitializeAutoProxyDll "
+   "InternetUnlockRequestFile IpReleaseAddress IpRenewAddress IsAdminOverrideActive IsAsyncMoniker IsBadCodePtr IsCharAlphaNumericA IsCharAlphaNumericW IsCharAlphaW "
+   "IsCharLowerA IsCharLowerW IsCharSpaceA IsCharSpaceW IsCharUpperA IsCharUpperW IsClipboardFormatAvailable IsDBCSLeadByte IsDWORDProperty IsEnclaveTypeSupported IsGUIThread "
+   "IsHungAppWindow IsImmersiveProcess IsInDesktopWindowBand IsLFNDrive IsLFNDriveA IsLFNDriveW IsLoggingEnabledA IsLoggingEnabledW IsNativeVhdBoot IsNetDrive "
+   "IsServerSideWindow IsStringProperty IsThemeDialogTextureEnabled IsThreadMessageQueueAttached IsThreadTSFEventAware IsThreadpoolTimerSet IsTokenRestricted IsTokenUntrusted "
+   "IsTopLevelWindow IsUserCetAvailableInEnvironment IsValidIid IsValidInterface IsValidLocaleName IsWinEventHookInstalled IsWindowArranged IsWindowInDestroy "
+   "IsWindowRedirectedForPrint IsWindowUnicode K32EmptyWorkingSet K32InitializeProcessForWsWatch LeaveCriticalPolicySection LoadCursorFromFileA LoadCursorFromFileW "
+   "LocalCompact LocalFlags LocalHandle LocalLock LocalSize LocalUnlock LockServiceDatabase LockSetForegroundWindow LockWindowStation LockWindowUpdate LpkInitialize "
+   "LsaClearAuditLog LsaClose LsaConnectUntrusted LsaDelete LsaDeregisterLogonProcess LsaDisableUserArso LsaEnableUserArso LsaFreeReturnBuffer LsaGetDeviceRegistrationInfo "
+   "LsaIsUserArsoAllowed LsaNtStatusToWinError LsaProfileDeleted LsaValidateProcUniqueLuid MB_GetString MD4Final MD4Init MD5Final MD5Init MITSetLastInputRecipient "
+   "MITSynthesizeTouchInput MakeDragList MakeThreadTSFEventAware MessageBoxIndirectA ModerncoreDeleteDC MyMalloc NeedCurrentDirectoryForExePathA "
+   "NeedCurrentDirectoryForExePathW NetApiBufferFree NetRegisterDomainNameChangeNotification NetRplClose NetUnregisterDomainNameChangeNotification "
+   "NetValidatePasswordPolicyFree Netbios NetpAllocStrFromWStr NetpAllocWStrFromStr NetpAllocWStrFromWStr NetpApiStatusToNtStatus NetpCleanFtinfoContext NetpCloseConfigData "
+   "NetpCopyFtinfoContext NetpDeleteSecurityObject NetpEventlogClose NetpGetComputerName NetpGetDomainName NetpInitFtinfoContext NetpIsUncComputerNameValid NetpNetBiosReset "
+   "NetpNetBiosStatusToApiStatus NetpNtStatusToApiStatus NetpParmsUserPropertyFree NetpStoreIntialDcRecord NetpTStrArrayEntryCount NotifyBootConfigStatus OOBEComplete "
+   "OemKeyScan OleCreatePropertyFrameIndirect OleCreatePropertyFrameIndirectExt OleDestroyMenuDescriptor OleGetClipboard OleIsCurrentClipboard OleIsRunning "
+   "OleQueryCreateFromData OleQueryLinkFromData OleRun OleSetClipboard OpenIcon OpenLsaPerformanceData OpenTraceA OpenTraceW OperationEnd OperationStart PATHOBJ_vEnumStart "
+   "PFXIsPFXBlob PageSetupDlgA PageSetupDlgW PaintDesktop PathAddBackslashA PathFindNextComponentA PathFindNextComponentW PathGetArgsA PathGetArgsW PathGetCharTypeA "
+   "PathGetCharTypeW PathGetDriveNumberA PathGetDriveNumberW PathGetShortPath PathIsDirectoryEmptyA PathIsDirectoryEmptyW PathIsExe PathIsFileSpecA PathIsFileSpecW "
+   "PathIsLFNFileSpecA PathIsLFNFileSpecW PathIsNetworkPathA PathIsNetworkPathW PathIsRootA PathIsRootW PathIsUNCA PathIsUNCServerA PathIsUNCServerShareA "
+   "PathIsUNCServerShareW PathIsUNCServerW PathIsUNCW PathIsURLA PathIsURLW PathMakePrettyA PathMakePrettyW PathMakeSystemFolderA PathMakeSystemFolderW PathParseIconLocationA "
+   "PathParseIconLocationW PathQualify PathQuoteSpacesA PathQuoteSpacesW PathRemoveArgsA PathRemoveArgsW PathRemoveBackslashA PathRemoveBackslashW PathRemoveBlanksA "
+   "PathRemoveBlanksW PathRemoveExtensionA PathSkipRootA PathSkipRootW PathStripToRootA PathStripToRootW PathToRegion PathUndecorateA PathUndecorateW PathUnmakeSystemFolderA "
+   "PathUnmakeSystemFolderW PathUnquoteSpacesA PathUnquoteSpacesW PerfCloseQueryHandle PerfOpen PerfRegCloseKey PerfStopProvider PnpRepairWindowsProtectedDriver "
    "PowerCanRestoreIndividualDefaultPowerScheme PowerClearUserAwayPrediction PowerCloseEnvironmentalMonitor PowerCloseLimitsMitigation PowerCloseLimitsPolicy "
    "PowerCreateRequest PowerDeterminePlatformRoleEx PowerGetActualOverlayScheme PowerGetEffectiveOverlayScheme PowerGetUserAwayMinPredictionConfidence "
    "PowerInternalRestoreIndividualDefaultPowerScheme PowerReportLimitsEvent PowerReportThermalEvent PowerRestoreIndividualDefaultPowerScheme PowerSetActiveOverlayScheme "
@@ -748,43 +789,43 @@ static const struct { u8 n; const char *names; } wow_pops[]={      /* functions 
    "ReleaseActCtx ReleaseActCtxWorker ReleaseBindInfo ReleasePackageVirtualizationContext ReleasePseudoConsole ReleaseStgMedium RemoveClipboardFormatListener "
    "RemoveDllDirectory RemoveFontMemResourceEx RemoveFontResourceA RemoveFontResourceW RemoveInjectionDevice RemoveSecureMemoryCacheCallback RemoveThreadTSFEventAwareness "
    "RemoveTraceCallback RemoveVisualIdentifier ReplaceTextA ReplaceTextW ReplyMessage RequestDeviceWakeup RequestWakeupLatency ResolveDesktopForWOW RestoreLastError "
-   "RestrictHTTP2 RevertSecurityContext RevokeDragDrop RtlCaptureContext SHAlloc SHBrowseForFolder SHBrowseForFolderA SHBrowseForFolderW SHChangeNotification_Unlock "
-   "SHChangeNotifyDeregister SHChangeNotifyRegisterThread SHCreateProcessAsUserW SHCreateQueryCancelAutoPlayMoniker SHCreateShellPalette SHDestroyPropSheetExtArray "
-   "SHFileOperation SHFileOperationA SHFileOperationW SHFree SHFreeDataBlockList SHFreeNameMappings SHGetDesktopFolder SHGetInstanceExplorer SHGetMalloc SHGetThreadRef "
-   "SHHandleUpdateImage SHIsLowMemoryMachine SHLoadInProc SHPinDllOfCLSID SHQueryUserNotificationState SHRegCloseUSKey SHRegDuplicateHKey SHRegisterClassW "
-   "SHRemoveDefaultDialogFont SHRemoveLocalizedName SHResolveLibrary SHRestricted SHSetInstanceExplorer SHSetThreadRef SHSimpleIDListFromPath SHStripMneumonicA "
-   "SHStripMneumonicW SHUnlockShared STROBJ_dwGetCodePage STROBJ_vEnumStart SafeArrayAllocData SafeArrayDestroy SafeArrayDestroyData SafeArrayDestroyDescriptor "
-   "SafeArrayGetDim SafeArrayGetElemsize SafeArrayLock SafeArrayUnaccessData SafeArrayUnlock SaferCloseLevel ScriptFreeCache ScriptStringFree ScriptStringValidate "
-   "ScriptString_pLogAttr ScriptString_pSize ScriptString_pcOutChars SecpFreeMemory SetCaretBlinkTime SetClientTimeZoneInformation SetClipboardViewer "
-   "SetComPlusPackageInstallStatus SetComputerNameA SetComputerNameW SetConsoleActiveScreenBuffer SetConsoleCommandHistoryMode SetConsoleHistoryInfo SetConsoleIcon "
-   "SetConsoleInputExeNameA SetConsoleInputExeNameW SetConsoleMenuClose SetConsoleOS2OemFormat SetConsoleTitleW SetCurrentThreadCompartmentId SetCurrentThreadCompartmentScope "
-   "SetDebugErrorLevel SetDefaultPrinterA SetDefaultPrinterW SetDeskWallpaper SetDesktopColorTransform SetDisplayAutoRotationPreferences SetDllDirectoryA SetDllDirectoryW "
-   "SetDnsSettings SetDoubleClickTime SetDynamicTimeZoneInformation SetEnvironmentStringsA SetEnvironmentStringsW SetFontEnumeration SetHandleCount SetIfEntry "
-   "SetImmersiveBackgroundWindow SetIpForwardEntry SetIpForwardEntry2 SetIpInterfaceEntry SetIpNetEntry SetIpNetEntry2 SetIpStatistics SetIpTTL SetLocalTime "
-   "SetLogonNotifyWindow SetMagnificationDesktopColorEffect SetMagnificationDesktopMagnifierOffsetsDWMUpdated SetMagnificationDesktopSamplingMode SetMessageExtraInfo "
-   "SetMessageQueue SetMetaRgn SetProcessDEPPolicy SetProcessDpiAwarenessInternal SetProcessRestrictionExemption SetProcessUserModeExceptionPolicy SetProgmanWindow "
-   "SetSearchPathMode SetShellChangeNotifyWindow SetShellWindow SetSystemTime SetTaskmanWindow SetTcpEntry SetTermsrvAppInstallMode SetThemeAppProperties "
-   "SetThreadDpiHostingBehavior SetThreadExecutionState SetTimeZoneInformation SetUnicastIpAddressEntry SetUserFileEncryptionKey SetUserGeoID SetUserGeoName "
-   "SetVarConversionLocaleSetting SetupCloseFileQueue SetupCloseInfFile SetupDestroyDiskSpaceList SetupDiCancelDriverInfoSearch SetupDiDestroyClassImageList "
-   "SetupDiGetClassImageList SetupGetFieldCount SetupInitDefaultQueueCallback SetupOpenLog SetupQueueCopyIndirectA SetupQueueCopyIndirectW SetupSetNonInteractiveMode "
-   "SetupSetPlatformPathOverrideA SetupSetPlatformPathOverrideW SetupTermDefaultQueueCallback SetupTerminateFileLog SheChangeDirA SheChangeDirExA SheChangeDirExW "
-   "SheChangeDirW SheGetPathOffsetW SheRemoveQuotesA SheRemoveQuotesW SheSetCurDrive ShellExecuteEx ShouldDisplayPunycodeForUri ShouldShowIntranetWarningSecband "
-   "ShowClientAuthCerts ShowStartGlass ShowSystemCursor ShutdownBlockReasonDestroy SignalFileOpen SizeBoxHwnd SkipPointerFrameMessages SoftModalMessageBox SortCloseHandle "
-   "SplDriverUnloadComplete SspiDecryptAuthIdentity SspiEncryptAuthIdentity SspiFreeAuthIdentity SspiIsAuthIdentityEncrypted SspiLocalFree SspiValidateAuthIdentity "
-   "SspiZeroAuthIdentity StartFormPage StartPage StartPagePrinter StartServiceCtrlDispatcherA StartServiceCtrlDispatcherW StartThreadpoolIo StgIsStorageFile "
-   "StgIsStorageILockBytes StrDupA StrDupW StrToIntA StrToIntW StrokeAndFillPath StrokePath SubmitThreadpoolWork SvchostPushServiceGlobals SwapBuffers SwapMouseButton "
-   "SwitchToFiber SystemFunction035 TermsrvDeleteKey TermsrvSyncUserIniFileExt TlsGetValue2 TrimVirtualBuffer UTUnRegister UnRegisterForPrintAsyncNotifications UnhookWinEvent "
-   "UnhookWindowsHookEx UninitializeFlatSB UnloadKeyboardLayout UnloadNetworkFonts UnlockServiceDatabase UnlockWindowStation UnregisterBadMemoryNotification "
-   "UnregisterDeviceNotification UnregisterGPNotification UnregisterPowerSettingNotification UnregisterSuspendResumeNotification UnregisterTouchWindow "
-   "UnregisterWaitUntilOOBECompleted UpdateCalendarDayOfWeek UpdatePerUserSystemParameters UpdateUrlCacheContentPath UrlCacheCloseEntryHandle UrlCacheFreeEntryInfo "
-   "UrlGetLocationA UrlGetLocationW UrlIsNoHistoryA UrlIsNoHistoryW UrlIsOpaqueA UrlIsOpaqueW User32InitializeImmEntryTable UserBSTR_free_inst UserBSTR_free_local "
-   "UserEXCEPINFO_free_inst UserEXCEPINFO_free_local UserHWND_free_inst UserHWND_free_local UserMSG_free_inst UserMSG_free_local UserRealizePalette UserVARIANT_free_inst "
-   "UserVARIANT_free_local VDMOperationStarted VerifyCatalogFile VerifyConsoleIoHandle VkKeyScanA VkKeyScanW WINNLSGetEnableStatus WINNLSGetIMEHotkey WNetClearConnections "
-   "WNetCloseEnum WNetConnectionDialog1A WNetConnectionDialog1W WNetDisconnectDialog1A WNetDisconnectDialog1W WNetFMXGetPermCaps WNetGetFormatNameProc WNetGetSearchDialog "
-   "WNetSupportGlobalEnum WOWAppExit WSACancelAsyncRequest WSACloseEvent WSAInstallServiceClassA WSAInstallServiceClassW WSALookupServiceEnd WSARemoveServiceClass "
-   "WSAResetEvent WSASetBlockingHook WSASetEvent WSAUnadvertiseProvider WSApSetPostRoutine WSCUnInstallNameSpace WTSCloseServer WTSFreeMemory WTSOpenServerA WTSOpenServerW "
-   "WTSStopRemoteControlSession WTSUnRegisterSessionNotification WTSVirtualChannelClose WTSVirtualChannelPurgeInput WTSVirtualChannelPurgeOutput WahCloseApcHelper "
-   "WahCloseHandleHelper WahCloseNotificationHandleHelper WahCreateHandleContextTable WahDestroyHandleContextTable WahNotifyAllProcesses WahOpenApcHelper WahOpenHandleHelper "
+   "RestrictHTTP2 RevertSecurityContext RevokeDragDrop RtlCaptureContext SHAlloc SHBrowseForFolder SHChangeNotification_Unlock SHChangeNotifyDeregister "
+   "SHChangeNotifyRegisterThread SHCreateProcessAsUserW SHCreateQueryCancelAutoPlayMoniker SHCreateShellPalette SHDestroyPropSheetExtArray SHFileOperation SHFree "
+   "SHFreeDataBlockList SHFreeNameMappings SHGetDesktopFolder SHGetInstanceExplorer SHGetMalloc SHGetThreadRef SHHandleUpdateImage SHIsLowMemoryMachine SHLoadInProc "
+   "SHPinDllOfCLSID SHQueryUserNotificationState SHRegCloseUSKey SHRegDuplicateHKey SHRegisterClassW SHRemoveDefaultDialogFont SHRemoveLocalizedName SHResolveLibrary "
+   "SHRestricted SHSetInstanceExplorer SHSetThreadRef SHSimpleIDListFromPath SHStripMneumonicA SHStripMneumonicW SHUnlockShared STROBJ_dwGetCodePage STROBJ_vEnumStart "
+   "SafeArrayAllocData SafeArrayDestroy SafeArrayDestroyData SafeArrayDestroyDescriptor SafeArrayGetDim SafeArrayGetElemsize SafeArrayLock SafeArrayUnaccessData "
+   "SafeArrayUnlock SaferCloseLevel ScriptFreeCache ScriptStringFree ScriptStringValidate ScriptString_pLogAttr ScriptString_pSize ScriptString_pcOutChars SecpFreeMemory "
+   "SetCaretBlinkTime SetClientTimeZoneInformation SetClipboardViewer SetComPlusPackageInstallStatus SetComputerNameA SetComputerNameW SetConsoleActiveScreenBuffer "
+   "SetConsoleCommandHistoryMode SetConsoleHistoryInfo SetConsoleIcon SetConsoleInputExeNameA SetConsoleInputExeNameW SetConsoleMenuClose SetConsoleOS2OemFormat "
+   "SetConsoleTitleW SetCurrentThreadCompartmentId SetCurrentThreadCompartmentScope SetDebugErrorLevel SetDefaultPrinterA SetDefaultPrinterW SetDeskWallpaper "
+   "SetDesktopColorTransform SetDisplayAutoRotationPreferences SetDllDirectoryA SetDllDirectoryW SetDnsSettings SetDoubleClickTime SetDynamicTimeZoneInformation "
+   "SetEnvironmentStringsA SetEnvironmentStringsW SetFontEnumeration SetHandleCount SetIfEntry SetImmersiveBackgroundWindow SetIpForwardEntry SetIpForwardEntry2 "
+   "SetIpInterfaceEntry SetIpNetEntry SetIpNetEntry2 SetIpStatistics SetIpTTL SetLocalTime SetLogonNotifyWindow SetMagnificationDesktopColorEffect "
+   "SetMagnificationDesktopMagnifierOffsetsDWMUpdated SetMagnificationDesktopSamplingMode SetMessageExtraInfo SetMessageQueue SetMetaRgn SetProcessDEPPolicy "
+   "SetProcessDpiAwarenessInternal SetProcessRestrictionExemption SetProcessUserModeExceptionPolicy SetProgmanWindow SetSearchPathMode SetShellChangeNotifyWindow "
+   "SetShellWindow SetSystemTime SetTaskmanWindow SetTcpEntry SetTermsrvAppInstallMode SetThemeAppProperties SetThreadDpiHostingBehavior SetThreadExecutionState "
+   "SetTimeZoneInformation SetUnicastIpAddressEntry SetUserFileEncryptionKey SetUserGeoID SetUserGeoName SetVarConversionLocaleSetting SetupCloseFileQueue SetupCloseInfFile "
+   "SetupDestroyDiskSpaceList SetupDiCancelDriverInfoSearch SetupDiDestroyClassImageList SetupDiGetClassImageList SetupGetFieldCount SetupInitDefaultQueueCallback "
+   "SetupOpenLog SetupQueueCopyIndirectA SetupQueueCopyIndirectW SetupSetNonInteractiveMode SetupSetPlatformPathOverrideA SetupSetPlatformPathOverrideW "
+   "SetupTermDefaultQueueCallback SetupTerminateFileLog SheChangeDirA SheChangeDirExA SheChangeDirExW SheChangeDirW SheGetPathOffsetW SheRemoveQuotesA SheRemoveQuotesW "
+   "SheSetCurDrive ShellExecuteEx ShouldDisplayPunycodeForUri ShouldShowIntranetWarningSecband ShowClientAuthCerts ShowStartGlass ShowSystemCursor ShutdownBlockReasonDestroy "
+   "SignalFileOpen SizeBoxHwnd SkipPointerFrameMessages SoftModalMessageBox SortCloseHandle SplDriverUnloadComplete SspiDecryptAuthIdentity SspiEncryptAuthIdentity "
+   "SspiFreeAuthIdentity SspiIsAuthIdentityEncrypted SspiLocalFree SspiValidateAuthIdentity SspiZeroAuthIdentity StartFormPage StartPage StartPagePrinter "
+   "StartServiceCtrlDispatcherA StartServiceCtrlDispatcherW StartThreadpoolIo StgIsStorageFile StgIsStorageILockBytes StrDupA StrDupW StrToIntA StrToIntW StrokeAndFillPath "
+   "StrokePath SubmitThreadpoolWork SvchostPushServiceGlobals SwapBuffers SwapMouseButton SwitchToFiber SystemFunction035 TermsrvDeleteKey TermsrvSyncUserIniFileExt "
+   "TlsGetValue2 TrimVirtualBuffer UTUnRegister UnRegisterForPrintAsyncNotifications UnhookWinEvent UnhookWindowsHookEx UninitializeFlatSB UnloadKeyboardLayout "
+   "UnloadNetworkFonts UnlockServiceDatabase UnlockWindowStation UnregisterBadMemoryNotification UnregisterDeviceNotification UnregisterGPNotification "
+   "UnregisterPowerSettingNotification UnregisterSuspendResumeNotification UnregisterTouchWindow UnregisterWaitUntilOOBECompleted UpdateCalendarDayOfWeek "
+   "UpdatePerUserSystemParameters UpdateUrlCacheContentPath UrlCacheCloseEntryHandle UrlCacheFreeEntryInfo UrlGetLocationA UrlGetLocationW UrlIsNoHistoryA UrlIsNoHistoryW "
+   "UrlIsOpaqueA UrlIsOpaqueW User32InitializeImmEntryTable UserBSTR_free_inst UserBSTR_free_local UserEXCEPINFO_free_inst UserEXCEPINFO_free_local UserHWND_free_inst "
+   "UserHWND_free_local UserMSG_free_inst UserMSG_free_local UserRealizePalette UserVARIANT_free_inst UserVARIANT_free_local VDMOperationStarted VerifyCatalogFile "
+   "VerifyConsoleIoHandle VkKeyScanA VkKeyScanW WINNLSGetEnableStatus WINNLSGetIMEHotkey WNetClearConnections WNetCloseEnum WNetConnectionDialog1A WNetConnectionDialog1W "
+   "WNetDisconnectDialog1A WNetDisconnectDialog1W WNetFMXGetPermCaps WNetGetFormatNameProc WNetGetSearchDialog WNetSupportGlobalEnum WOWAppExit WSACancelAsyncRequest "
+   "WSACloseEvent WSAInstallServiceClassA WSAInstallServiceClassW WSALookupServiceEnd WSARemoveServiceClass WSAResetEvent WSASetBlockingHook WSASetEvent "
+   "WSAUnadvertiseProvider WSApSetPostRoutine WSCUnInstallNameSpace WTSCloseServer WTSFreeMemory WTSOpenServerA WTSOpenServerW WTSStopRemoteControlSession "
+   "WTSUnRegisterSessionNotification WTSVirtualChannelClose WTSVirtualChannelPurgeInput WTSVirtualChannelPurgeOutput WahCloseApcHelper WahCloseHandleHelper "
+   "WahCloseNotificationHandleHelper WahCreateHandleContextTable WahDestroyHandleContextTable WahNotifyAllProcesses WahOpenApcHelper WahOpenHandleHelper "
    "WahOpenNotificationHandleHelper WdtpInterfacePointer_UserFree WerRegisterAppLocalDump WerSetFlags WerSetFlagsWorker WerUnregisterAdditionalProcess "
    "WerUnregisterCustomMetadata WerUnregisterExcludedMemoryBlock WerUnregisterFile WerUnregisterFileWorker WerUnregisterMemoryBlock WerUnregisterMemoryBlockWorker "
    "WerpInitiateRemoteRecovery WerpNotifyUseStringResource WidenPath Win32DeleteFile WinHttpCloseHandle WinHttpConnectionFreeNameList WinHttpConnectionFreeProxyInfo "
@@ -902,45 +943,44 @@ static const struct { u8 n; const char *names; } wow_pops[]={      /* functions 
    "GetDllDirectoryA GetDllDirectoryW GetETM GetEncryptedFileVersionExt GetErrorInfo GetExtendedPointerDeviceProperty GetFileVersionInfoSizeA GetFileVersionInfoSizeW "
    "GetFontRealizationInfo GetFontUnicodeRanges GetGUIThreadInfo GetGestureInfo GetGuiResources GetHGlobalFromILockBytes GetHGlobalFromStream GetHostNameW GetIUriPriv "
    "GetIUriPriv2 GetIcmpStatisticsEx GetIconInfoExA GetIconInfoExW GetIfEntry2Ex GetIfTable2Ex GetInputLocaleInfo GetInterfaceCurrentTimestampCapabilities "
-   "GetInterfaceHardwareTimestampCapabilities GetInterfaceInfo GetIoRingInfo GetIpNetTable2 GetIpPathTable GetIpStatisticsEx GetLogicalDriveStringsW "
-   "GetLogicalProcessorInformation GetMachineTypeAttributes GetManagedApplicationCategories GetMenuInfo GetMenuPosFromID GetMetaRgn GetMiterLimit GetMulticastIpAddressTable "
-   "GetNamedPipeClientSessionId GetNamedPipeServerSessionId GetNearestColor GetNearestPaletteIndex GetNetworkConnectivityHintForInterface GetNetworkParams "
-   "GetNextFgPolicyRefreshInfo GetNumaAvailableMemoryNode GetNumaAvailableMemoryNodeEx GetNumaNodeNumberFromHandle GetNumaNodeProcessorMask GetNumaNodeProcessorMaskEx "
-   "GetNumaProcessorNode GetNumaProcessorNodeEx GetNumaProximityNode GetNumaProximityNodeEx GetNumberOfEventLogRecords GetNumberOfPhysicalMonitors GetOPMRandomNumber "
-   "GetOldestEventLogRecord GetOleaccVersionInfo GetPerformanceInfo GetPointerCursorId GetPointerDevice GetPointerDeviceInputSpace GetPointerDeviceOrientation "
-   "GetPointerDevices GetPointerInfo GetPointerPenInfo GetPointerTouchInfo GetPointerType GetPortFromUrlScheme GetPreviousFgPolicyRefreshInfo GetPriorityClipboardFormat "
-   "GetProcessDpiAwarenessInternal GetProcessHandleCount GetProcessHeaps GetProcessIoCounters GetProcessPriorityBoost GetProcessShutdownParameters "
-   "GetProcessUIContextInformation GetProfilesDirectoryA GetProfilesDirectoryW GetPropertyFromName GetPwrDiskSpindownRange GetRasterizerCaps GetRecordInfoFromTypeInfo "
-   "GetRelAbs GetRunningObjectTable GetScrollPos GetSecurityDescriptorRMControl GetSiteNameFromSid GetSoftwareUpdateInfo GetSuggestedOPMProtectedOutputArraySize "
-   "GetSystemDefaultLocaleName GetSystemRegistryQuota GetSystemWindowsDirectoryA GetSystemWindowsDirectoryW GetSystemWow64DirectoryA GetSystemWow64DirectoryW "
-   "GetTcpStatisticsEx GetTcpStatisticsEx2 GetTempPath2A GetTempPath2W GetThemeSysBool GetThemeSysColor GetThemeSysColorBrush GetThemeSysSize GetThreadContext "
-   "GetThreadGroupAffinity GetThreadIdealProcessorEx GetThreadPriorityBoost GetTitleBarInfo GetTraceEnableFlags GetTraceEnableLevel GetUdpStatisticsEx GetUdpStatisticsEx2 "
-   "GetUniDirectionalAdapterInfo GetUrlCacheHeaderData GetUserDefaultGeoName GetVDMCurrentDirectories GetViewportExtEx GetWindowBand GetWindowCompositionAttribute "
-   "GetWindowCompositionInfo GetWindowDisplayAffinity GetWindowExtEx GetWindowInfo GetWindowMinimizeRect GetWindowProcessHandle GetWindowRgn GetWindowRgnBox GetWindowWord "
-   "GetWorldTransform GetXStateFeaturesMask GetZoneFromAlternateDataStreamEx GlobalAddAtomExA GlobalAddAtomExW GopherGetLocatorTypeA GopherGetLocatorTypeW HACCEL_UserFree "
-   "HBITMAP_UserFree HBRUSH_UserFree HDC_UserFree HENHMETAFILE_UserFree HGLOBAL_UserFree HICON_UserFree HMENU_UserFree HMETAFILEPICT_UserFree HMETAFILE_UserFree "
-   "HMONITOR_UserFree HPALETTE_UserFree HRGN_UserFree HWND_UserFree HandleDelegatedInput Heap32ListFirst Heap32ListNext HeapCompact HeapWalk HlinkNavigateMoniker "
-   "HlinkNavigateString HttpDuplicateDependencyHandle HttpIsHostHstsEnabled HttpWebSocketCompleteUpgrade IEDllLoader ILCombine ILFindChild ILIsEqual ILLoadFromStreamEx "
-   "ILSaveToStream IMPGetIMEA IMPGetIMEW IMPSetIMEA IMPSetIMEW IStream_ReadPidl IStream_ReadStr IStream_Size IStream_WritePidl IStream_WriteStr IUnknown_EnableModeless "
-   "IUnknown_GetWindow IUnknown_Set IUnknown_SetOwner IUnknown_SetSite IUnknown_TranslateAcceleratorIO I_BrowserDebugTrace I_BrowserQueryStatistics "
-   "I_CertChainEngineIsDisallowedCertificate I_CertSyncStore I_CryptCreateLruCache I_CryptEnableLruOfEntries I_CryptFindLruEntry I_CryptFreeTls I_CryptInsertLruEntry "
-   "I_CryptReadTrustedPublisherDWORDValueFromRegistry I_CryptSetTls I_CryptTouchLruEntry I_NetDfsGetVersion I_NetDfsManagerReportSiteInfo Icmp6ParseReplies IcmpParseReplies "
-   "ImageList_AddIcon ImageList_DragMove ImageList_GetDragImage ImageList_Remove ImageList_SetBkColor ImageList_SetFlags ImageList_SetImageCount ImageList_Write "
-   "ImmAssociateContext ImmGetCandidateListCountA ImmGetCandidateListCountW ImmGetCompositionFontA ImmGetCompositionFontW ImmGetCompositionWindow ImmGetProperty "
-   "ImmGetStatusWindowPos ImmIMPGetIMEA ImmIMPGetIMEW ImmIMPSetIMEA ImmIMPSetIMEW ImmInstallIMEA ImmInstallIMEW ImmLoadLayout ImmReSizeIMCC ImmRegisterClient "
-   "ImmSendIMEMessageExA ImmSendIMEMessageExW ImmSetActiveContextConsoleIME ImmSetCandidateWindow ImmSetCompositionFontW ImmSetOpenStatus ImmSetStatusWindowPos "
-   "ImmShowSoftKeyboard ImmSimulateHotKey ImmWINNLSEnableIME ImpersonateDdeClientWindow IncrementUrlCacheHeaderData InheritWindowMonitor InitializeGenericHidInjection "
-   "InitializeTouchInjection InjectKeyboardInput InjectMouseInput InjectTouchInput InternalCleanupPersistentStore InternalCreateAnycastIpAddressEntry "
-   "InternalCreateIpForwardEntry2 InternalCreateIpNetEntry2 InternalCreateOrRefIpForwardEntry2 InternalCreateUnicastIpAddressEntry InternalDeleteAnycastIpAddressEntry "
-   "InternalDeleteDC InternalDeleteIpForwardEntry2 InternalDeleteIpNetEntry2 InternalDeleteUnicastIpAddressEntry InternalFindInterfaceByAddress "
-   "InternalGetAnycastIpAddressEntry InternalGetIfEntry2 InternalGetIfTable2 InternalGetIpForwardEntry2 InternalGetIpInterfaceEntry InternalGetIpNetEntry2 "
-   "InternalGetMulticastIpAddressEntry InternalGetTunnelPhysicalAdapter InternalGetUnicastIpAddressEntry InternalGetWindowIcon InternalSetIpForwardEntry2 "
-   "InternalSetIpInterfaceEntry InternalSetIpNetEntry2 InternalSetUnicastIpAddressEntry InternetAutodial InternetAutodialCallback InternetFindNextFileA InternetFindNextFileW "
-   "InternetFreeCookies InternetGetPerSiteCookieDecisionA InternetGetPerSiteCookieDecisionW InternetHangUp InternetLockRequestFile InternetQueryFortezzaStatus "
-   "InternetSetPerSiteCookieDecisionA InternetSetPerSiteCookieDecisionW InternetSetStatusCallback InternetSetStatusCallbackA InternetSetStatusCallbackW "
-   "InternetShowSecurityInfoByURL InternetShowSecurityInfoByURLA InternetShowSecurityInfoByURLW InvalidateConsoleDIBits InvertRgn IsBadHugeReadPtr IsBadHugeWritePtr "
-   "IsBadStringPtrA IsBadStringPtrW IsChild IsDialogMessage IsDomainLegalCookieDomainA IsDomainLegalCookieDomainW IsEqualGUID IsIoRingOpSupported IsProcessCritical "
-   "IsTouchWindow IsValidCalDateTime IsValidDevmodeA IsValidDevmodeW IsValidEnhMetaRecord IsValidLanguageGroup IsValidPtrIn IsValidPtrOut IsWellKnownSid "
+   "GetInterfaceHardwareTimestampCapabilities GetInterfaceInfo GetIoRingInfo GetIpNetTable2 GetIpPathTable GetIpStatisticsEx GetLogicalProcessorInformation "
+   "GetMachineTypeAttributes GetManagedApplicationCategories GetMenuInfo GetMenuPosFromID GetMetaRgn GetMiterLimit GetMulticastIpAddressTable GetNamedPipeClientSessionId "
+   "GetNamedPipeServerSessionId GetNearestColor GetNearestPaletteIndex GetNetworkConnectivityHintForInterface GetNetworkParams GetNextFgPolicyRefreshInfo "
+   "GetNumaAvailableMemoryNode GetNumaAvailableMemoryNodeEx GetNumaNodeNumberFromHandle GetNumaNodeProcessorMask GetNumaNodeProcessorMaskEx GetNumaProcessorNode "
+   "GetNumaProcessorNodeEx GetNumaProximityNode GetNumaProximityNodeEx GetNumberOfEventLogRecords GetNumberOfPhysicalMonitors GetOPMRandomNumber GetOldestEventLogRecord "
+   "GetOleaccVersionInfo GetPerformanceInfo GetPointerCursorId GetPointerDevice GetPointerDeviceInputSpace GetPointerDeviceOrientation GetPointerDevices GetPointerInfo "
+   "GetPointerPenInfo GetPointerTouchInfo GetPointerType GetPortFromUrlScheme GetPreviousFgPolicyRefreshInfo GetPriorityClipboardFormat GetProcessDpiAwarenessInternal "
+   "GetProcessHandleCount GetProcessHeaps GetProcessIoCounters GetProcessPriorityBoost GetProcessShutdownParameters GetProcessUIContextInformation GetProfilesDirectoryA "
+   "GetProfilesDirectoryW GetPropertyFromName GetPwrDiskSpindownRange GetRasterizerCaps GetRecordInfoFromTypeInfo GetRelAbs GetRunningObjectTable GetScrollPos "
+   "GetSecurityDescriptorRMControl GetSiteNameFromSid GetSoftwareUpdateInfo GetSuggestedOPMProtectedOutputArraySize GetSystemDefaultLocaleName GetSystemRegistryQuota "
+   "GetSystemWindowsDirectoryA GetSystemWindowsDirectoryW GetSystemWow64DirectoryA GetSystemWow64DirectoryW GetTcpStatisticsEx GetTcpStatisticsEx2 GetTempPath2A GetTempPath2W "
+   "GetThemeSysBool GetThemeSysColor GetThemeSysColorBrush GetThemeSysSize GetThreadContext GetThreadGroupAffinity GetThreadIdealProcessorEx GetThreadPriorityBoost "
+   "GetTitleBarInfo GetTraceEnableFlags GetTraceEnableLevel GetUdpStatisticsEx GetUdpStatisticsEx2 GetUniDirectionalAdapterInfo GetUrlCacheHeaderData GetUserDefaultGeoName "
+   "GetVDMCurrentDirectories GetViewportExtEx GetWindowBand GetWindowCompositionAttribute GetWindowCompositionInfo GetWindowDisplayAffinity GetWindowExtEx GetWindowInfo "
+   "GetWindowMinimizeRect GetWindowProcessHandle GetWindowRgn GetWindowRgnBox GetWindowWord GetWorldTransform GetXStateFeaturesMask GetZoneFromAlternateDataStreamEx "
+   "GlobalAddAtomExA GlobalAddAtomExW GopherGetLocatorTypeA GopherGetLocatorTypeW HACCEL_UserFree HBITMAP_UserFree HBRUSH_UserFree HDC_UserFree HENHMETAFILE_UserFree "
+   "HGLOBAL_UserFree HICON_UserFree HMENU_UserFree HMETAFILEPICT_UserFree HMETAFILE_UserFree HMONITOR_UserFree HPALETTE_UserFree HRGN_UserFree HWND_UserFree "
+   "HandleDelegatedInput Heap32ListFirst Heap32ListNext HeapCompact HeapWalk HlinkNavigateMoniker HlinkNavigateString HttpDuplicateDependencyHandle HttpIsHostHstsEnabled "
+   "HttpWebSocketCompleteUpgrade IEDllLoader ILCombine ILFindChild ILIsEqual ILLoadFromStreamEx ILSaveToStream IMPGetIMEA IMPGetIMEW IMPSetIMEA IMPSetIMEW IStream_ReadPidl "
+   "IStream_ReadStr IStream_Size IStream_WritePidl IStream_WriteStr IUnknown_EnableModeless IUnknown_GetWindow IUnknown_Set IUnknown_SetOwner IUnknown_SetSite "
+   "IUnknown_TranslateAcceleratorIO I_BrowserDebugTrace I_BrowserQueryStatistics I_CertChainEngineIsDisallowedCertificate I_CertSyncStore I_CryptCreateLruCache "
+   "I_CryptEnableLruOfEntries I_CryptFindLruEntry I_CryptFreeTls I_CryptInsertLruEntry I_CryptReadTrustedPublisherDWORDValueFromRegistry I_CryptSetTls I_CryptTouchLruEntry "
+   "I_NetDfsGetVersion I_NetDfsManagerReportSiteInfo Icmp6ParseReplies IcmpParseReplies ImageList_AddIcon ImageList_DragMove ImageList_GetDragImage ImageList_Remove "
+   "ImageList_SetFlags ImageList_SetImageCount ImageList_Write ImmAssociateContext ImmGetCandidateListCountA ImmGetCandidateListCountW ImmGetCompositionFontA "
+   "ImmGetCompositionFontW ImmGetCompositionWindow ImmGetProperty ImmGetStatusWindowPos ImmIMPGetIMEA ImmIMPGetIMEW ImmIMPSetIMEA ImmIMPSetIMEW ImmInstallIMEA ImmInstallIMEW "
+   "ImmLoadLayout ImmReSizeIMCC ImmRegisterClient ImmSendIMEMessageExA ImmSendIMEMessageExW ImmSetActiveContextConsoleIME ImmSetCandidateWindow ImmSetCompositionFontW "
+   "ImmSetOpenStatus ImmSetStatusWindowPos ImmShowSoftKeyboard ImmSimulateHotKey ImmWINNLSEnableIME ImpersonateDdeClientWindow IncrementUrlCacheHeaderData "
+   "InheritWindowMonitor InitializeGenericHidInjection InitializeTouchInjection InjectKeyboardInput InjectMouseInput InjectTouchInput InternalCleanupPersistentStore "
+   "InternalCreateAnycastIpAddressEntry InternalCreateIpForwardEntry2 InternalCreateIpNetEntry2 InternalCreateOrRefIpForwardEntry2 InternalCreateUnicastIpAddressEntry "
+   "InternalDeleteAnycastIpAddressEntry InternalDeleteDC InternalDeleteIpForwardEntry2 InternalDeleteIpNetEntry2 InternalDeleteUnicastIpAddressEntry "
+   "InternalFindInterfaceByAddress InternalGetAnycastIpAddressEntry InternalGetIfEntry2 InternalGetIfTable2 InternalGetIpForwardEntry2 InternalGetIpInterfaceEntry "
+   "InternalGetIpNetEntry2 InternalGetMulticastIpAddressEntry InternalGetTunnelPhysicalAdapter InternalGetUnicastIpAddressEntry InternalGetWindowIcon "
+   "InternalSetIpForwardEntry2 InternalSetIpInterfaceEntry InternalSetIpNetEntry2 InternalSetUnicastIpAddressEntry InternetAutodial InternetAutodialCallback "
+   "InternetFindNextFileA InternetFindNextFileW InternetFreeCookies InternetGetPerSiteCookieDecisionA InternetGetPerSiteCookieDecisionW InternetHangUp InternetLockRequestFile "
+   "InternetQueryFortezzaStatus InternetSetPerSiteCookieDecisionA InternetSetPerSiteCookieDecisionW InternetSetStatusCallback InternetSetStatusCallbackA "
+   "InternetSetStatusCallbackW InternetShowSecurityInfoByURL InternetShowSecurityInfoByURLA InternetShowSecurityInfoByURLW InvalidateConsoleDIBits InvertRgn IsBadHugeReadPtr "
+   "IsBadHugeWritePtr IsBadStringPtrA IsBadStringPtrW IsChild IsDialogMessage IsDomainLegalCookieDomainA IsDomainLegalCookieDomainW IsEqualGUID IsIoRingOpSupported "
+   "IsProcessCritical IsTouchWindow IsValidCalDateTime IsValidDevmodeA IsValidDevmodeW IsValidEnhMetaRecord IsValidLanguageGroup IsValidPtrIn IsValidPtrOut IsWellKnownSid "
    "IsWow64GuestMachineSupported K32EnumPageFilesA K32EnumPageFilesW K32GetPerformanceInfo KillSystemTimer LPSAFEARRAY_UserFree LeaveCriticalSectionWhenCallbackReturns "
    "LoadKeyboardLayoutA LoadKeyboardLayoutW LoadModule LoadPackagedLibrary LoadTypeLib LoadUserProfileA LoadUserProfileW LocalShrink LocaleNameToLCID LogicalToPhysicalPoint "
    "LogicalToPhysicalPointForPerMonitorDPI LookupAppContainerDisplayName LpkpInitializeEditControl LsaAddPrivilegesToAccount LsaDeleteTrustedDomain LsaEnumerateLogonSessions "
@@ -963,90 +1003,90 @@ static const struct { u8 n; const char *names; } wow_pops[]={      /* functions 
    "PnpIsFileAclIntact PnpIsFileContentIntact PnpIsFilePnpDriver PopIoRingCompletion PowerApplySettingChanges PowerClearRequest PowerDeleteScheme PowerEnumerateSettings "
    "PowerGetActiveScheme PowerGetProfiles PowerInternalDeleteScheme PowerInternalSetActiveScheme PowerIsSettingRangeDefined PowerPolicyToGUIDFormat PowerReadSettingAttributes "
    "PowerRegisterEnvironmentalMonitor PowerRegisterLimitsMitigation PowerRegisterLimitsPolicy PowerRemovePowerSetting PowerSetActiveScheme PowerSetRequest "
-   "PowerSettingAccessCheck PowerUpdateLimitsMitigation PrinterProperties PrivateSetDbgTag PrivateSetRipFlags Process32FirstW Process32NextW ProcessIdToSessionId "
-   "ProgIDFromCLSID PropStgNameToFmtId PropVariantCopy PssFreeSnapshot PssWalkMarkerCreate PssWalkMarkerGetPosition PssWalkMarkerSeek PssWalkMarkerSetPosition "
-   "PssWalkMarkerTell PurgeComm QueryIdleProcessorCycleTime QueryMemoryResourceNotification QueryProcessAffinityUpdateMode QueryProcessCycleTime QueryProtectedPolicy "
-   "QueryRecoveryAgentsOnEncryptedFile QuerySecurityAccessMask QuerySecurityContextToken QuerySecurityPackageInfoA QuerySecurityPackageInfoW QueryServiceStatus "
-   "QueryThreadCycleTime QueryThreadProfiling QueryThreadpoolStackInformation QueryUsersOnEncryptedFile QuirkGetData2Worker QuirkGetDataWorker QuirkIsEnabled3Worker "
-   "RIMFreeInputBuffer RIMGetDevicePropertiesLockfree RIMOnTimerNotification RIMQueryDevicePath ReadCabinetState ReadClassStg ReadClassStm ReadProcessorPwrScheme "
-   "ReadPwrScheme ReadStringStream RealDriveType RectVisible RefreshPolicyEx RegDeleteValueU RegOpenCurrentUser RegQueryReflectionKey RegUnLoadKeyA RegUnLoadKeyW "
-   "RegenerateUserEnvironment RegisterApplicationRestart RegisterBSDRWindow RegisterConsoleIME RegisterDragDrop RegisterErrorReportingDialog RegisterEventSourceA "
-   "RegisterEventSourceW RegisterForTooltipDismissNotification RegisterFrostWindow RegisterGPNotification RegisterGhostWindow RegisterLogonProcess "
-   "RegisterPointerDeviceNotifications RegisterPointerInputTarget RegisterServiceCtrlHandlerA RegisterServiceCtrlHandlerW RegisterSuspendResumeNotification "
-   "RegisterSystemThread RegisterTouchHitTestingWindow RegisterTouchWindow RegisterWaitChainCOMCallback ReleaseMutexWhenCallbackReturns RemoveDirectoryTransactedA "
-   "RemoveDirectoryTransactedW RemoveFontResourceTracking RemoveLocalAlternateComputerNameA RemoveLocalAlternateComputerNameW RemoveUsersFromEncryptedFile ResetDCA ResetDCW "
-   "ResetPrinterA ResetPrinterW ResetWriteWatch ResizePalette ResizePseudoConsole ResolveIpNetEntry2 RestoreConnectionA0 RestoreMediaSense ResumeSuspendedDownload "
-   "RevokeActiveObject RevokeActiveObjectExt RevokeBindStatusCallback RevokeFormatEnumerator RtlSecureZeroMemory RtlZeroMemory RxNetAccessDel SHAddDataBlock "
-   "SHAddDefaultPropertiesByExt SHAutoComplete SHCLSIDFromString SHCreateAssociationRegistration SHCreateDefaultExtractIcon SHCreateDefaultPropertiesOp SHCreateDirectory "
-   "SHCreateMemStream SHCreateShellFolderView SHCreateShellFolderViewEx SHCreateThreadRef SHDeleteEmptyKeyA SHDeleteEmptyKeyW SHDeleteKeyA SHDeleteKeyW SHDeleteOrphanKeyA "
-   "SHDeleteOrphanKeyW SHEnableServiceObject SHExpandEnvironmentStringsAlloc SHFindDataBlock SHFindFiles SHFreeShared SHGetDriveMedia SHGetIDListFromObject "
-   "SHGetIconOverlayIndexA SHGetIconOverlayIndexW SHGetInverseCMAP SHGetMenuFromID SHGetSettings SHIsChildOrSelf SHIsExpandableFolder SHIsFileAvailableOffline "
-   "SHLimitInputEdit SHLoadFromPropertyBag SHLoadMenuPopup SHLockShared SHMenuIndexFromID SHMultiFileProperties SHOpenWithDialog SHQueryRecycleBinA SHQueryRecycleBinW "
-   "SHReadDataBlockList SHRegisterValidateTemplate SHRemoveDataBlock SHRunIndirectRegClientCommand SHSetDefaultDialogFont SHSkipJunction SHStrDupA SHStrDupW "
-   "SHTestTokenMembership SHWeakReleaseInterface SHWriteDataBlockList SNB_UserFree STGMEDIUM_UserFree SafeArrayAccessData SafeArrayAllocDescriptor SafeArrayCopy "
-   "SafeArrayCopyData SafeArrayGetIID SafeArrayGetRecordInfo SafeArrayGetVartype SafeArrayRedim SafeArraySetIID SafeArraySetRecordInfo SaferiChangeRegistryScope "
-   "SaferiIsDllAllowed SaferiIsExecutableFileType SaferiPopulateDefaultsInRegistry SaferiRegisterExtensionDll SaslEnumerateProfilesA SaslEnumerateProfilesW "
-   "SaslGetProfilePackageA SaslGetProfilePackageW SaslIdentifyPackageA SaslIdentifyPackageW ScaleRgn ScheduleJob ScriptStringGetLogicalWidths ScriptStringGetOrder "
-   "SeciAllocateAndSetCallFlags SelectBrushLocal SelectClipPath SelectFontLocal SendIMEMessageExA SendIMEMessageExW SetAbortProc SetArcDirection SetBitmapAttributes "
-   "SetBrushAttributes SetColorAdjustment SetColorSpace SetCommMask SetComputerNameExA SetComputerNameExW SetConsoleCursor SetConsoleFont SetConsoleMaximumWindowSize "
-   "SetConsoleNlsMode SetConsoleNumberOfCommandsA SetConsoleNumberOfCommandsW SetConsoleReserveKeys SetConsoleScreenBufferInfoEx SetConvertStg SetCoreWindow SetCursorContents "
-   "SetCursorPos SetDCBrushColor SetDCPenColor SetDeviceGammaRamp SetDocumentBitStg SetEnhMetaFileBits SetErrorInfo SetEventWhenCallbackReturns "
-   "SetFileCompletionNotificationModes SetFileShortNameA SetFileShortNameW SetHandleContext SetICMMode SetICMProfileA SetICMProfileW SetIoRateControlInformationJobObject "
-   "SetIoRingCompletionEvent SetIpStatisticsEx SetJobCompartmentId SetLastErrorEx SetLocalPrimaryComputerNameA SetLocalPrimaryComputerNameW SetMailslotInfo "
-   "SetMenuContextHelpId SetMessageWaitingIndicator SetMetaFileBitsEx SetMirrorRendering SetOPMSigningKeyAndSequenceNumbers SetParent SetPhysicalCursorPos "
-   "SetProcessAffinityMask SetProcessAffinityUpdateMode SetProcessLaunchForegroundPolicy SetProcessPriorityBoost SetProcessShutdownParameters SetRelAbs SetSecurityAccessMask "
-   "SetSecurityDescriptorRMControl SetServiceStatus SetSessionCompartmentId SetShellWindowEx SetSystemCursor SetSystemMenu SetSystemPaletteUse SetSystemPowerState "
-   "SetSystemTimeAdjustment SetThreadContext SetThreadErrorMode SetThreadInputBlocked SetThreadToken SetThreadpoolStackInformation SetThreadpoolThreadMaximum "
-   "SetThreadpoolThreadMinimum SetTraceCallback SetUrlCacheConfigInfoA SetUrlCacheConfigInfoW SetUrlCacheHeaderData SetVDMCurrentDirectories SetVolumeLabelA SetVolumeLabelW "
-   "SetVolumeMountPointA SetVolumeMountPointW SetVolumeMountPointWStub SetWindowCompositionAttribute SetWindowContextHelpId SetWindowDisplayAffinity SetWindowsHookA "
-   "SetWindowsHookW SetWorldTransform SetupAddToSourceListA SetupAddToSourceListW SetupDiAskForOEMDisk SetupDiChangeState SetupDiCreateDeviceInfoList SetupDiDeleteDeviceInfo "
-   "SetupDiDeleteDeviceInterfaceData SetupDiGetClassBitmapIndex SetupDiGetDeviceInfoListClass SetupDiGetDeviceInfoListDetailA SetupDiGetDeviceInfoListDetailW "
-   "SetupDiGetSelectedDevice SetupDiInstallDevice SetupDiInstallDeviceInterfaces SetupDiInstallDriverFiles SetupDiMoveDuplicateDevice SetupDiOpenClassRegKey "
-   "SetupDiRegisterCoDeviceInstallers SetupDiRemoveDevice SetupDiRemoveDeviceInterface SetupDiRestartDevices SetupDiSelectBestCompatDrv SetupDiSelectDevice "
-   "SetupDiSetSelectedDevice SetupDiUnremoveDevice SetupEnumPublishedInfA SetupEnumPublishedInfW SetupFindNextLine SetupFreeSourceListA SetupFreeSourceListW "
-   "SetupGetBackupInformationA SetupGetBackupInformationW SetupGetFileQueueFlags SetupGetLineCountA SetupGetLineCountW SetupInitializeFileLogA SetupInitializeFileLogW "
-   "SetupLogErrorA SetupLogErrorW SetupRemoveFromSourceListA SetupRemoveFromSourceListW SetupSetThreadLogToken SfmDxGetSwapChainStats SfmDxReleaseSwapChain "
-   "SfmDxSetSwapChainBindingStatus SfmDxSetSwapChainStats SheGetDirA SheGetDirW SheShortenPathA SheShortenPathW Shell_GetImageLists Shell_NotifyIcon ShowCertificate "
-   "ShowConsoleCursor ShowOwnedPopups ShowSecurityInfo ShowWindowAsync ShutdownBlockReasonCreate SspiCopyAuthIdentity SspiGetTargetHostName StartDocA StartDocDlgA "
-   "StartDocDlgW StartDocW StgGetIFillLockBytesOnFile StgGetIFillLockBytesOnILockBytes StrCSpnA StrCSpnIA StrCSpnIW StrCSpnW StrCatW StrChrA StrChrIA StrChrIW StrChrW "
-   "StrCmpCA StrCmpCW StrCmpICA StrCmpICW StrCmpLogicalW StrCmpW StrCpyW StrPBrkA StrPBrkW StrSpnA StrSpnW StrTrimA StrTrimW Str_SetPtrW SwitchToThisWindow "
-   "SysAllocStringByteLen SystemFunction003 SystemFunction006 SystemFunction007 SystemFunction028 SystemFunction029 SystemFunction030 SystemFunction031 SystemFunction032 "
-   "SystemFunction033 SystemTimeToVariantTime TermsrvConvertSysRootToUserDir TermsrvDeleteValue TermsrvGetWindowsDirectoryA TermsrvGetWindowsDirectoryW TermsrvOpenUserClasses "
-   "ThemeInitApiHook Thread32First Thread32Next TileChildWindows TranslateMDISysAccel TranslateMessageEx TransmitCommChar UndelegateInput UnenableRouter UnhookWindowsHook "
-   "UnicodeToMultiByte UninstallApplication UnloadUserProfile UnlockUrlCacheEntryFile UnlockUrlCacheEntryFileA UnlockUrlCacheEntryFileW UnlockUrlCacheEntryStream "
-   "UnmapViewOfFileEx UnregisterHotKey UnregisterPointerInputTarget UnregisterPointerInputTargetEx UnregisterTraceGuids UpdateLayeredWindowIndirect UpdateProcessTracing "
-   "UpdateWindowInputSinkHints UrlCacheContainerSetEntryMaximumAge UrlCacheFindNextEntry UrlCacheGetContentPaths UrlCacheGetGlobalLimit UrlIsA UrlIsW UserBSTR_from_local "
-   "UserBSTR_to_local UserEXCEPINFO_from_local UserEXCEPINFO_to_local UserHWND_from_local UserHWND_to_local UserMSG_from_local UserMSG_to_local UserRegisterWowHandlers "
-   "UserVARIANT_from_local UserVARIANT_to_local UtGetDvtd16Info UtGetDvtd32Info VARIANT_UserFree VDMConsoleOperation ValidatePowerPolicies ValidateRect VarAbs VarBoolFromDec "
-   "VarBoolFromI1 VarBoolFromI2 VarBoolFromI4 VarBoolFromR4 VarBoolFromUI1 VarBoolFromUI2 VarBoolFromUI4 VarCyFromBool VarCyFromDec VarCyFromI1 VarCyFromI2 VarCyFromI4 "
-   "VarCyFromR4 VarCyFromUI1 VarCyFromUI2 VarCyFromUI4 VarDateFromBool VarDateFromDec VarDateFromI1 VarDateFromI2 VarDateFromI4 VarDateFromR4 VarDateFromUI1 VarDateFromUI2 "
-   "VarDateFromUI4 VarDecAbs VarDecCmp VarDecFix VarDecFromBool VarDecFromI1 VarDecFromI2 VarDecFromI4 VarDecFromR4 VarDecFromUI1 VarDecFromUI2 VarDecFromUI4 VarDecInt "
-   "VarDecNeg VarFix VarI1FromBool VarI1FromDec VarI1FromI2 VarI1FromI4 VarI1FromR4 VarI1FromUI1 VarI1FromUI2 VarI1FromUI4 VarI2FromBool VarI2FromDec VarI2FromI1 VarI2FromI4 "
-   "VarI2FromR4 VarI2FromUI1 VarI2FromUI2 VarI2FromUI4 VarI4FromBool VarI4FromDec VarI4FromI1 VarI4FromI2 VarI4FromR4 VarI4FromUI1 VarI4FromUI2 VarI4FromUI4 VarI8FromBool "
-   "VarI8FromDec VarI8FromI1 VarI8FromI2 VarI8FromR4 VarI8FromUI1 VarI8FromUI2 VarI8FromUI4 VarInt VarNeg VarNot VarR4FromBool VarR4FromDec VarR4FromI1 VarR4FromI2 "
-   "VarR4FromI4 VarR4FromUI1 VarR4FromUI2 VarR4FromUI4 VarR8FromBool VarR8FromDec VarR8FromI1 VarR8FromI2 VarR8FromI4 VarR8FromR4 VarR8FromUI1 VarR8FromUI2 VarR8FromUI4 "
-   "VarUI1FromBool VarUI1FromDec VarUI1FromI1 VarUI1FromI2 VarUI1FromI4 VarUI1FromR4 VarUI1FromUI2 VarUI1FromUI4 VarUI2FromBool VarUI2FromDec VarUI2FromI1 VarUI2FromI2 "
-   "VarUI2FromI4 VarUI2FromR4 VarUI2FromUI1 VarUI2FromUI4 VarUI4FromBool VarUI4FromDec VarUI4FromI1 VarUI4FromI2 VarUI4FromI4 VarUI4FromR4 VarUI4FromUI1 VarUI4FromUI2 "
-   "VarUI8FromBool VarUI8FromDec VarUI8FromI1 VarUI8FromI2 VarUI8FromR4 VarUI8FromUI1 VarUI8FromUI2 VarUI8FromUI4 VariantCopy VariantCopyInd VectorFromBstr VkKeyScanExA "
-   "VkKeyScanExW WINNLSEnableIME WNetCancelConnectionA WNetCancelConnectionW WNetConnectionDialog WNetDisconnectDialog WNetGetNetworkInformationA WNetGetNetworkInformationW "
-   "WNetRestoreConnection WSAAdvertiseProvider WSAEnumNameSpaceProvidersA WSAEnumNameSpaceProvidersExA WSAEnumNameSpaceProvidersExW WSAEnumNameSpaceProvidersW "
-   "WSAProviderCompleteAsyncCall WSARecvDisconnect WSASendDisconnect WSCDeinstallProvider WSCEnableNSProvider WSCUnInstallNameSpaceEx2 WSCWriteNameSpaceOrder "
-   "WSCWriteProviderOrder WTSQueryUserToken WTSRegisterSessionNotification WTSShutdownSystem WTSUnRegisterSessionNotificationEx WahCloseSocketHandle WahCloseThread "
-   "WahCreateNotificationHandle WahCreateSocketHandle WahInsertHandleContext WahOpenCurrentThread WahReferenceContextByHandle WahRemoveHandleContext WahWriteLSPEvent "
-   "WaitForDebugEvent WaitForDebugEventEx WaitForPrinterChange WaitForThreadpoolIoCallbacks WaitForThreadpoolTimerCallbacks WaitForThreadpoolWaitCallbacks "
-   "WaitForThreadpoolWorkCallbacks WerGetFlags WerGetFlagsWorker WerRegisterAdditionalProcess WerRegisterCustomMetadata WerRegisterExcludedMemoryBlock WerRegisterMemoryBlock "
-   "WerRegisterMemoryBlockWorker WerRegisterRuntimeExceptionModule WerRegisterRuntimeExceptionModuleWorker WerUnregisterRuntimeExceptionModule "
-   "WerUnregisterRuntimeExceptionModuleWorker WerpGetDebugger WerpStringLookup WinExec WinHttpAutoProxySvcMain WinHttpConnectionDeletePolicyEntries "
-   "WinHttpConnectionDeleteProxyInfo WinHttpConnectionGetProxyList WinHttpConnectionUpdateIfIndexTable WinHttpCreateProxyResolver WinHttpDetectAutoProxyConfigUrl "
-   "WinHttpGetProxyResult WinHttpGetProxyResultEx WinHttpGetProxySettingsVersion WinHttpPacJsWorkerMain WinHttpQueryDataAvailable WinHttpReceiveResponse WinHttpResetAutoProxy "
-   "WinHttpTimeFromSystemTime WinHttpTimeToSystemTime WinHttpWebSocketCompleteUpgrade WindowFromAccessibleObject WindowFromPhysicalPoint WmiEnumerateGuids "
-   "WmiQueryGuidInformation Wow64GetThreadContext Wow64SetThreadContext WriteClassStg WriteClassStm WriteProcessorPwrScheme WriteProfileSectionA WriteProfileSectionW "
-   "WriteStringStream WspiapiClone WspiapiParseV4Address auxGetVolume auxSetVolume getservbyname getservbyport joyGetPos joyGetPosEx joyGetThreshold joySetThreshold lstrcat "
-   "lstrcmp lstrcmpi lstrcpy mciGetDeviceIDFromElementIDA mciGetDeviceIDFromElementIDW mciGetYieldProc mciSetDriverData midiInGetID midiOutGetID midiOutGetVolume "
-   "midiOutSetVolume midiOutShortMsg mmioClose mmioFlush mmioStringToFOURCCA mmioStringToFOURCCW pGetDriverPackageHash pSetupAddMiniIconToList pSetupCaptureAndConvertAnsiArg "
-   "pSetupDoLastKnownGoodBackup pSetupEnablePrivilege pSetupGetField pSetupGuidFromString pSetupInfIsInbox pSetupModifyGlobalFlags pSetupMultiByteToUnicode pSetupRealloc "
-   "pSetupRegistryDelnode pSetupRetrieveServiceConfig pSetupSetQueueFlags pSetupStringTableInitializeEx pSetupStringTableStringFromId pSetupUnicodeToMultiByte "
-   "timeGetSystemTime waveInGetID waveOutGetPitch waveOutGetPlaybackRate waveOutSetPitch waveOutSetPlaybackRate "},
+   "PowerSettingAccessCheck PowerUpdateLimitsMitigation PrinterProperties PrivateSetDbgTag PrivateSetRipFlags ProcessIdToSessionId ProgIDFromCLSID PropStgNameToFmtId "
+   "PropVariantCopy PssFreeSnapshot PssWalkMarkerCreate PssWalkMarkerGetPosition PssWalkMarkerSeek PssWalkMarkerSetPosition PssWalkMarkerTell PurgeComm "
+   "QueryIdleProcessorCycleTime QueryMemoryResourceNotification QueryProcessAffinityUpdateMode QueryProcessCycleTime QueryProtectedPolicy QueryRecoveryAgentsOnEncryptedFile "
+   "QuerySecurityAccessMask QuerySecurityContextToken QuerySecurityPackageInfoA QuerySecurityPackageInfoW QueryServiceStatus QueryThreadCycleTime QueryThreadProfiling "
+   "QueryThreadpoolStackInformation QueryUsersOnEncryptedFile QuirkGetData2Worker QuirkGetDataWorker QuirkIsEnabled3Worker RIMFreeInputBuffer RIMGetDevicePropertiesLockfree "
+   "RIMOnTimerNotification RIMQueryDevicePath ReadCabinetState ReadClassStg ReadClassStm ReadProcessorPwrScheme ReadPwrScheme ReadStringStream RealDriveType RectVisible "
+   "RefreshPolicyEx RegDeleteValueU RegOpenCurrentUser RegQueryReflectionKey RegUnLoadKeyA RegUnLoadKeyW RegenerateUserEnvironment RegisterApplicationRestart "
+   "RegisterBSDRWindow RegisterConsoleIME RegisterDragDrop RegisterErrorReportingDialog RegisterEventSourceA RegisterEventSourceW RegisterForTooltipDismissNotification "
+   "RegisterFrostWindow RegisterGPNotification RegisterGhostWindow RegisterLogonProcess RegisterPointerDeviceNotifications RegisterPointerInputTarget "
+   "RegisterServiceCtrlHandlerA RegisterServiceCtrlHandlerW RegisterSuspendResumeNotification RegisterSystemThread RegisterTouchHitTestingWindow RegisterTouchWindow "
+   "RegisterWaitChainCOMCallback ReleaseMutexWhenCallbackReturns RemoveDirectoryTransactedA RemoveDirectoryTransactedW RemoveFontResourceTracking "
+   "RemoveLocalAlternateComputerNameA RemoveLocalAlternateComputerNameW RemoveUsersFromEncryptedFile ResetDCA ResetDCW ResetPrinterA ResetPrinterW ResetWriteWatch "
+   "ResizePalette ResizePseudoConsole ResolveIpNetEntry2 RestoreConnectionA0 RestoreMediaSense ResumeSuspendedDownload RevokeActiveObject RevokeActiveObjectExt "
+   "RevokeBindStatusCallback RevokeFormatEnumerator RtlSecureZeroMemory RtlZeroMemory RxNetAccessDel SHAddDataBlock SHAddDefaultPropertiesByExt SHAutoComplete "
+   "SHCLSIDFromString SHCreateAssociationRegistration SHCreateDefaultExtractIcon SHCreateDefaultPropertiesOp SHCreateDirectory SHCreateMemStream SHCreateShellFolderView "
+   "SHCreateShellFolderViewEx SHCreateThreadRef SHDeleteEmptyKeyA SHDeleteEmptyKeyW SHDeleteKeyA SHDeleteKeyW SHDeleteOrphanKeyA SHDeleteOrphanKeyW SHEnableServiceObject "
+   "SHExpandEnvironmentStringsAlloc SHFindDataBlock SHFindFiles SHFreeShared SHGetDriveMedia SHGetIDListFromObject SHGetIconOverlayIndexA SHGetIconOverlayIndexW "
+   "SHGetInverseCMAP SHGetMenuFromID SHGetSettings SHIsChildOrSelf SHIsExpandableFolder SHIsFileAvailableOffline SHLimitInputEdit SHLoadFromPropertyBag SHLoadMenuPopup "
+   "SHLockShared SHMenuIndexFromID SHMultiFileProperties SHOpenWithDialog SHQueryRecycleBinA SHQueryRecycleBinW SHReadDataBlockList SHRegisterValidateTemplate "
+   "SHRemoveDataBlock SHRunIndirectRegClientCommand SHSetDefaultDialogFont SHSkipJunction SHStrDupA SHStrDupW SHTestTokenMembership SHWeakReleaseInterface "
+   "SHWriteDataBlockList SNB_UserFree STGMEDIUM_UserFree SafeArrayAccessData SafeArrayAllocDescriptor SafeArrayCopy SafeArrayCopyData SafeArrayGetIID SafeArrayGetRecordInfo "
+   "SafeArrayGetVartype SafeArrayRedim SafeArraySetIID SafeArraySetRecordInfo SaferiChangeRegistryScope SaferiIsDllAllowed SaferiIsExecutableFileType "
+   "SaferiPopulateDefaultsInRegistry SaferiRegisterExtensionDll SaslEnumerateProfilesA SaslEnumerateProfilesW SaslGetProfilePackageA SaslGetProfilePackageW "
+   "SaslIdentifyPackageA SaslIdentifyPackageW ScaleRgn ScheduleJob ScriptStringGetLogicalWidths ScriptStringGetOrder SeciAllocateAndSetCallFlags SelectBrushLocal "
+   "SelectClipPath SelectFontLocal SendIMEMessageExA SendIMEMessageExW SetAbortProc SetArcDirection SetBitmapAttributes SetBrushAttributes SetColorAdjustment SetColorSpace "
+   "SetCommMask SetComputerNameExA SetComputerNameExW SetConsoleCursor SetConsoleFont SetConsoleMaximumWindowSize SetConsoleNlsMode SetConsoleNumberOfCommandsA "
+   "SetConsoleNumberOfCommandsW SetConsoleReserveKeys SetConsoleScreenBufferInfoEx SetConvertStg SetCoreWindow SetCursorContents SetCursorPos SetDCBrushColor SetDCPenColor "
+   "SetDeviceGammaRamp SetDocumentBitStg SetEnhMetaFileBits SetErrorInfo SetEventWhenCallbackReturns SetFileCompletionNotificationModes SetFileShortNameA SetFileShortNameW "
+   "SetHandleContext SetICMMode SetICMProfileA SetICMProfileW SetIoRateControlInformationJobObject SetIoRingCompletionEvent SetIpStatisticsEx SetJobCompartmentId "
+   "SetLastErrorEx SetLocalPrimaryComputerNameA SetLocalPrimaryComputerNameW SetMailslotInfo SetMenuContextHelpId SetMessageWaitingIndicator SetMetaFileBitsEx "
+   "SetMirrorRendering SetOPMSigningKeyAndSequenceNumbers SetParent SetPhysicalCursorPos SetProcessAffinityMask SetProcessAffinityUpdateMode SetProcessLaunchForegroundPolicy "
+   "SetProcessPriorityBoost SetProcessShutdownParameters SetRelAbs SetSecurityAccessMask SetSecurityDescriptorRMControl SetServiceStatus SetSessionCompartmentId "
+   "SetShellWindowEx SetSystemCursor SetSystemMenu SetSystemPaletteUse SetSystemPowerState SetSystemTimeAdjustment SetThreadContext SetThreadErrorMode SetThreadInputBlocked "
+   "SetThreadToken SetThreadpoolStackInformation SetThreadpoolThreadMaximum SetThreadpoolThreadMinimum SetTraceCallback SetUrlCacheConfigInfoA SetUrlCacheConfigInfoW "
+   "SetUrlCacheHeaderData SetVDMCurrentDirectories SetVolumeLabelA SetVolumeLabelW SetVolumeMountPointA SetVolumeMountPointW SetVolumeMountPointWStub "
+   "SetWindowCompositionAttribute SetWindowContextHelpId SetWindowDisplayAffinity SetWindowsHookA SetWindowsHookW SetWorldTransform SetupAddToSourceListA "
+   "SetupAddToSourceListW SetupDiAskForOEMDisk SetupDiChangeState SetupDiCreateDeviceInfoList SetupDiDeleteDeviceInfo SetupDiDeleteDeviceInterfaceData "
+   "SetupDiGetClassBitmapIndex SetupDiGetDeviceInfoListClass SetupDiGetDeviceInfoListDetailA SetupDiGetDeviceInfoListDetailW SetupDiGetSelectedDevice SetupDiInstallDevice "
+   "SetupDiInstallDeviceInterfaces SetupDiInstallDriverFiles SetupDiMoveDuplicateDevice SetupDiOpenClassRegKey SetupDiRegisterCoDeviceInstallers SetupDiRemoveDevice "
+   "SetupDiRemoveDeviceInterface SetupDiRestartDevices SetupDiSelectBestCompatDrv SetupDiSelectDevice SetupDiSetSelectedDevice SetupDiUnremoveDevice SetupEnumPublishedInfA "
+   "SetupEnumPublishedInfW SetupFindNextLine SetupFreeSourceListA SetupFreeSourceListW SetupGetBackupInformationA SetupGetBackupInformationW SetupGetFileQueueFlags "
+   "SetupGetLineCountA SetupGetLineCountW SetupInitializeFileLogA SetupInitializeFileLogW SetupLogErrorA SetupLogErrorW SetupRemoveFromSourceListA SetupRemoveFromSourceListW "
+   "SetupSetThreadLogToken SfmDxGetSwapChainStats SfmDxReleaseSwapChain SfmDxSetSwapChainBindingStatus SfmDxSetSwapChainStats SheGetDirA SheGetDirW SheShortenPathA "
+   "SheShortenPathW Shell_GetImageLists Shell_NotifyIcon ShowCertificate ShowConsoleCursor ShowOwnedPopups ShowSecurityInfo ShowWindowAsync ShutdownBlockReasonCreate "
+   "SspiCopyAuthIdentity SspiGetTargetHostName StartDocA StartDocDlgA StartDocDlgW StartDocW StgGetIFillLockBytesOnFile StgGetIFillLockBytesOnILockBytes StrCSpnA StrCSpnIA "
+   "StrCSpnIW StrCSpnW StrCatW StrChrA StrChrIA StrChrIW StrChrW StrCmpCA StrCmpCW StrCmpICA StrCmpICW StrCmpLogicalW StrCmpW StrCpyW StrPBrkA StrPBrkW StrSpnA StrSpnW "
+   "StrTrimA StrTrimW Str_SetPtrW SwitchToThisWindow SysAllocStringByteLen SystemFunction003 SystemFunction006 SystemFunction007 SystemFunction028 SystemFunction029 "
+   "SystemFunction030 SystemFunction031 SystemFunction032 SystemFunction033 SystemTimeToVariantTime TermsrvConvertSysRootToUserDir TermsrvDeleteValue "
+   "TermsrvGetWindowsDirectoryA TermsrvGetWindowsDirectoryW TermsrvOpenUserClasses ThemeInitApiHook Thread32First Thread32Next TileChildWindows TranslateMDISysAccel "
+   "TranslateMessageEx TransmitCommChar UndelegateInput UnenableRouter UnhookWindowsHook UnicodeToMultiByte UninstallApplication UnloadUserProfile UnlockUrlCacheEntryFile "
+   "UnlockUrlCacheEntryFileA UnlockUrlCacheEntryFileW UnlockUrlCacheEntryStream UnmapViewOfFileEx UnregisterHotKey UnregisterPointerInputTarget UnregisterPointerInputTargetEx "
+   "UnregisterTraceGuids UpdateLayeredWindowIndirect UpdateProcessTracing UpdateWindowInputSinkHints UrlCacheContainerSetEntryMaximumAge UrlCacheFindNextEntry "
+   "UrlCacheGetContentPaths UrlCacheGetGlobalLimit UrlIsA UrlIsW UserBSTR_from_local UserBSTR_to_local UserEXCEPINFO_from_local UserEXCEPINFO_to_local UserHWND_from_local "
+   "UserHWND_to_local UserMSG_from_local UserMSG_to_local UserRegisterWowHandlers UserVARIANT_from_local UserVARIANT_to_local UtGetDvtd16Info UtGetDvtd32Info VARIANT_UserFree "
+   "VDMConsoleOperation ValidatePowerPolicies ValidateRect VarAbs VarBoolFromDec VarBoolFromI1 VarBoolFromI2 VarBoolFromI4 VarBoolFromR4 VarBoolFromUI1 VarBoolFromUI2 "
+   "VarBoolFromUI4 VarCyFromBool VarCyFromDec VarCyFromI1 VarCyFromI2 VarCyFromI4 VarCyFromR4 VarCyFromUI1 VarCyFromUI2 VarCyFromUI4 VarDateFromBool VarDateFromDec "
+   "VarDateFromI1 VarDateFromI2 VarDateFromI4 VarDateFromR4 VarDateFromUI1 VarDateFromUI2 VarDateFromUI4 VarDecAbs VarDecCmp VarDecFix VarDecFromBool VarDecFromI1 "
+   "VarDecFromI2 VarDecFromI4 VarDecFromR4 VarDecFromUI1 VarDecFromUI2 VarDecFromUI4 VarDecInt VarDecNeg VarFix VarI1FromBool VarI1FromDec VarI1FromI2 VarI1FromI4 VarI1FromR4 "
+   "VarI1FromUI1 VarI1FromUI2 VarI1FromUI4 VarI2FromBool VarI2FromDec VarI2FromI1 VarI2FromI4 VarI2FromR4 VarI2FromUI1 VarI2FromUI2 VarI2FromUI4 VarI4FromBool VarI4FromDec "
+   "VarI4FromI1 VarI4FromI2 VarI4FromR4 VarI4FromUI1 VarI4FromUI2 VarI4FromUI4 VarI8FromBool VarI8FromDec VarI8FromI1 VarI8FromI2 VarI8FromR4 VarI8FromUI1 VarI8FromUI2 "
+   "VarI8FromUI4 VarInt VarNeg VarNot VarR4FromBool VarR4FromDec VarR4FromI1 VarR4FromI2 VarR4FromI4 VarR4FromUI1 VarR4FromUI2 VarR4FromUI4 VarR8FromBool VarR8FromDec "
+   "VarR8FromI1 VarR8FromI2 VarR8FromI4 VarR8FromR4 VarR8FromUI1 VarR8FromUI2 VarR8FromUI4 VarUI1FromBool VarUI1FromDec VarUI1FromI1 VarUI1FromI2 VarUI1FromI4 VarUI1FromR4 "
+   "VarUI1FromUI2 VarUI1FromUI4 VarUI2FromBool VarUI2FromDec VarUI2FromI1 VarUI2FromI2 VarUI2FromI4 VarUI2FromR4 VarUI2FromUI1 VarUI2FromUI4 VarUI4FromBool VarUI4FromDec "
+   "VarUI4FromI1 VarUI4FromI2 VarUI4FromI4 VarUI4FromR4 VarUI4FromUI1 VarUI4FromUI2 VarUI8FromBool VarUI8FromDec VarUI8FromI1 VarUI8FromI2 VarUI8FromR4 VarUI8FromUI1 "
+   "VarUI8FromUI2 VarUI8FromUI4 VariantCopy VariantCopyInd VectorFromBstr VkKeyScanExA VkKeyScanExW WINNLSEnableIME WNetCancelConnectionA WNetCancelConnectionW "
+   "WNetConnectionDialog WNetDisconnectDialog WNetGetNetworkInformationA WNetGetNetworkInformationW WNetRestoreConnection WSAAdvertiseProvider WSAEnumNameSpaceProvidersA "
+   "WSAEnumNameSpaceProvidersExA WSAEnumNameSpaceProvidersExW WSAEnumNameSpaceProvidersW WSAProviderCompleteAsyncCall WSARecvDisconnect WSASendDisconnect WSCDeinstallProvider "
+   "WSCEnableNSProvider WSCUnInstallNameSpaceEx2 WSCWriteNameSpaceOrder WSCWriteProviderOrder WTSQueryUserToken WTSRegisterSessionNotification WTSShutdownSystem "
+   "WTSUnRegisterSessionNotificationEx WahCloseSocketHandle WahCloseThread WahCreateNotificationHandle WahCreateSocketHandle WahInsertHandleContext WahOpenCurrentThread "
+   "WahReferenceContextByHandle WahRemoveHandleContext WahWriteLSPEvent WaitForDebugEvent WaitForDebugEventEx WaitForPrinterChange WaitForThreadpoolIoCallbacks "
+   "WaitForThreadpoolTimerCallbacks WaitForThreadpoolWaitCallbacks WaitForThreadpoolWorkCallbacks WerGetFlags WerGetFlagsWorker WerRegisterAdditionalProcess "
+   "WerRegisterCustomMetadata WerRegisterExcludedMemoryBlock WerRegisterMemoryBlock WerRegisterMemoryBlockWorker WerRegisterRuntimeExceptionModule "
+   "WerRegisterRuntimeExceptionModuleWorker WerUnregisterRuntimeExceptionModule WerUnregisterRuntimeExceptionModuleWorker WerpGetDebugger WerpStringLookup WinExec "
+   "WinHttpAutoProxySvcMain WinHttpConnectionDeletePolicyEntries WinHttpConnectionDeleteProxyInfo WinHttpConnectionGetProxyList WinHttpConnectionUpdateIfIndexTable "
+   "WinHttpCreateProxyResolver WinHttpDetectAutoProxyConfigUrl WinHttpGetProxyResult WinHttpGetProxyResultEx WinHttpGetProxySettingsVersion WinHttpPacJsWorkerMain "
+   "WinHttpQueryDataAvailable WinHttpReceiveResponse WinHttpResetAutoProxy WinHttpTimeFromSystemTime WinHttpTimeToSystemTime WinHttpWebSocketCompleteUpgrade "
+   "WindowFromAccessibleObject WindowFromPhysicalPoint WmiEnumerateGuids WmiQueryGuidInformation Wow64GetThreadContext Wow64SetThreadContext WriteClassStg WriteClassStm "
+   "WriteProcessorPwrScheme WriteProfileSectionA WriteProfileSectionW WriteStringStream WspiapiClone WspiapiParseV4Address auxGetVolume auxSetVolume getservbyname "
+   "getservbyport joyGetPos joyGetPosEx joyGetThreshold joySetThreshold lstrcat lstrcmp lstrcmpi lstrcpy mciGetDeviceIDFromElementIDA mciGetDeviceIDFromElementIDW "
+   "mciGetYieldProc mciSetDriverData midiInGetID midiOutGetID midiOutGetVolume midiOutSetVolume midiOutShortMsg mmioClose mmioFlush mmioStringToFOURCCA mmioStringToFOURCCW "
+   "pGetDriverPackageHash pSetupAddMiniIconToList pSetupCaptureAndConvertAnsiArg pSetupDoLastKnownGoodBackup pSetupEnablePrivilege pSetupGetField pSetupGuidFromString "
+   "pSetupInfIsInbox pSetupModifyGlobalFlags pSetupMultiByteToUnicode pSetupRealloc pSetupRegistryDelnode pSetupRetrieveServiceConfig pSetupSetQueueFlags "
+   "pSetupStringTableInitializeEx pSetupStringTableStringFromId pSetupUnicodeToMultiByte timeGetSystemTime waveInGetID waveOutGetPitch waveOutGetPlaybackRate waveOutSetPitch "
+   "waveOutSetPlaybackRate "},
   {3,
    " A_SHAUpdate AccGetRunningUtilityState AccSetRunningUtilityState AddConsoleAliasA AddConsoleAliasW AddFontResourceExA AddFontResourceExW AddFormA AddFormW AddMonitorA "
    "AddMonitorW AddPortA AddPortW AddPrintProvidorA AddPrintProvidorW AddPrinterA AddPrinterDriverA AddPrinterDriverW AddPrinterW AdjustCalendarDate AllocateUserPhysicalPages "
@@ -1095,18 +1135,18 @@ static const struct { u8 n; const char *names; } wow_pops[]={      /* functions 
    "DsRoleGetDcOperationResults DsRoleGetPrimaryDomainInformation DwmGetDxRgn DwmGetTransportAttributes DwmModifyPreviousDxFrameDuration DwmRegisterThumbnail "
    "DwmSetIconicThumbnail DwmpDxBindSwapChain DwmpRenderFlick ElfOpenBackupEventLogA ElfOpenBackupEventLogW ElfOpenEventLogA ElfOpenEventLogW ElfRegisterEventSourceA "
    "ElfRegisterEventSourceW EnableScrollBar EncryptedFileKeyInfo EndTask EngAssociateSurface EngComputeGlyphSet EngEraseSurface EnumDateFormatsA EnumDateFormatsExA "
-   "EnumDateFormatsExW EnumDateFormatsW EnumDesktopWindows EnumDesktopsA EnumDesktopsW EnumDeviceDrivers EnumDisplaySettingsA EnumDisplaySettingsW EnumICMProfilesA "
-   "EnumICMProfilesW EnumPropsExA EnumPropsExW EnumResourceTypesA EnumResourceTypesW EnumSystemFirmwareTables EnumSystemGeoID EnumSystemGeoNames EnumSystemLanguageGroupsA "
-   "EnumSystemLanguageGroupsW EnumThreadWindows EnumTimeFormatsA EnumTimeFormatsW EnumUILanguagesA EnumerateTraceGuids EqualDomainSid EraseTape EvaluateProximityToRect "
-   "EventAccessQuery EventEnabled ExtCreateRegion ExtensionPropSheetPageProc FDSA_InsertItem FONTOBJ_vGetInfo FileTimeToDosDateTime FindExecutableA FindExecutableW "
-   "FindFirstChangeNotificationA FindFirstChangeNotificationW FindFirstUrlCacheEntryA FindFirstUrlCacheEntryW FindFirstVolumeMountPointA FindFirstVolumeMountPointW "
-   "FindNextFileNameW FindNextUrlCacheContainerA FindNextUrlCacheContainerW FindNextUrlCacheEntryA FindNextUrlCacheEntryW FindNextUrlCacheGroup FindNextVolumeA "
-   "FindNextVolumeMountPointA FindNextVolumeMountPointW FindNextVolumeW FlatSB_EnableScrollBar FlatSB_GetScrollInfo FlatSB_GetScrollProp FlatSB_ShowScrollBar "
-   "FreeInheritedFromArray FreeUrlCacheSpaceA FreeUrlCacheSpaceW FreeUserPhysicalPages FtpGetCurrentDirectoryA FtpGetCurrentDirectoryW FtpRenameFileA FtpRenameFileW "
-   "Gdi32DllInitialize GdiAddFontResourceW GdiComment GdiDrawStream GdiGetCharDimensions GdiGetPageHandle GdiGetSpoolFileHandle GdiPlayPrivatePageEMF GdiPrinterThunk "
-   "GdiQueryFonts GdipAddPathBeziers GdipAddPathBeziersI GdipAddPathClosedCurve GdipAddPathClosedCurveI GdipAddPathCurve GdipAddPathCurveI GdipAddPathLine2 GdipAddPathLine2I "
-   "GdipAddPathPath GdipAddPathPolygon GdipAddPathPolygonI GdipAddPathRectangles GdipAddPathRectanglesI GdipBitmapSetResolution GdipCombineRegionPath GdipCombineRegionRect "
-   "GdipCombineRegionRectI GdipCombineRegionRegion GdipComment GdipCreateBitmapFromGdiDib GdipCreateBitmapFromHBITMAP GdipCreateBitmapFromResource GdipCreateCachedBitmap "
+   "EnumDateFormatsExW EnumDateFormatsW EnumDesktopWindows EnumDesktopsA EnumDesktopsW EnumDeviceDrivers EnumICMProfilesA EnumICMProfilesW EnumPropsExA EnumPropsExW "
+   "EnumResourceTypesA EnumResourceTypesW EnumSystemFirmwareTables EnumSystemGeoID EnumSystemGeoNames EnumSystemLanguageGroupsA EnumSystemLanguageGroupsW EnumThreadWindows "
+   "EnumTimeFormatsA EnumTimeFormatsW EnumUILanguagesA EnumerateTraceGuids EqualDomainSid EraseTape EvaluateProximityToRect EventAccessQuery EventEnabled ExtCreateRegion "
+   "ExtensionPropSheetPageProc FDSA_InsertItem FONTOBJ_vGetInfo FileTimeToDosDateTime FindExecutableA FindExecutableW FindFirstChangeNotificationA "
+   "FindFirstChangeNotificationW FindFirstUrlCacheEntryA FindFirstUrlCacheEntryW FindFirstVolumeMountPointA FindFirstVolumeMountPointW FindNextFileNameW "
+   "FindNextUrlCacheContainerA FindNextUrlCacheContainerW FindNextUrlCacheEntryA FindNextUrlCacheEntryW FindNextUrlCacheGroup FindNextVolumeA FindNextVolumeMountPointA "
+   "FindNextVolumeMountPointW FindNextVolumeW FlatSB_EnableScrollBar FlatSB_GetScrollInfo FlatSB_GetScrollProp FlatSB_ShowScrollBar FreeInheritedFromArray FreeUrlCacheSpaceA "
+   "FreeUrlCacheSpaceW FreeUserPhysicalPages FtpGetCurrentDirectoryA FtpGetCurrentDirectoryW FtpRenameFileA FtpRenameFileW Gdi32DllInitialize GdiAddFontResourceW GdiComment "
+   "GdiDrawStream GdiGetCharDimensions GdiGetPageHandle GdiGetSpoolFileHandle GdiPlayPrivatePageEMF GdiPrinterThunk GdiQueryFonts GdipAddPathBeziers GdipAddPathBeziersI "
+   "GdipAddPathClosedCurve GdipAddPathClosedCurveI GdipAddPathCurve GdipAddPathCurveI GdipAddPathLine2 GdipAddPathLine2I GdipAddPathPath GdipAddPathPolygon "
+   "GdipAddPathPolygonI GdipAddPathRectangles GdipAddPathRectanglesI GdipBitmapSetResolution GdipCombineRegionPath GdipCombineRegionRect GdipCombineRegionRectI "
+   "GdipCombineRegionRegion GdipComment GdipCreateBitmapFromGdiDib GdipCreateBitmapFromHBITMAP GdipCreateBitmapFromResource GdipCreateCachedBitmap "
    "GdipCreateFontFamilyFromName GdipCreateFontFromLogfontA GdipCreateFontFromLogfontW GdipCreateFromHDC2 GdipCreateHBITMAPFromBitmap GdipCreateMatrix3 GdipCreateMatrix3I "
    "GdipCreateMetafileFromEmf GdipCreateMetafileFromWmfFile GdipCreateRegionRgnData GdipCreateStreamOnFile GdipCreateStringFormat GdipCreateTexture GdipDrawPath GdipFillPath "
    "GdipFillRegion GdipFlattenPath GdipGetCellAscent GdipGetCellDescent GdipGetCustomLineCapStrokeCaps GdipGetEmHeight GdipGetEncoderParameterListSize GdipGetFamilyName "
@@ -1155,26 +1195,26 @@ static const struct { u8 n; const char *names; } wow_pops[]={      /* functions 
    "IUnknown_QueryServiceForWebBrowserApp IUnknown_UIActivateIO I_BrowserDebugCall I_BrowserQueryEmulatedDomains I_CertDiagControl I_CryptFindLruEntryData "
    "I_CryptFlushLruCache I_CryptFreeLruCache I_CryptGetDefaultCryptProvForEncrypt I_CryptGetFileVersion I_CryptInstallAsn1Module I_CryptInstallOssGlobal I_CryptRemoveLruEntry "
    "I_CryptWalkAllLruCacheEntries I_NetDfsDeleteLocalPartition I_NetDfsModifyPrefix I_NetDfsSetServerInfo I_NetListTraverse I_NetLogonUasLogoff I_NetLogonUasLogon "
-   "I_NetlogonGetTrustRid I_QueryTagInformation I_ScGetCurrentGroupStateW I_ScPnPGetServiceName I_ScQueryServiceConfig I_ScValidatePnPService ImageList_Add "
-   "ImageList_AddMasked ImageList_DragEnter ImageList_GetIcon ImageList_GetIconSize ImageList_GetImageInfo ImageList_GetImageRect ImageList_ReplaceIcon ImageList_Resize "
-   "ImageList_SetFilter ImageList_SetIconSize ImageList_SetOverlayImage ImageList_WriteEx ImmAssociateContextEx ImmEnumInputContext ImmGetCandidateWindow "
-   "ImmGetConversionStatus ImmGetDescriptionA ImmGetDescriptionW ImmGetIMEFileNameA ImmGetIMEFileNameW ImmGetImeInfoEx ImmGetRegisterWordStyleA ImmGetRegisterWordStyleW "
-   "ImmRequestMessageA ImmRequestMessageW ImmSetActiveContext ImmSetConversionStatus ImmSystemHandler InitializeSynchronizationBarrier InjectDeviceInput InjectGenericHidInput "
-   "InjectPointerInput InjectSyntheticPointerInput InstallCatalog InterlockedAnd64 InterlockedOr64 InterlockedXor64 InternalExtractIconListA InternalExtractIconListW "
-   "InternalGetAnycastIpAddressTable InternalGetBoundTcp6EndpointTable InternalGetBoundTcpEndpointTable InternalGetForwardIpTable2 InternalGetIfTable InternalGetIpAddrTable "
-   "InternalGetIpForwardTable InternalGetIpInterfaceTable InternalGetIpNetTable InternalGetIpNetTable2 InternalGetMulticastIpAddressTable InternalGetRtcSlotInformation "
-   "InternalGetTcp6Table2 InternalGetTcp6TableWithOwnerModule InternalGetTcp6TableWithOwnerPid InternalGetTcpTable InternalGetTcpTable2 InternalGetTcpTableEx "
-   "InternalGetTcpTableWithOwnerModule InternalGetTcpTableWithOwnerPid InternalGetUdp6TableWithOwnerModule InternalGetUdp6TableWithOwnerPid InternalGetUdpTable "
-   "InternalGetUdpTableEx InternalGetUdpTableWithOwnerModule InternalGetUdpTableWithOwnerPid InternalGetUnicastIpAddressTable InternalGetWindowText InternetCheckConnectionA "
-   "InternetCheckConnectionW InternetFortezzaCommand InternetGetCertByURL InternetGetCertByURLA InternetGetLastResponseInfoA InternetGetLastResponseInfoW "
-   "InternetGetProxyForUrl InternetGetSecurityInfoByURL InternetGetSecurityInfoByURLA InternetGetSecurityInfoByURLW InternetGoOnline InternetGoOnlineA InternetGoOnlineW "
-   "InternetSetCookieA InternetSetCookieW InternetSetDialState InternetSetDialStateA InternetSetDialStateW InternetTimeToSystemTime InternetTimeToSystemTimeA "
-   "InternetTimeToSystemTimeW IsAppContainerProfilePresentInternal IsCalendarLeapYear IsHostInProxyBypassList IsNormalizedString IsTextUnicode "
-   "IsThemeBackgroundPartiallyTransparent IsThemePartDefined IsUrlCacheEntryExpiredA IsUrlCacheEntryExpiredW IsValidNLSVersion IsValidRelativeSecurityDescriptor IsValidURL "
-   "K32EnumDeviceDrivers K32GetDeviceDriverBaseNameA K32GetDeviceDriverBaseNameW K32GetDeviceDriverFileNameA K32GetDeviceDriverFileNameW K32GetProcessImageFileNameA "
-   "K32GetProcessImageFileNameW K32GetWsChanges K32GetWsChangesEx K32QueryWorkingSet K32QueryWorkingSetEx LHashValOfNameSys LHashValOfNameSysA LPSAFEARRAY_UserMarshal "
-   "LPSAFEARRAY_UserSize LPSAFEARRAY_UserUnmarshal LPtoDP LoadAlterBitmap LoadKeyboardLayoutEx LoadTypeLibEx LocalFileTimeToLocalSystemTime LocalSystemTimeToLocalFileTime "
-   "LocateXStateFeature LookupPersistentTcpPortReservation LookupPersistentUdpPortReservation LpkpEditControlSize LresultFromObject LsaGetAppliedCAPIDs LsaGetRemoteUserName "
+   "I_NetlogonGetTrustRid I_QueryTagInformation I_ScGetCurrentGroupStateW I_ScPnPGetServiceName I_ScQueryServiceConfig I_ScValidatePnPService ImageList_DragEnter "
+   "ImageList_GetIcon ImageList_GetIconSize ImageList_GetImageInfo ImageList_GetImageRect ImageList_Resize ImageList_SetFilter ImageList_SetIconSize ImageList_SetOverlayImage "
+   "ImageList_WriteEx ImmAssociateContextEx ImmEnumInputContext ImmGetCandidateWindow ImmGetConversionStatus ImmGetDescriptionA ImmGetDescriptionW ImmGetIMEFileNameA "
+   "ImmGetIMEFileNameW ImmGetImeInfoEx ImmGetRegisterWordStyleA ImmGetRegisterWordStyleW ImmRequestMessageA ImmRequestMessageW ImmSetActiveContext ImmSetConversionStatus "
+   "ImmSystemHandler InitializeSynchronizationBarrier InjectDeviceInput InjectGenericHidInput InjectPointerInput InjectSyntheticPointerInput InstallCatalog InterlockedAnd64 "
+   "InterlockedOr64 InterlockedXor64 InternalExtractIconListA InternalExtractIconListW InternalGetAnycastIpAddressTable InternalGetBoundTcp6EndpointTable "
+   "InternalGetBoundTcpEndpointTable InternalGetForwardIpTable2 InternalGetIfTable InternalGetIpAddrTable InternalGetIpForwardTable InternalGetIpInterfaceTable "
+   "InternalGetIpNetTable InternalGetIpNetTable2 InternalGetMulticastIpAddressTable InternalGetRtcSlotInformation InternalGetTcp6Table2 InternalGetTcp6TableWithOwnerModule "
+   "InternalGetTcp6TableWithOwnerPid InternalGetTcpTable InternalGetTcpTable2 InternalGetTcpTableEx InternalGetTcpTableWithOwnerModule InternalGetTcpTableWithOwnerPid "
+   "InternalGetUdp6TableWithOwnerModule InternalGetUdp6TableWithOwnerPid InternalGetUdpTable InternalGetUdpTableEx InternalGetUdpTableWithOwnerModule "
+   "InternalGetUdpTableWithOwnerPid InternalGetUnicastIpAddressTable InternalGetWindowText InternetCheckConnectionA InternetCheckConnectionW InternetFortezzaCommand "
+   "InternetGetCertByURL InternetGetCertByURLA InternetGetLastResponseInfoA InternetGetLastResponseInfoW InternetGetProxyForUrl InternetGetSecurityInfoByURL "
+   "InternetGetSecurityInfoByURLA InternetGetSecurityInfoByURLW InternetGoOnline InternetGoOnlineA InternetGoOnlineW InternetSetCookieA InternetSetCookieW "
+   "InternetSetDialState InternetSetDialStateA InternetSetDialStateW InternetTimeToSystemTime InternetTimeToSystemTimeA InternetTimeToSystemTimeW "
+   "IsAppContainerProfilePresentInternal IsCalendarLeapYear IsHostInProxyBypassList IsNormalizedString IsTextUnicode IsThemeBackgroundPartiallyTransparent IsThemePartDefined "
+   "IsUrlCacheEntryExpiredA IsUrlCacheEntryExpiredW IsValidNLSVersion IsValidRelativeSecurityDescriptor IsValidURL K32EnumDeviceDrivers K32GetDeviceDriverBaseNameA "
+   "K32GetDeviceDriverBaseNameW K32GetDeviceDriverFileNameA K32GetDeviceDriverFileNameW K32GetProcessImageFileNameA K32GetProcessImageFileNameW K32GetWsChanges "
+   "K32GetWsChangesEx K32QueryWorkingSet K32QueryWorkingSetEx LHashValOfNameSys LHashValOfNameSysA LPSAFEARRAY_UserMarshal LPSAFEARRAY_UserSize LPSAFEARRAY_UserUnmarshal "
+   "LPtoDP LoadAlterBitmap LoadKeyboardLayoutEx LoadTypeLibEx LocalFileTimeToLocalSystemTime LocalSystemTimeToLocalFileTime LocateXStateFeature "
+   "LookupPersistentTcpPortReservation LookupPersistentUdpPortReservation LpkpEditControlSize LresultFromObject LsaGetAppliedCAPIDs LsaGetRemoteUserName "
    "LsaLookupAuthenticationPackage LsaLookupPrivilegeName LsaLookupPrivilegeValue LsaManageSidNameMapping LsaQueryDomainInformationPolicy LsaQueryForestTrustInformation "
    "LsaQueryInfoTrustedDomain LsaQueryInformationPolicy LsaQuerySecurityObject LsaRegisterLogonProcess LsaRemovePrivilegesFromAccount LsaRetrievePrivateData LsaSetCAPs "
    "LsaSetDomainInformationPolicy LsaSetInformationPolicy LsaSetInformationTrustedDomain LsaSetSecret LsaSetSecurityObject LsaStorePrivateData MD4Update MD5Update "
@@ -1211,11 +1251,11 @@ static const struct { u8 n; const char *names; } wow_pops[]={      /* functions 
    "RegisterPowerSettingNotification RegisterRawInputDevices RegisterServiceCtrlHandlerExA RegisterServiceCtrlHandlerExW RegisterTypeLib RegisterTypeLibForUser "
    "RegisterWaitUntilOOBECompleted ReleaseSemaphoreWhenCallbackReturns RemapProfile RemoveFontResourceExA RemoveFontResourceExW RemoveWindowSubclass ReplacePartitionUnit "
    "ResolveDelayLoadsFromDll ResolveLocaleName ResolveNeighbor RestartDialog RsopResetPolicySettingStatus RtlFillMemory RtlMoveMemory SHAddFromPropSheetExtArray SHAllocShared "
-   "SHAnsiToAnsi SHAnsiToUnicode SHAssocEnumHandlers SHAssocEnumHandlersForProtocolByApplication SHClearViewStatePropertyBag SHCloneSpecialIDList SHCreateDefaultContextMenu "
-   "SHCreateItemFromIDList SHCreatePropSheetExtArray SHCreateShellItemArrayFromDataObject SHCreateShellItemArrayFromIDLists SHCreateShellItemArrayFromShellItem "
-   "SHCreateStdEnumFmtEtc SHCreateStreamOnFileA SHCreateStreamOnFileW SHDeleteValueA SHDeleteValueW SHEmptyRecycleBinA SHEmptyRecycleBinW SHFillRectClr SHGetImageList "
-   "SHGetItemFromObject SHGetNameFromIDList SHGetPerScreenResName SHGetRealIDL SHGetRestriction SHGetSetFolderCustomSettings SHGetSetSettings SHGetTemporaryPropertyForItem "
-   "SHILCreateFromPath SHInvokeDefaultCommand SHMapPIDLToSystemImageListIndex SHPropertyBag_ReadStrAlloc SHPropertyBag_WriteBSTR SHRegDeleteEmptyUSKeyA SHRegDeleteEmptyUSKeyW "
+   "SHAnsiToAnsi SHAnsiToUnicode SHAssocEnumHandlers SHAssocEnumHandlersForProtocolByApplication SHClearViewStatePropertyBag SHCreateDefaultContextMenu SHCreateItemFromIDList "
+   "SHCreatePropSheetExtArray SHCreateShellItemArrayFromDataObject SHCreateShellItemArrayFromIDLists SHCreateShellItemArrayFromShellItem SHCreateStdEnumFmtEtc "
+   "SHCreateStreamOnFileA SHCreateStreamOnFileW SHDeleteValueA SHDeleteValueW SHEmptyRecycleBinA SHEmptyRecycleBinW SHFillRectClr SHGetImageList SHGetItemFromObject "
+   "SHGetNameFromIDList SHGetPerScreenResName SHGetRealIDL SHGetRestriction SHGetSetFolderCustomSettings SHGetSetSettings SHGetTemporaryPropertyForItem SHILCreateFromPath "
+   "SHInvokeDefaultCommand SHMapPIDLToSystemImageListIndex SHPropertyBag_ReadStrAlloc SHPropertyBag_WriteBSTR SHRegDeleteEmptyUSKeyA SHRegDeleteEmptyUSKeyW "
    "SHRegDeleteUSValueA SHRegDeleteUSValueW SHRegGetIntW SHSendMessageBroadcastA SHSendMessageBroadcastW SHSetLocalizedName SHSetTemporaryPropertyForItem "
    "SHSetUnreadMailCountW SHShellFolderView_Message SHStartNetConnectionDialogW SHStringFromGUIDW SHUnicodeToAnsi SHUnicodeToUnicode SHValidateUNC SNB_UserMarshal "
    "SNB_UserSize SNB_UserUnmarshal STGMEDIUM_UserMarshal STGMEDIUM_UserSize STGMEDIUM_UserUnmarshal STROBJ_bEnum STROBJ_bEnumPositionsOnly SafeArrayAllocDescriptorEx "
@@ -1278,7 +1318,7 @@ static const struct { u8 n; const char *names; } wow_pops[]={      /* functions 
    "pSetupCloseTextLogSection pSetupDiInvalidateHelperModules pSetupGetDriverDate pSetupGetDriverVersion pSetupInfSetDigitalSignatureInfo pSetupInstallCatalog "
    "pSetupSetDriverPackageRestorePoint pSetupShouldDeviceBeExcluded pSetupStringFromGuid pSetupStringTableAddString pSetupStringTableLookUpString pSetupUnmapAndCloseFile "
    "pSetupWriteLogError waveInAddBuffer waveInGetDevCapsA waveInGetDevCapsW waveInGetErrorTextA waveInGetErrorTextW waveInGetPosition waveInPrepareHeader "
-   "waveInUnprepareHeader wvsprintfW "},
+   "waveInUnprepareHeader "},
   {4,
    " ADVANCEDSETUPDIALOG AccNotifyTouchInteraction AccessibleObjectFromPoint AccessibleObjectFromWindow AddFontMemResourceEx AddPortExA AddPortExW AddPrintProcessorA "
    "AddPrintProcessorW AddPrinterConnection2A AddPrinterConnection2W AddPrinterDriverExA AddPrinterDriverExW AddUsersToEncryptedFileEx AdvancedSetupDialog AlignRects "
@@ -1320,109 +1360,108 @@ static const struct { u8 n; const char *names; } wow_pops[]={      /* functions 
    "DsAddressToSiteNamesA DsAddressToSiteNamesW DsEnumerateDomainTrustsA DsEnumerateDomainTrustsW DsGetDcNextA DsGetDcNextW DsGetForestTrustInformationW "
    "DsMergeForestTrustInformationW DsRoleAbortDownlevelServerUpgrade DsRoleDnsNameToFlatName DuplicateConsoleHandle DwmGetWindowAttribute DwmRenderGesture "
    "DwmSetIconicLivePreviewBitmap DwmSetWindowAttribute DwmTetherContact EncryptMessage EndGdiRendering EngCreateDeviceBitmap EngCreateDeviceSurface EngFindResource "
-   "EnumCalendarInfoA EnumCalendarInfoExA EnumCalendarInfoExW EnumCalendarInfoW EnumDateFormatsExEx EnumDisplaySettingsExA EnumDisplaySettingsExW EnumFontsA EnumFontsW "
-   "EnumJobNamedProperties EnumLanguageGroupLocalesA EnumLanguageGroupLocalesW EnumMRUListW EnumMetaFile EnumObjects EnumProcessModules EnumResourceNamesA EnumResourceNamesW "
-   "EnumSystemLocalesEx EnumTimeFormatsEx EnumerateLocalComputerNamesA EnumerateLocalComputerNamesW EudcLoadLinkW EvaluateProximityToPolygon EventRegister "
-   "ExpandEnvironmentStringsForUserA ExpandEnvironmentStringsForUserW ExportSecurityContext ExtractAssociatedIconExA ExtractAssociatedIconExW FaultInIEFeature "
-   "FindFirstFileNameW FindFirstPrinterChangeNotification FindFirstStreamW FindFirstUrlCacheContainerA FindFirstUrlCacheContainerW FindMediaTypeClass "
-   "FindNextPrinterChangeNotification FixBrushOrgEx FlatSB_GetScrollRange FlatSB_SetScrollInfo FlatSB_SetScrollPos FlatSB_SetScrollProp FloodFill FlushTraceA FlushTraceW "
-   "FormatApplicationUserModelId GdiAddGlsRecord GdiConsoleTextOut GdiConvertBitmapV5 GdiDescribePixelFormat GdiGetDevmodeForPage GdiGetSpoolMessage GdipAddPathClosedCurve2 "
-   "GdipAddPathClosedCurve2I GdipAddPathCurve2 GdipAddPathCurve2I GdipBitmapGetPixel GdipBitmapSetPixel GdipCreateAdjustableArrowCap GdipCreateBitmapFromGraphics "
-   "GdipCreateHatchBrush GdipCreateMetafileFromWmf GdipCreatePathGradient GdipCreatePathGradientI GdipCreatePen1 GdipCreatePen2 GdipDrawBeziers GdipDrawBeziersI "
-   "GdipDrawCachedBitmap GdipDrawClosedCurve GdipDrawClosedCurveI GdipDrawCurve GdipDrawCurveI GdipDrawImage GdipDrawImageI GdipDrawImagePoints GdipDrawImagePointsI "
-   "GdipDrawLines GdipDrawLinesI GdipDrawPolygon GdipDrawPolygonI GdipDrawRectangles GdipDrawRectanglesI GdipFillClosedCurve GdipFillClosedCurveI GdipFillPolygon2 "
-   "GdipFillPolygon2I GdipFillRectangles GdipFillRectanglesI GdipGetAllPropertyItems GdipGetEncoderParameterList GdipGetFontCollectionFamilyList GdipGetLineBlend "
-   "GdipGetLinePresetBlend GdipGetPathGradientBlend GdipGetPathGradientPresetBlend GdipGetPathWorldBounds GdipGetPathWorldBoundsI GdipGetPropertyItem GdipGetRegionData "
-   "GdipGetRegionScans GdipGetRegionScansI GdipGetStringFormatTabStops GdipIsEqualRegion GdipIsVisiblePoint GdipIsVisiblePointI GdipPathIterNextMarker "
-   "GdipPathIterNextSubpathPath GdipSaveImageToFile GdipSaveImageToStream GdipScaleLineTransform GdipScaleMatrix GdipScalePathGradientTransform GdipScalePenTransform "
-   "GdipScaleTextureTransform GdipScaleWorldTransform GdipSetImageAttributesGamma GdipSetImageAttributesOutputChannel GdipSetImageAttributesOutputChannelColorProfile "
-   "GdipSetImageAttributesThreshold GdipSetImageAttributesWrapMode GdipSetLineBlend GdipSetLinePresetBlend GdipSetPathGradientBlend GdipSetPathGradientPresetBlend "
-   "GdipSetPenLineCap197819 GdipSetStringFormatTabStops GdipShearMatrix GdipTranslateLineTransform GdipTranslateMatrix GdipTranslatePathGradientTransform "
-   "GdipTranslatePenTransform GdipTranslateTextureTransform GdipTranslateWorldTransform GdipWidenPath GetAppContainerAce GetApplicationRestartSettings "
-   "GetApplicationRestartSettingsWorker GetAsymmetricEncryptionInterface GetAuditedPermissionsFromAclA GetAuditedPermissionsFromAclW GetCalendarDaysInMonth "
-   "GetCalendarWeekNumber GetCertificate GetCertificateByHandle GetCharABCWidthsA GetCharABCWidthsFloatW GetCharABCWidthsW GetCharWidthFloatA GetCharWidthFloatW "
-   "GetCipherInterface GetConsoleAliasA GetConsoleAliasW GetConsoleFontInfo GetCurrentPackageInfo GetDIBColorTable GetDiskInfoA GetDpiForMonitorInternal "
-   "GetEraNameCountedString GetFileAttributesTransactedA GetFileAttributesTransactedW GetFileMUIInfo GetFileVersionInfoA GetFileVersionInfoW GetFirmwareEnvironmentVariableA "
-   "GetFirmwareEnvironmentVariableW GetFontResourceInfo GetFontResourceInfoW GetGeoInfoEx GetHashInterface GetJobNamedPropertyValue GetLayeredWindowAttributes "
-   "GetLongPathNameTransactedA GetLongPathNameTransactedW GetMagnificationLensCtxInformation GetMappedFileNameA GetMappedFileNameW GetMarkOfTheWeb GetMenuBarInfo "
-   "GetModuleInformation GetNumaNodeProcessorMask2 GetOverlappedAccessResults GetOwnerModuleFromTcp6Entry GetOwnerModuleFromTcpEntry GetOwnerModuleFromUdp6Entry "
-   "GetOwnerModuleFromUdpEntry GetP3PPolicy GetPackageApplicationIds GetPackagePath GetPaletteEntries GetPath GetPhysicalMonitors GetPointerFrameInfoHistory "
-   "GetPointerFramePenInfoHistory GetPointerFrameTouchInfoHistory GetPrintOutputInfo GetPrivateProfileSectionA GetPrivateProfileSectionW GetProcessDefaultCpuSetMasks "
-   "GetProcessDefaultCpuSets GetProcessInformation GetProcessMitigationPolicy GetProcessPreferredUILanguages GetRTTAndHopCount GetRawInputDeviceInfoA GetRawInputDeviceInfoW "
-   "GetScrollRange GetSecretAgreementInterface GetServiceDisplayNameA GetServiceDisplayNameW GetServiceKeyNameA GetServiceKeyNameW GetSignatureInterface GetStateFolder "
-   "GetStringConditionFromBinary GetSystemAppDataKey GetSystemPaletteEntries GetSystemPreferredUILanguages GetTapeParameters GetTempFileNameA GetTextExtentPointI "
-   "GetThemeDocumentationProperty GetThemeSysString GetThreadInformation GetThreadPreferredUILanguages GetThreadSelectedCpuSetMasks GetThreadSelectedCpuSets GetTouchInputInfo "
-   "GetUserPreferredUILanguages GetVolumePathNamesForVolumeNameA GetVolumePathNamesForVolumeNameW GetWindowSubclass HT_Get8BPPFormatPalette HashData HeapCreateTagsW "
-   "HeapExtend HkOleRegisterObject HttpAddRequestHeadersA HttpAddRequestHeadersW HttpEndRequestA HttpEndRequestW HttpGetTunnelSocket HttpWebSocketClose HttpWebSocketSend "
-   "HttpWebSocketShutdown IUnknown_QueryService IUnknown_QueryServicePropertyBag I_BrowserQueryOtherDomains I_BrowserSetNetlogonState I_CertFinishSslHandshake "
-   "I_CertUpdateStore I_CryptCreateLruEntry I_CryptFindSmartCardCertInStore I_NetDfsDeleteExitPoint I_NetDfsGetFtServers I_NetDfsSetLocalVolumeState I_NetGetDCList "
-   "I_NetLogonControl I_NetNameValidate I_NetPathType I_NetServerReqChallenge I_NetServerSetServiceBits I_ScSendTSMessage IdentifyCodeAuthzLevelW ImageList_BeginDrag "
-   "ImageList_CoCreateInstance ImageList_ReadEx ImageList_Replace ImageList_SetDragCursorImage ImmConfigureIMEA ImmConfigureIMEW ImmCreateSoftKeyboard ImmEscapeA ImmEscapeW "
-   "ImmGetCandidateListA ImmGetCandidateListW ImmGetCompositionStringA ImmGetGuideLineA ImmGetGuideLineW ImmGetHotKey ImmIsUIMessageA ImmIsUIMessageW ImmNotifyIME "
-   "ImmRegisterWordA ImmRegisterWordW ImmSetHotKey ImmTranslateMessage ImmUnregisterWordA ImmUnregisterWordW ImportSecurityContextA ImportSecurityContextW InitializeContext "
-   "InstallHinfSection InstallHinfSectionA InstallHinfSectionW InternetAlgIdToStringA InternetAlgIdToStringW InternetCanonicalizeUrlA InternetCanonicalizeUrlW "
-   "InternetConfirmZoneCrossing InternetConfirmZoneCrossingA InternetConfirmZoneCrossingW InternetCrackUrlA InternetCrackUrlW InternetCreateUrlA InternetCreateUrlW "
-   "InternetEnumPerSiteCookieDecisionA InternetEnumPerSiteCookieDecisionW InternetGetConnectedStateEx InternetGetConnectedStateExA InternetGetConnectedStateExW "
-   "InternetGetCookieA InternetGetCookieW InternetQueryOptionW InternetReadFileExA InternetReadFileExW InternetSecurityProtocolToStringA InternetSecurityProtocolToStringW "
-   "InternetSetOptionW InternetTimeFromSystemTime InternetTimeFromSystemTimeA InternetTimeFromSystemTimeW InternetWriteFile InternetWriteFileExA InternetWriteFileExW "
-   "IntlPercentEncodeNormalize IntlStrEqWorkerA IntlStrEqWorkerW IsAccelerator IsCalendarLeapMonth IsValidEnhMetaRecordOffExt K32GetMappedFileNameA K32GetMappedFileNameW "
-   "K32GetModuleInformation LBItemFromPt LPSAFEARRAY_Marshal LPSAFEARRAY_Size LPSAFEARRAY_Unmarshal LaunchMSHelp_RunDLLW LoadCurrentPwrScheme LoadIconMetric LoadStringBaseW "
-   "LookupPrivilegeNameA LookupPrivilegeNameW LsaAddAccountRights LsaCreateAccount LsaCreateSecret LsaCreateTrustedDomain LsaEnumerateAccountRights "
-   "LsaEnumerateAccountsWithUserRight LsaInvokeTrustScanner LsaLookupPrivilegeDisplayName LsaOpenAccount LsaOpenPolicy LsaOpenPolicySce LsaOpenSecret LsaOpenTrustedDomain "
-   "LsaOpenTrustedDomainByName LsaQueryCAPs LsaQueryForestTrustInformation2 LsaQueryTrustedDomainInfo LsaQueryTrustedDomainInfoByName LsaSetTrustedDomainInfoByName "
-   "LsaSetTrustedDomainInformation MakeSignature MapResourceToPolicy MenuItemFromPoint MergeLegacyPwrScheme MkParseDisplayName MkParseDisplayNameEx ModerncoreCreateICW "
-   "MonikerRelativePathTo NetAccessAdd NetAccessGetInfo NetAccessGetUserPerms NetAddServiceAccount NetAlertRaiseEx NetConfigGet NetDfsAddStdRoot NetDfsAddStdRootForced "
-   "NetDfsGetDcAddress NetDfsGetFtContainerSecurity NetDfsGetSecurity NetDfsGetStdContainerSecurity NetDfsRemoveFtRoot NetEnumerateServiceAccounts NetFileGetInfo "
-   "NetGetDisplayInformationIndex NetGroupAdd NetGroupGetInfo NetLocalGroupAdd NetLocalGroupGetInfo NetMessageNameGetInfo NetQueryServiceAccount NetReplExportDirAdd "
-   "NetReplExportDirGetInfo NetReplImportDirAdd NetReplImportDirGetInfo NetReplSetInfo NetRequestOfflineDomainJoin NetRplAdapterAdd NetRplBootAdd NetRplConfigAdd "
-   "NetRplProfileAdd NetRplProfileClone NetRplProfileGetInfo NetRplSetInfo NetRplSetSecurity NetRplVendorAdd NetRplWkstaAdd NetRplWkstaGetInfo NetServerSetInfo "
-   "NetServiceGetInfo NetShareAdd NetShareGetInfo NetUnjoinDomain NetUseAdd NetUseGetInfo NetUserAdd NetUserChangePassword NetUserGetInfo NetUserModalsSet NetWkstaSetInfo "
-   "NetWkstaTransportAdd NetWkstaUserSetInfo NetpAllocConfigName NetpAssertFailed NetpGetConfigBool NetpGetConfigDword NetpGetFileSecurity NetpMergeFtinfo NetpNetBiosCall "
-   "NetpNetBiosSend NetpParmsQueryUserProperty NetpParmsQueryUserPropertyWithLength NetpStringToNetBiosName NetpwNameCompare NetpwPathCompare NhGetGuidFromInterfaceName "
-   "NlsEventDataDescCreate NotifyCompartmentChange NotifyNetworkConnectivityHintChange NotifyTeredoPortChange NotifyWinEvent ObjectFromLresult OleCreateDefaultHandler "
-   "OleCreatePictureIndirect OleCreatePictureIndirectExt OleDraw OleLoad OleMetafilePictFromIconAndLabel OpenAs_RunDLL OpenAs_RunDLLA OpenAs_RunDLLW OpenConsoleW "
-   "OpenConsoleWStub OpenDesktopA OpenPrinter2A OpenPrinter2W OpenRegStream OpenThreadDesktop Options_RunDLL Options_RunDLLA Options_RunDLLW PATHOBJ_vEnumStartClipLines "
-   "PFXExportCertStore PFXExportCertStore2 PackageIdFromFullName ParseX509EncodedCertificateForListBoxEntry PathCompactPathExA PathCompactPathExW PathCreateFromUrlA "
-   "PathCreateFromUrlW PathUnExpandEnvStringsForUserW PathYetAnotherMakeUniqueName PerfCollect PerfCreateInstance PerfDecrementULongCounterValue PerfEnumerateCounterSet "
-   "PerfIncrementULongCounterValue PerfQueryCounterData PerfQueryCounterInfo PerfQueryInstance PerfSetCounterRefValue PerfSetULongCounterValue PickIconDlg "
-   "PifMgr_OpenProperties PlayEnhMetaFileRecord PlayMetaFileRecord PolyDraw PolyPolyline PowerCreatePossibleSetting PowerDebugDifPowerPolicies "
-   "PowerDebugDifSystemPowerPolicies PowerReadProfileAlias PowerReadValueIncrement PowerReadValueMax PowerReadValueMin PowerRegisterForEffectivePowerModeNotifications "
-   "PowerSetUserAwayPrediction PowerSettingRegisterNotification PowerWriteACProfileIndex PowerWriteDCProfileIndex PowerWriteValueIncrement PowerWriteValueMax "
-   "PowerWriteValueMin PrepareDiscForBurnRunDllW PrintersGetCommand_RunDLL PrintersGetCommand_RunDLLA PrintersGetCommand_RunDLLW PrivacySetZonePreferenceW "
-   "ProcessGroupPolicyCompletedEx ProcessIdleTasksW ProcessTrace PssCaptureSnapshot PssQuerySnapshot QISearch QueryAssociations QueryFullProcessImageNameA "
-   "QueryIoRateControlInformationJobObject QueryServiceConfigA QueryServiceConfigW QueryServiceLockStatusA QueryServiceLockStatusW QuerySystemGestureStatus QueryTraceA "
-   "QueryTraceW QueryWin31IniFilesMappedToRegistry QueueUserAPC2 QuirkIsEnabledForPackageWorker RIMGetDevicePreparsedData RIMUpdateInputObserverRegistration ReOpenFile "
-   "ReadPrinter RegConnectRegistryExA RegConnectRegistryExW RegGetKeySecurity RegOpenUserClassesRoot RegQueryValueW RegReplaceKeyA RegReplaceKeyW RegSaveKeyExA RegSaveKeyExW "
-   "RegisterActiveObject RegisterActiveObjectExt RegisterApplicationRecoveryCallback RegisterBindStatusCallback RegisterHotKey RegisterIdleTask ReportJobProcessingProgress "
-   "RestartDialogEx RetrieveUrlCacheEntryFileA RetrieveUrlCacheEntryFileW RoGetAgileReference RtlCaptureStackBackTrace RtlUnwind RunAsNewUser_RunDLLW RunOnceUrlCache "
-   "RxNetAccessAdd RxNetAccessGetInfo RxNetAccessGetUserPerms RxNetUserPasswordSet SHBindToParent SHChangeNotification_Lock SHChangeNotifySuspendResume SHCopyKeyA SHCopyKeyW "
-   "SHCreateFileExtractIconW SHCreateLocalServerRunDll SHCreateShellItem SHCreateStreamWrapper SHCreateThread SHEnumKeyExA SHEnumKeyExW SHEnumerateUnreadMailAccountsW "
-   "SHEvaluateSystemCommandTemplate SHExpandEnvironmentStringsForUserW SHFind_InitMenuPopup SHFormatDateTimeA SHFormatDateTimeW SHFormatDrive SHGetAttributesFromDataObject "
-   "SHGetDiskFreeSpaceA SHGetDiskFreeSpaceExA SHGetDiskFreeSpaceExW SHGetItemFromDataObject SHGetKnownFolderIDList SHGetLocalizedName SHGetPathFromIDListEx "
-   "SHGetPropertyStoreFromIDList SHGetShellKeyEx SHHelpShortcuts_RunDLL SHHelpShortcuts_RunDLLA SHHelpShortcuts_RunDLLW SHInvokeCommand SHLoadIndirectString "
-   "SHObjectProperties SHOpenFolderAndSelectItems SHOpenRegStream2A SHOpenRegStream2W SHOpenRegStreamA SHOpenRegStreamW SHPathPrepareForWriteA SHPathPrepareForWriteW "
-   "SHRegGetBoolUSValueA SHRegGetBoolUSValueW SHReplaceFromPropSheetExtArray SHSetDefaultProperties SHSetFolderPathA SHSetFolderPathW SHSetIniStringW SHSetKnownFolderPath "
-   "SHSetWindowBits SHUnicodeToAnsiCP SHUpdateImageA SHUpdateImageW SHWeakQueryInterface STROBJ_bGetAdvanceWidths SafeArrayCreateEx SafeArrayCreateVectorEx "
-   "SafeBaseRegGetKeySecurity SaferIdentifyLevel SaferSetLevelInformation SaslSetContextOption ScriptGetGlyphABCWidth ScriptLayout ScrollBar_Menu SealMessage SendARP "
-   "SendDriverMessage SendNotifyMessageA SendNotifyMessageW SetAclInformation SetBitmapDimensionEx SetCachedSigningLevel SetCalendarInfoA SetCalendarInfoW "
-   "SetConsoleKeyShortcuts SetConsoleLocalEUDC SetContextAttributesA SetContextAttributesW SetCredentialsAttributesA SetCredentialsAttributesW SetDIBColorTable "
-   "SetFirmwareEnvironmentVariableA SetFirmwareEnvironmentVariableW SetFormA SetFormW SetInformationCodeAuthzLevelW SetInternalWindowPos SetLayeredWindowAttributes "
-   "SetMagnificationDesktopMagnification SetMagnificationLensCtxInformation SetPortA SetPortW SetPrinterA SetPrinterW SetProcessInformation SetScrollPos SetServiceBits "
-   "SetSoftwareUpdateAdvertisementState SetSystemTimer SetThreadInformation SetThreadpoolTimer SetThreadpoolTimerEx SetThreadpoolWaitEx SetUserFileEncryptionKeyEx "
-   "SetUserObjectInformationA SetUserObjectInformationW SetViewportExtEx SetWinMetaFileBits SetWindowExtEx SetWindowStationUser SetWindowSubclass SetWindowThemeAttribute "
-   "SetWindowsHookExA SetWindowsHookExW SetupCommitFileQueue SetupCommitFileQueueA SetupCommitFileQueueW SetupDefaultQueueCallback SetupDefaultQueueCallbackA "
-   "SetupDefaultQueueCallbackW SetupDiBuildClassInfoList SetupDiClassGuidsFromNameA SetupDiClassGuidsFromNameW SetupDiClassNameFromGuidA SetupDiClassNameFromGuidW "
-   "SetupDiCreateDeviceInfoListExA SetupDiCreateDeviceInfoListExW SetupDiGetClassDescriptionA SetupDiGetClassDescriptionW SetupDiGetDeviceInterfaceAlias "
-   "SetupDiGetDriverInstallParamsA SetupDiGetDriverInstallParamsW SetupDiGetHwProfileFriendlyNameA SetupDiGetHwProfileFriendlyNameW SetupDiGetHwProfileList "
-   "SetupDiInstallClassA SetupDiInstallClassW SetupDiOpenDeviceInterfaceA SetupDiOpenDeviceInterfaceRegKey SetupDiOpenDeviceInterfaceW SetupDiReportPnPDeviceProblem "
-   "SetupDiSetClassInstallParamsA SetupDiSetClassInstallParamsW SetupDiSetDeviceInterfaceDefault SetupDiSetDriverInstallParamsA SetupDiSetDriverInstallParamsW "
-   "SetupDuplicateDiskSpaceListA SetupDuplicateDiskSpaceListW SetupFindFirstLineA SetupFindFirstLineW SetupGetInfPublishedNameA SetupGetInfPublishedNameW SetupGetInfSections "
-   "SetupGetLineByIndexA SetupGetLineByIndexW SetupIterateCabinetA SetupIterateCabinetW SetupOpenInfFileA SetupOpenInfFileW SetupQueryDrivesInDiskSpaceListA "
-   "SetupQueryDrivesInDiskSpaceListW SetupQueryInfOriginalFileInformationA SetupQueryInfOriginalFileInformationW SetupQueueDeleteSectionA SetupQueueDeleteSectionW "
-   "SetupQueueRenameSectionA SetupQueueRenameSectionW SfmDxOpenSwapChain ShellExec_RunDLL ShellExec_RunDLLA ShellExec_RunDLLW ShowTrustAlertDialog SspiCompareAuthIdentities "
-   "SspiEncodeAuthIdentityAsStrings SspiEncodeStringsAsAuthIdentity SspiPrepareForCredRead StgConvertPropertyToVariant StgCreateDocfile StgCreateDocfileOnILockBytes "
-   "StgOpenAsyncDocfileOnIFillLockBytes StgPropertyLengthAsVariant StgSetTimes StopTraceA StopTraceW StrCatChainW StrFormatByteSize64A StrFormatByteSizeW StrFormatKBSizeA "
-   "StrFormatKBSizeW StrFromTimeIntervalA StrFromTimeIntervalW StrIsIntlEqualA StrIsIntlEqualW StrRetToBufA StrRetToBufW SubmitIoRing "
+   "EnumCalendarInfoA EnumCalendarInfoExA EnumCalendarInfoExW EnumCalendarInfoW EnumDateFormatsExEx EnumDisplaySettingsExA EnumFontsA EnumFontsW EnumJobNamedProperties "
+   "EnumLanguageGroupLocalesA EnumLanguageGroupLocalesW EnumMRUListW EnumMetaFile EnumObjects EnumProcessModules EnumResourceNamesA EnumResourceNamesW EnumSystemLocalesEx "
+   "EnumTimeFormatsEx EnumerateLocalComputerNamesA EnumerateLocalComputerNamesW EudcLoadLinkW EvaluateProximityToPolygon EventRegister ExpandEnvironmentStringsForUserA "
+   "ExpandEnvironmentStringsForUserW ExportSecurityContext ExtractAssociatedIconExA ExtractAssociatedIconExW FaultInIEFeature FindFirstFileNameW "
+   "FindFirstPrinterChangeNotification FindFirstStreamW FindFirstUrlCacheContainerA FindFirstUrlCacheContainerW FindMediaTypeClass FindNextPrinterChangeNotification "
+   "FixBrushOrgEx FlatSB_GetScrollRange FlatSB_SetScrollInfo FlatSB_SetScrollPos FlatSB_SetScrollProp FloodFill FlushTraceA FlushTraceW FormatApplicationUserModelId "
+   "GdiAddGlsRecord GdiConsoleTextOut GdiConvertBitmapV5 GdiDescribePixelFormat GdiGetDevmodeForPage GdiGetSpoolMessage GdipAddPathClosedCurve2 GdipAddPathClosedCurve2I "
+   "GdipAddPathCurve2 GdipAddPathCurve2I GdipBitmapGetPixel GdipBitmapSetPixel GdipCreateAdjustableArrowCap GdipCreateBitmapFromGraphics GdipCreateHatchBrush "
+   "GdipCreateMetafileFromWmf GdipCreatePathGradient GdipCreatePathGradientI GdipCreatePen1 GdipCreatePen2 GdipDrawBeziers GdipDrawBeziersI GdipDrawCachedBitmap "
+   "GdipDrawClosedCurve GdipDrawClosedCurveI GdipDrawCurve GdipDrawCurveI GdipDrawImage GdipDrawImageI GdipDrawImagePoints GdipDrawImagePointsI GdipDrawLines GdipDrawLinesI "
+   "GdipDrawPolygon GdipDrawPolygonI GdipDrawRectangles GdipDrawRectanglesI GdipFillClosedCurve GdipFillClosedCurveI GdipFillPolygon2 GdipFillPolygon2I GdipFillRectangles "
+   "GdipFillRectanglesI GdipGetAllPropertyItems GdipGetEncoderParameterList GdipGetFontCollectionFamilyList GdipGetLineBlend GdipGetLinePresetBlend GdipGetPathGradientBlend "
+   "GdipGetPathGradientPresetBlend GdipGetPathWorldBounds GdipGetPathWorldBoundsI GdipGetPropertyItem GdipGetRegionData GdipGetRegionScans GdipGetRegionScansI "
+   "GdipGetStringFormatTabStops GdipIsEqualRegion GdipIsVisiblePoint GdipIsVisiblePointI GdipPathIterNextMarker GdipPathIterNextSubpathPath GdipSaveImageToFile "
+   "GdipSaveImageToStream GdipScaleLineTransform GdipScaleMatrix GdipScalePathGradientTransform GdipScalePenTransform GdipScaleTextureTransform GdipScaleWorldTransform "
+   "GdipSetImageAttributesGamma GdipSetImageAttributesOutputChannel GdipSetImageAttributesOutputChannelColorProfile GdipSetImageAttributesThreshold "
+   "GdipSetImageAttributesWrapMode GdipSetLineBlend GdipSetLinePresetBlend GdipSetPathGradientBlend GdipSetPathGradientPresetBlend GdipSetPenLineCap197819 "
+   "GdipSetStringFormatTabStops GdipShearMatrix GdipTranslateLineTransform GdipTranslateMatrix GdipTranslatePathGradientTransform GdipTranslatePenTransform "
+   "GdipTranslateTextureTransform GdipTranslateWorldTransform GdipWidenPath GetAppContainerAce GetApplicationRestartSettings GetApplicationRestartSettingsWorker "
+   "GetAsymmetricEncryptionInterface GetAuditedPermissionsFromAclA GetAuditedPermissionsFromAclW GetCalendarDaysInMonth GetCalendarWeekNumber GetCertificate "
+   "GetCertificateByHandle GetCharABCWidthsA GetCharABCWidthsFloatW GetCharABCWidthsW GetCharWidthFloatA GetCharWidthFloatW GetCipherInterface GetConsoleAliasA "
+   "GetConsoleAliasW GetConsoleFontInfo GetCurrentPackageInfo GetDIBColorTable GetDiskInfoA GetDpiForMonitorInternal GetEraNameCountedString GetFileAttributesTransactedA "
+   "GetFileAttributesTransactedW GetFileMUIInfo GetFileVersionInfoA GetFileVersionInfoW GetFirmwareEnvironmentVariableA GetFirmwareEnvironmentVariableW GetFontResourceInfo "
+   "GetFontResourceInfoW GetGeoInfoEx GetHashInterface GetJobNamedPropertyValue GetLayeredWindowAttributes GetLongPathNameTransactedA GetLongPathNameTransactedW "
+   "GetMagnificationLensCtxInformation GetMappedFileNameA GetMappedFileNameW GetMarkOfTheWeb GetMenuBarInfo GetModuleInformation GetNumaNodeProcessorMask2 "
+   "GetOverlappedAccessResults GetOwnerModuleFromTcp6Entry GetOwnerModuleFromTcpEntry GetOwnerModuleFromUdp6Entry GetOwnerModuleFromUdpEntry GetP3PPolicy "
+   "GetPackageApplicationIds GetPackagePath GetPaletteEntries GetPath GetPhysicalMonitors GetPointerFrameInfoHistory GetPointerFramePenInfoHistory "
+   "GetPointerFrameTouchInfoHistory GetPrintOutputInfo GetPrivateProfileSectionA GetPrivateProfileSectionW GetProcessDefaultCpuSetMasks GetProcessDefaultCpuSets "
+   "GetProcessInformation GetProcessMitigationPolicy GetProcessPreferredUILanguages GetRTTAndHopCount GetRawInputDeviceInfoA GetRawInputDeviceInfoW GetScrollRange "
+   "GetSecretAgreementInterface GetServiceDisplayNameA GetServiceDisplayNameW GetServiceKeyNameA GetServiceKeyNameW GetSignatureInterface GetStateFolder "
+   "GetStringConditionFromBinary GetSystemAppDataKey GetSystemPaletteEntries GetSystemPreferredUILanguages GetTapeParameters GetTextExtentPointI GetThemeDocumentationProperty "
+   "GetThemeSysString GetThreadInformation GetThreadPreferredUILanguages GetThreadSelectedCpuSetMasks GetThreadSelectedCpuSets GetTouchInputInfo GetUserPreferredUILanguages "
+   "GetVolumePathNamesForVolumeNameA GetVolumePathNamesForVolumeNameW GetWindowSubclass HT_Get8BPPFormatPalette HashData HeapCreateTagsW HeapExtend HkOleRegisterObject "
+   "HttpAddRequestHeadersA HttpAddRequestHeadersW HttpEndRequestA HttpEndRequestW HttpGetTunnelSocket HttpWebSocketClose HttpWebSocketSend HttpWebSocketShutdown "
+   "IUnknown_QueryService IUnknown_QueryServicePropertyBag I_BrowserQueryOtherDomains I_BrowserSetNetlogonState I_CertFinishSslHandshake I_CertUpdateStore "
+   "I_CryptCreateLruEntry I_CryptFindSmartCardCertInStore I_NetDfsDeleteExitPoint I_NetDfsGetFtServers I_NetDfsSetLocalVolumeState I_NetGetDCList I_NetLogonControl "
+   "I_NetNameValidate I_NetPathType I_NetServerReqChallenge I_NetServerSetServiceBits I_ScSendTSMessage IdentifyCodeAuthzLevelW ImageList_BeginDrag ImageList_CoCreateInstance "
+   "ImageList_ReadEx ImageList_Replace ImageList_SetDragCursorImage ImmConfigureIMEA ImmConfigureIMEW ImmCreateSoftKeyboard ImmEscapeA ImmEscapeW ImmGetCandidateListA "
+   "ImmGetCandidateListW ImmGetCompositionStringA ImmGetGuideLineA ImmGetGuideLineW ImmGetHotKey ImmIsUIMessageA ImmIsUIMessageW ImmNotifyIME ImmRegisterWordA "
+   "ImmRegisterWordW ImmSetHotKey ImmTranslateMessage ImmUnregisterWordA ImmUnregisterWordW ImportSecurityContextA ImportSecurityContextW InitializeContext InstallHinfSection "
+   "InstallHinfSectionA InstallHinfSectionW InternetAlgIdToStringA InternetAlgIdToStringW InternetCanonicalizeUrlA InternetCanonicalizeUrlW InternetConfirmZoneCrossing "
+   "InternetConfirmZoneCrossingA InternetConfirmZoneCrossingW InternetCrackUrlA InternetCrackUrlW InternetCreateUrlA InternetCreateUrlW InternetEnumPerSiteCookieDecisionA "
+   "InternetEnumPerSiteCookieDecisionW InternetGetConnectedStateEx InternetGetConnectedStateExA InternetGetConnectedStateExW InternetGetCookieA InternetGetCookieW "
+   "InternetQueryOptionW InternetReadFileExA InternetReadFileExW InternetSecurityProtocolToStringA InternetSecurityProtocolToStringW InternetSetOptionW "
+   "InternetTimeFromSystemTime InternetTimeFromSystemTimeA InternetTimeFromSystemTimeW InternetWriteFile InternetWriteFileExA InternetWriteFileExW IntlPercentEncodeNormalize "
+   "IntlStrEqWorkerA IntlStrEqWorkerW IsAccelerator IsCalendarLeapMonth IsValidEnhMetaRecordOffExt K32GetMappedFileNameA K32GetMappedFileNameW K32GetModuleInformation "
+   "LBItemFromPt LPSAFEARRAY_Marshal LPSAFEARRAY_Size LPSAFEARRAY_Unmarshal LaunchMSHelp_RunDLLW LoadCurrentPwrScheme LoadIconMetric LoadStringBaseW LookupPrivilegeNameA "
+   "LookupPrivilegeNameW LsaAddAccountRights LsaCreateAccount LsaCreateSecret LsaCreateTrustedDomain LsaEnumerateAccountRights LsaEnumerateAccountsWithUserRight "
+   "LsaInvokeTrustScanner LsaLookupPrivilegeDisplayName LsaOpenAccount LsaOpenPolicy LsaOpenPolicySce LsaOpenSecret LsaOpenTrustedDomain LsaOpenTrustedDomainByName "
+   "LsaQueryCAPs LsaQueryForestTrustInformation2 LsaQueryTrustedDomainInfo LsaQueryTrustedDomainInfoByName LsaSetTrustedDomainInfoByName LsaSetTrustedDomainInformation "
+   "MakeSignature MapResourceToPolicy MenuItemFromPoint MergeLegacyPwrScheme MkParseDisplayName MkParseDisplayNameEx ModerncoreCreateICW MonikerRelativePathTo NetAccessAdd "
+   "NetAccessGetInfo NetAccessGetUserPerms NetAddServiceAccount NetAlertRaiseEx NetConfigGet NetDfsAddStdRoot NetDfsAddStdRootForced NetDfsGetDcAddress "
+   "NetDfsGetFtContainerSecurity NetDfsGetSecurity NetDfsGetStdContainerSecurity NetDfsRemoveFtRoot NetEnumerateServiceAccounts NetFileGetInfo NetGetDisplayInformationIndex "
+   "NetGroupAdd NetGroupGetInfo NetLocalGroupAdd NetLocalGroupGetInfo NetMessageNameGetInfo NetQueryServiceAccount NetReplExportDirAdd NetReplExportDirGetInfo "
+   "NetReplImportDirAdd NetReplImportDirGetInfo NetReplSetInfo NetRequestOfflineDomainJoin NetRplAdapterAdd NetRplBootAdd NetRplConfigAdd NetRplProfileAdd NetRplProfileClone "
+   "NetRplProfileGetInfo NetRplSetInfo NetRplSetSecurity NetRplVendorAdd NetRplWkstaAdd NetRplWkstaGetInfo NetServerSetInfo NetServiceGetInfo NetShareAdd NetShareGetInfo "
+   "NetUnjoinDomain NetUseAdd NetUseGetInfo NetUserAdd NetUserChangePassword NetUserGetInfo NetUserModalsSet NetWkstaSetInfo NetWkstaTransportAdd NetWkstaUserSetInfo "
+   "NetpAllocConfigName NetpAssertFailed NetpGetConfigBool NetpGetConfigDword NetpGetFileSecurity NetpMergeFtinfo NetpNetBiosCall NetpNetBiosSend NetpParmsQueryUserProperty "
+   "NetpParmsQueryUserPropertyWithLength NetpStringToNetBiosName NetpwNameCompare NetpwPathCompare NhGetGuidFromInterfaceName NlsEventDataDescCreate NotifyCompartmentChange "
+   "NotifyNetworkConnectivityHintChange NotifyTeredoPortChange NotifyWinEvent ObjectFromLresult OleCreateDefaultHandler OleCreatePictureIndirect OleCreatePictureIndirectExt "
+   "OleDraw OleLoad OleMetafilePictFromIconAndLabel OpenAs_RunDLL OpenAs_RunDLLA OpenAs_RunDLLW OpenConsoleW OpenConsoleWStub OpenDesktopA OpenPrinter2A OpenPrinter2W "
+   "OpenRegStream OpenThreadDesktop Options_RunDLL Options_RunDLLA Options_RunDLLW PATHOBJ_vEnumStartClipLines PFXExportCertStore PFXExportCertStore2 PackageIdFromFullName "
+   "ParseX509EncodedCertificateForListBoxEntry PathCompactPathExA PathCompactPathExW PathCreateFromUrlA PathCreateFromUrlW PathUnExpandEnvStringsForUserW "
+   "PathYetAnotherMakeUniqueName PerfCollect PerfCreateInstance PerfDecrementULongCounterValue PerfEnumerateCounterSet PerfIncrementULongCounterValue PerfQueryCounterData "
+   "PerfQueryCounterInfo PerfQueryInstance PerfSetCounterRefValue PerfSetULongCounterValue PickIconDlg PifMgr_OpenProperties PlayEnhMetaFileRecord PlayMetaFileRecord PolyDraw "
+   "PolyPolyline PowerCreatePossibleSetting PowerDebugDifPowerPolicies PowerDebugDifSystemPowerPolicies PowerReadProfileAlias PowerReadValueIncrement PowerReadValueMax "
+   "PowerReadValueMin PowerRegisterForEffectivePowerModeNotifications PowerSetUserAwayPrediction PowerSettingRegisterNotification PowerWriteACProfileIndex "
+   "PowerWriteDCProfileIndex PowerWriteValueIncrement PowerWriteValueMax PowerWriteValueMin PrepareDiscForBurnRunDllW PrintersGetCommand_RunDLL PrintersGetCommand_RunDLLA "
+   "PrintersGetCommand_RunDLLW PrivacySetZonePreferenceW ProcessGroupPolicyCompletedEx ProcessIdleTasksW ProcessTrace PssCaptureSnapshot PssQuerySnapshot QISearch "
+   "QueryAssociations QueryFullProcessImageNameA QueryIoRateControlInformationJobObject QueryServiceConfigA QueryServiceConfigW QueryServiceLockStatusA "
+   "QueryServiceLockStatusW QuerySystemGestureStatus QueryTraceA QueryTraceW QueryWin31IniFilesMappedToRegistry QueueUserAPC2 QuirkIsEnabledForPackageWorker "
+   "RIMGetDevicePreparsedData RIMUpdateInputObserverRegistration ReOpenFile ReadPrinter RegConnectRegistryExA RegConnectRegistryExW RegGetKeySecurity RegOpenUserClassesRoot "
+   "RegQueryValueW RegReplaceKeyA RegReplaceKeyW RegSaveKeyExA RegSaveKeyExW RegisterActiveObject RegisterActiveObjectExt RegisterApplicationRecoveryCallback "
+   "RegisterBindStatusCallback RegisterHotKey RegisterIdleTask ReportJobProcessingProgress RestartDialogEx RetrieveUrlCacheEntryFileA RetrieveUrlCacheEntryFileW "
+   "RoGetAgileReference RtlCaptureStackBackTrace RtlUnwind RunAsNewUser_RunDLLW RunOnceUrlCache RxNetAccessAdd RxNetAccessGetInfo RxNetAccessGetUserPerms RxNetUserPasswordSet "
+   "SHBindToParent SHChangeNotification_Lock SHChangeNotifySuspendResume SHCopyKeyA SHCopyKeyW SHCreateFileExtractIconW SHCreateLocalServerRunDll SHCreateShellItem "
+   "SHCreateStreamWrapper SHCreateThread SHEnumKeyExA SHEnumKeyExW SHEnumerateUnreadMailAccountsW SHEvaluateSystemCommandTemplate SHExpandEnvironmentStringsForUserW "
+   "SHFind_InitMenuPopup SHFormatDateTimeA SHFormatDateTimeW SHFormatDrive SHGetAttributesFromDataObject SHGetDiskFreeSpaceA SHGetDiskFreeSpaceExA SHGetDiskFreeSpaceExW "
+   "SHGetItemFromDataObject SHGetKnownFolderIDList SHGetLocalizedName SHGetPathFromIDListEx SHGetPropertyStoreFromIDList SHGetShellKeyEx SHHelpShortcuts_RunDLL "
+   "SHHelpShortcuts_RunDLLA SHHelpShortcuts_RunDLLW SHInvokeCommand SHLoadIndirectString SHObjectProperties SHOpenFolderAndSelectItems SHOpenRegStream2A SHOpenRegStream2W "
+   "SHOpenRegStreamA SHOpenRegStreamW SHPathPrepareForWriteA SHPathPrepareForWriteW SHRegGetBoolUSValueA SHRegGetBoolUSValueW SHReplaceFromPropSheetExtArray "
+   "SHSetDefaultProperties SHSetFolderPathA SHSetFolderPathW SHSetIniStringW SHSetKnownFolderPath SHSetWindowBits SHUnicodeToAnsiCP SHUpdateImageA SHUpdateImageW "
+   "SHWeakQueryInterface STROBJ_bGetAdvanceWidths SafeArrayCreateEx SafeArrayCreateVectorEx SafeBaseRegGetKeySecurity SaferIdentifyLevel SaferSetLevelInformation "
+   "SaslSetContextOption ScriptGetGlyphABCWidth ScriptLayout ScrollBar_Menu SealMessage SendARP SendDriverMessage SendNotifyMessageA SendNotifyMessageW SetAclInformation "
+   "SetBitmapDimensionEx SetCachedSigningLevel SetCalendarInfoA SetCalendarInfoW SetConsoleKeyShortcuts SetConsoleLocalEUDC SetContextAttributesA SetContextAttributesW "
+   "SetCredentialsAttributesA SetCredentialsAttributesW SetDIBColorTable SetFirmwareEnvironmentVariableA SetFirmwareEnvironmentVariableW SetFormA SetFormW "
+   "SetInformationCodeAuthzLevelW SetInternalWindowPos SetMagnificationDesktopMagnification SetMagnificationLensCtxInformation SetPortA SetPortW SetPrinterA SetPrinterW "
+   "SetProcessInformation SetScrollPos SetServiceBits SetSoftwareUpdateAdvertisementState SetSystemTimer SetThreadInformation SetThreadpoolTimer SetThreadpoolTimerEx "
+   "SetThreadpoolWaitEx SetUserFileEncryptionKeyEx SetUserObjectInformationA SetUserObjectInformationW SetViewportExtEx SetWinMetaFileBits SetWindowExtEx SetWindowStationUser "
+   "SetWindowSubclass SetWindowThemeAttribute SetWindowsHookExA SetWindowsHookExW SetupCommitFileQueue SetupCommitFileQueueA SetupCommitFileQueueW SetupDefaultQueueCallback "
+   "SetupDefaultQueueCallbackA SetupDefaultQueueCallbackW SetupDiBuildClassInfoList SetupDiClassGuidsFromNameA SetupDiClassGuidsFromNameW SetupDiClassNameFromGuidA "
+   "SetupDiClassNameFromGuidW SetupDiCreateDeviceInfoListExA SetupDiCreateDeviceInfoListExW SetupDiGetClassDescriptionA SetupDiGetClassDescriptionW "
+   "SetupDiGetDeviceInterfaceAlias SetupDiGetDriverInstallParamsA SetupDiGetDriverInstallParamsW SetupDiGetHwProfileFriendlyNameA SetupDiGetHwProfileFriendlyNameW "
+   "SetupDiGetHwProfileList SetupDiInstallClassA SetupDiInstallClassW SetupDiOpenDeviceInterfaceA SetupDiOpenDeviceInterfaceRegKey SetupDiOpenDeviceInterfaceW "
+   "SetupDiReportPnPDeviceProblem SetupDiSetClassInstallParamsA SetupDiSetClassInstallParamsW SetupDiSetDeviceInterfaceDefault SetupDiSetDriverInstallParamsA "
+   "SetupDiSetDriverInstallParamsW SetupDuplicateDiskSpaceListA SetupDuplicateDiskSpaceListW SetupFindFirstLineA SetupFindFirstLineW SetupGetInfPublishedNameA "
+   "SetupGetInfPublishedNameW SetupGetInfSections SetupGetLineByIndexA SetupGetLineByIndexW SetupIterateCabinetA SetupIterateCabinetW SetupOpenInfFileA SetupOpenInfFileW "
+   "SetupQueryDrivesInDiskSpaceListA SetupQueryDrivesInDiskSpaceListW SetupQueryInfOriginalFileInformationA SetupQueryInfOriginalFileInformationW SetupQueueDeleteSectionA "
+   "SetupQueueDeleteSectionW SetupQueueRenameSectionA SetupQueueRenameSectionW SfmDxOpenSwapChain ShellExec_RunDLL ShellExec_RunDLLA ShellExec_RunDLLW ShowTrustAlertDialog "
+   "SspiCompareAuthIdentities SspiEncodeAuthIdentityAsStrings SspiEncodeStringsAsAuthIdentity SspiPrepareForCredRead StgConvertPropertyToVariant StgCreateDocfile "
+   "StgCreateDocfileOnILockBytes StgOpenAsyncDocfileOnIFillLockBytes StgPropertyLengthAsVariant StgSetTimes StopTraceA StopTraceW StrCatChainW StrFormatByteSize64A "
+   "StrFormatByteSizeW StrFormatKBSizeA StrFormatKBSizeW StrFromTimeIntervalA StrFromTimeIntervalW StrIsIntlEqualA StrIsIntlEqualW StrRetToBufA StrRetToBufW SubmitIoRing "
    "SynchronizeWindows31FilesAndWindowsNTRegistry TaskDialogIndirect TermsrvGetPreSetValue URLOpenPullStreamA URLOpenPullStreamW URLOpenStreamA URLOpenStreamW UnpackDDElParam "
    "UnsealMessage UpdateICMRegKeyA UpdateICMRegKeyW UpdatePanningFeedback UpdateTraceA UpdateTraceW UrlApplySchemeA UrlApplySchemeW UrlCacheRetrieveEntryFile "
    "UrlCacheUpdateEntryExtraData UrlCanonicalizeA UrlCanonicalizeW UrlCreateFromPathA UrlCreateFromPathW UrlEscapeA UrlEscapeW UrlMkSetSessionOption UrlUnescapeA UrlUnescapeW "
@@ -1495,11 +1534,11 @@ static const struct { u8 n; const char *names; } wow_pops[]={      /* functions 
    "HeapQueryTagW HeapUsage HttpCheckDavCompliance HttpCheckDavComplianceA HttpCheckDavComplianceW HttpQueryInfoW HttpSendRequestA HttpSendRequestExA HttpSendRequestExW "
    "HttpSendRequestW HttpWebSocketQueryCloseStatus HttpWebSocketReceive IShellFolder_GetDisplayNameOf I_CryptAddSmartCardCertToStore I_CryptRegisterSmartCardStore "
    "I_NetLogonControl2 I_NetNameCompare I_NetPathCompare I_PFXImportCertStoreEx I_ScSetServiceBitsA I_ScSetServiceBitsW IdnToAscii IdnToNameprepUnicode IdnToUnicode "
-   "ImageList_Copy ImageList_Create ImmCallImeConsoleIME ImmProcessKey InitializeEnclave InitializePointerDeviceInjection InitiateShutdownA InitiateShutdownW "
-   "InitiateSystemShutdownA InitiateSystemShutdownW InputSpaceRegionFromPoint InstallPrinterDriverFromPackageA InstallPrinterDriverFromPackageW InternetCombineUrlA "
-   "InternetCombineUrlW InternetDial InternetDialA InternetDialW InternetErrorDlg InternetGetCookieEx2 InternetSetCookieEx2 InternetSetCookieExA InternetSetCookieExW "
-   "InternetSetFilePointer InternetSetOptionExA InternetSetOptionExW IsCalendarLeapDay IsNLSDefinedString K32EnumProcessModulesEx LoadIconWithScaleDown LoadRegTypeLib "
-   "LoadStringBaseExW LookupPrivilegeDisplayNameA LookupPrivilegeDisplayNameW LpkUseGDIWidthCache LsaCreateTrustedDomainEx LsaEnumerateAccounts LsaEnumeratePrivileges "
+   "ImageList_Copy ImmCallImeConsoleIME ImmProcessKey InitializeEnclave InitializePointerDeviceInjection InitiateShutdownA InitiateShutdownW InitiateSystemShutdownA "
+   "InitiateSystemShutdownW InputSpaceRegionFromPoint InstallPrinterDriverFromPackageA InstallPrinterDriverFromPackageW InternetCombineUrlA InternetCombineUrlW InternetDial "
+   "InternetDialA InternetDialW InternetErrorDlg InternetGetCookieEx2 InternetSetCookieEx2 InternetSetCookieExA InternetSetCookieExW InternetSetFilePointer "
+   "InternetSetOptionExA InternetSetOptionExW IsCalendarLeapDay IsNLSDefinedString K32EnumProcessModulesEx LoadIconWithScaleDown LoadRegTypeLib LoadStringBaseExW "
+   "LookupPrivilegeDisplayNameA LookupPrivilegeDisplayNameW LpkUseGDIWidthCache LsaCreateTrustedDomainEx LsaEnumerateAccounts LsaEnumeratePrivileges "
    "LsaEnumerateTrustedDomains LsaEnumerateTrustedDomainsEx LsaLookupNames LsaLookupSids LsaQuerySecret LsaRemoveAccountRights LsaSetForestTrustInformation MBToWCSExt "
    "MapPointsByVisualIdentifier MapViewOfFileFromApp MenuWindowProcA MenuWindowProcW MessageBoxExA MessageBoxExW NetAccessSetInfo NetAddAlternateComputerName NetAuditWrite "
    "NetDfsAdd NetDfsAddFtRoot NetDfsAddRootTarget NetDfsGetClientInfo NetDfsGetInfo NetDfsRemoveFtRootForced NetDfsSetClientInfo NetDfsSetInfo NetEnumerateComputerNames "

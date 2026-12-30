@@ -76,9 +76,11 @@ static u16 *WINAPI x_CharLowerW(u16 *s){ if((u64)s<0x10000) return (u16*)(u64)lo
 static char *WINAPI x_CharNextA(char *s){ return *s? s+1 : s; }
 static u16 *WINAPI x_CharNextW(u16 *s){ return *s? s+1 : s; }
 static BOOL WINAPI x_IsCharAlphaA(char c){ return (c>='a'&&c<='z')||(c>='A'&&c<='Z'); }
-static int WINAPI x_wsprintfA(char *b, const char *f, ...){ margs ap; __builtin_ms_va_start(ap,f); int r=kvsnprintf(b,1024,f,ap); __builtin_ms_va_end(ap); return r; }
-static int WINAPI x_wvsprintfA(char *b, const char *f, margs ap){ return kvsnprintf(b,1024,f,ap); }
-static int WINAPI x_wsprintfW(u16 *b, const u16 *f, ...){ char fa[256],t[1024]; w2a(f,fa,256); margs ap; __builtin_ms_va_start(ap,f); int r=kvsnprintf(t,1024,fa,ap); __builtin_ms_va_end(ap); a2w(t,b,1024); return r; }
+int ucrt_wsprintf(int wide, void *buf, const void *fmt, void *ap);                       /* ucrt.c */
+static int WINAPI x_wsprintfA(char *b, const char *f, ...){ margs ap; __builtin_ms_va_start(ap,f); int r=ucrt_wsprintf(0,b,f,(void*)ap); __builtin_ms_va_end(ap); return r; }
+static int WINAPI x_wvsprintfA(char *b, const char *f, margs ap){ return ucrt_wsprintf(0,b,f,(void*)ap); }
+static int WINAPI x_wsprintfW(u16 *b, const u16 *f, ...){ margs ap; __builtin_ms_va_start(ap,f); int r=ucrt_wsprintf(1,b,f,(void*)ap); __builtin_ms_va_end(ap); return r; }
+static int WINAPI x_wvsprintfW(u16 *b, const u16 *f, margs ap){ return ucrt_wsprintf(1,b,f,(void*)ap); }
 
 /* ---- paths, files (wide forms forward to the ANSI implementations) ---- */
 typedef DWORD (WINAPI *f_gmfn)(HANDLE,char*,DWORD);
@@ -106,8 +108,8 @@ static DWORD WINAPI x_GetTempPathA(DWORD n, char *b){ const char *s="C:\\Temp\\"
 static DWORD WINAPI x_GetTempPathW(DWORD n, u16 *b){ if(n<10) return 10; ensure_temp(); a2w("C:\\Temp\\",b,(int)n); return 8; }
 static DWORD WINAPI x_GetWindowsDirectoryA(char *b, DWORD n){ if(n<11) return 11; strcpy_(b,"C:\\Willows"); return 10; }
 static DWORD WINAPI x_GetWindowsDirectoryW(u16 *b, DWORD n){ if(n<11) return 11; a2w("C:\\Willows",b,(int)n); return 10; }
-static DWORD WINAPI x_GetSystemDirectoryA(char *b, DWORD n){ if(n<18) return 18; strcpy_(b,"C:\\Willows\\System32"); return 18; }
-static DWORD WINAPI x_GetSystemDirectoryW(u16 *b, DWORD n){ if(n<19) return 19; a2w("C:\\Willows\\System32",b,(int)n); return 18; }
+static DWORD WINAPI x_GetSystemDirectoryA(char *b, DWORD n){ if(n<20) return 20; strcpy_(b,"C:\\Willows\\System32"); return 19; }          /* (programs append at the length they get: NSIS) */
+static DWORD WINAPI x_GetSystemDirectoryW(u16 *b, DWORD n){ if(n<20) return 20; a2w("C:\\Willows\\System32",b,(int)n); return 19; }
 /* C: and the USB drives (vol.c). drive_of: which one a path is on, 'C' or the letter of a USB drive (that may not be there); 0: the current folder's */
 static DWORD WINAPI x_GetLogicalDrives(void){ DWORD m=1<<2; for(int l='D';l<='Z';l++) if(vol_drive(l)) m|=1u<<(l-'A'); return m; }
 static int drive_of(const char *p){ char c[FS_PATH]; fs_canon(p? p : "",c,sizeof c); return c[0] && c[1]==':'? c[0] : 'C'; }
@@ -161,8 +163,14 @@ void env_inherit(int child, int parent, const void *block, int wide){
    Networking stays in the main process (MOZ_DISABLE_SOCKET_PROCESS: one process less, and its poll loop busy-waits here). The GPU
    process keeps its sandbox, so its launch fails at once and Firefox composites in the main process: its own GPU process stalls
    during start-up on Willows (not solved yet), and in-process compositing also saves a whole process's memory. */
+/* SSPI (Windows' own sign-in: NTLM, Kerberos, Schannel): a table whose functions all fail. curl, inside git, only starts when it gets one; it brings its own TLS */
+static i32 WINAPI sspi_none(void){ return (i32)0x80090302; }                                          /* SEC_E_UNSUPPORTED_FUNCTION */
+static void *WINAPI x_InitSecurityInterfaceA(void){
+  static u64 t[31]; if(!t[0]){ for(int i=1;i<31;i++) t[i]=(u64)gate_for(sspi_none,0); t[0]=1; } return t; }      /* dwVersion, then the functions */
+static void *WINAPI x_InitSecurityInterfaceW(void){ return x_InitSecurityInterfaceA(); }
 /* what every program finds in its environment (the folders are those of SHGetFolderPath, win32y.c) */
-static const char *const sys_env[][2]={ {"TEMP","C:\\Temp"},{"TMP","C:\\Temp"},{"SystemRoot","C:\\Willows"},{"windir","C:\\Willows"},{"SystemDrive","C:"},{"PATH","C:\\Willows\\System32"},
+static const char *const sys_env[][2]={ {"TEMP","C:\\Temp"},{"TMP","C:\\Temp"},{"SystemRoot","C:\\Willows"},{"windir","C:\\Willows"},{"SystemDrive","C:"},{"PATH","C:\\Willows\\System32"},{"COMSPEC","C:\\Willows\\System32\\cmd.exe"},
+  {"GIT_PAGER","cat"},      /* git pipes its output through less.exe, an MSYS2 program (a whole Unix layer), which does not run here; "cat" means none */
   {"USERPROFILE","C:\\"},{"HOMEDRIVE","C:"},{"HOMEPATH","\\"},{"USERNAME","user"},{"APPDATA","C:\\AppData\\Roaming"},{"LOCALAPPDATA","C:\\AppData\\Local"},{"ProgramData","C:\\ProgramData"},{"OS","Windows_NT"} };
 static const char *sys_default_env(const char *k){
   static const char *const off[]={"MOZ_DISABLE_CONTENT_SANDBOX","MOZ_DISABLE_RDD_SANDBOX","MOZ_DISABLE_UTILITY_SANDBOX",
@@ -170,11 +178,12 @@ static const char *sys_default_env(const char *k){
   for(unsigned j=0;j<sizeof off/sizeof *off;j++) if(!stricmp(k,off[j])) return "1";
   for(unsigned j=0;j<sizeof sys_env/sizeof *sys_env;j++) if(!stricmp(k,sys_env[j][0])) return sys_env[j][1]; return 0;
 }
+const char *env_get(const char *k){ int i=env_find(k); return i>=0? envv[i] : sys_default_env(k); }
 static DWORD WINAPI x_GetEnvironmentVariableA(const char *k, char *b, DWORD n){
   int i=env_find(k); const char *v= i>=0? envv[i] : sys_default_env(k);
   if(!v){ last_error=203; return 0; } DWORD l=(DWORD)strlen(v); if(l+1>n) return l+1; memcpy(b,v,l+1); return l;
 }
-static DWORD WINAPI x_GetEnvironmentVariableW(const u16 *k, u16 *b, DWORD n){ char kk[64],t[400]; w2a(k,kk,64); DWORD r=x_GetEnvironmentVariableA(kk,t,400); if(!r||r+1>n) return r; a2w(t,b,(int)n); return r; }
+static DWORD WINAPI x_GetEnvironmentVariableW(const u16 *k, u16 *b, DWORD n){ char kk[64],t[400]; w2a(k,kk,64); DWORD r=x_GetEnvironmentVariableA(kk,t,400); if(!r) return 0; if(r+1>n) return r+1; a2w(t,b,(int)n); return r; }      /* (too small: the room it takes with its end, git-cmd.exe allocates just that) */
 static BOOL WINAPI x_SetEnvironmentVariableA(const char *k, const char *v){
   if(!k || !*k || strchr_(k,'=')){ last_error=87; return 0; }
   if(!v){ int i=env_find(k); if(i>=0) envk[i][0]=0; return 1; }
@@ -591,10 +600,22 @@ static BOOL WINAPI x_GetVolumeInformationW(const u16 *r, u16 *vn, DWORD vl, DWOR
 static DWORD WINAPI x_GetLogicalDriveStringsA(DWORD n, char *b){
   DWORD m=x_GetLogicalDrives(), k=0; for(DWORD i=m;i;i&=i-1) k+=4; if(n<k+1) return k+1;
   for(int i=0;i<26;i++) if(m>>i&1){ *b++=(char)('A'+i); *b++=':'; *b++='\\'; *b++=0; } *b=0; return k; }
+static DWORD WINAPI x_GetLogicalDriveStringsW(DWORD n, u16 *b){ char t[26*4+1]; DWORD k=x_GetLogicalDriveStringsA(sizeof t,t); if(n<k+1) return k+1; for(DWORD i=0;i<=k;i++) b[i]=(u8)t[i]; return k; }
 static BOOL WINAPI x_GetVolumePathNameA(const char *p, char *b, DWORD n){ if(n<4) return 0; strcpy_(b,"C:\\"); b[0]=(char)drive_of(p); return 1; }
 static BOOL WINAPI x_GetVolumePathNameW(const u16 *p, u16 *b, DWORD n){ if(n<4) return 0; a2w("C:\\",b,(int)n); b[0]=(u16)drive_ofw(p); return 1; }
 static BOOL WINAPI x_RemoveDirectoryW(const u16 *p){ char t[520]; w2a(p,t,520); BOOL (WINAPI *f)(const char*)=K32("RemoveDirectoryA"); return f? f(t) : 0; }
-static DWORD WINAPI x_GetTempFileNameW(const u16 *dir, const u16 *pre, u32 u, u16 *out){ static u32 seq=1; char d[260],p[4],t[300]; w2a(dir,d,260); w2a(pre,p,4); int l=(int)strlen(d); if(l>246){ last_error=111; return 0; } if(l&&d[l-1]=='\\') d[--l]=0; char *q=t; for(const char *z=d;*z;) *q++=*z++; *q++='\\'; for(const char *z=p;*z;) *q++=*z++; DWORD v=u? u : seq++; const char *hx="0123456789ABCDEF"; for(int i=12;i>=0;i-=4) *q++=hx[(v>>i)&15]; *q++='.'; *q++='t'; *q++='m'; *q++='p'; *q=0; a2w(t,out,260); return v; }
+/* Without a number from the program, the first name that is free, and its empty file is made at once: NSIS installers take a missing one for a failure */
+static DWORD WINAPI x_GetTempFileNameA(const char *dir, const char *pre, u32 u, char *out){
+  static u32 seq=1; int l=(int)strlen(dir); if(l>246){ last_error=111; return 0; } if(l && (dir[l-1]=='\\' || dir[l-1]=='/')) l--;
+  char d[260]; memcpy(d,dir,(u64)l); d[l]=0; if(l && !fs_isdir(d)){ last_error=267; return 0; }                    /* ERROR_DIRECTORY */
+  for(int tries=0;tries<65535;tries++){ DWORD v= u&0xFFFF; if(!v){ v=seq++&0xFFFF; if(!v) continue; }
+    char t[300]; ksnprintf(t,sizeof t,"%s\\%.3s%X.tmp",d,pre? pre : "",v);
+    if(!(u&0xFFFF)){ if(fs_find(t) || fs_isdir(t)) continue; if(!fs_create(t)){ last_error=5; return 0; } }
+    strcpy_(out,t); return v; }
+  last_error=80; return 0;                                                                                       /* ERROR_FILE_EXISTS */
+}
+static DWORD WINAPI x_GetTempFileNameW(const u16 *dir, const u16 *pre, u32 u, u16 *out){ char d[520],p[16]="",t[300]; w2a(dir,d,520); if(pre) w2a(pre,p,16);
+  DWORD v=x_GetTempFileNameA(d,p,u,t); if(v) a2w(t,out,260); return v; }
 /* condition variables: cooperative scheduling, so a sleep is a yield */
 static BOOL WINAPI x_SetDefaultDllDirectories(DWORD f){ (void)f; return 1; }
 static u64 WINAPI x_SetThreadAffinityMask(HANDLE h, u64 m){ (void)h;(void)m; return (1ull<<ncpu)-1; }      /* the mask before: every core (threads are not tied to cores) */
@@ -604,7 +625,6 @@ static BOOL WINAPI x_GetProductInfo(DWORD a, DWORD b, DWORD c, DWORD d, DWORD *o
 static BOOL WINAPI x_AttachConsole(DWORD p){ (void)p; return 0; }
 static BOOL WINAPI x_FreeConsole(void){ return 1; }
 static HANDLE WINAPI x_GetConsoleWindow(void){ return 0; }
-static BOOL WINAPI x_SetStdHandle(DWORD n, HANDLE h){ (void)n;(void)h; return 1; }
 static BOOL WINAPI x_SystemTimeToTzSpecificLocalTime(const void *tz, const struct systime *u, struct systime *l){ (void)tz; *l=*u; return 1; }
 static BOOL WINAPI x_HeapQueryInformation(HANDLE h, u32 c, void *i, u64 l, u64 *r){ (void)h;(void)c; if(r) *r=4; if(l>=4&&i){ *(u32*)i=0; return 1; } return 0; }
 static void WINAPI x_RtlInitUnicodeString(u16 *us, const u16 *s){ u16 l=(u16)(wlen(s)*2); us[0]=l; us[1]=(u16)(l+2); *(const u16 **)(us+4)=s; }
@@ -672,7 +692,7 @@ static BOOL WINAPI x_GetFileNameW(void *c){ (void)c; return 0; }
 static HANDLE WINAPI x_imm0(void){ return 0; }
 
 const struct export x_exports[] = {
-  XD("secur32",GetUserNameExW), XD("secur32",LsaGetUserName), XD("advapi32",LsaGetUserName), XD("advapi32",LsaFreeMemory), XD("secur32",LsaFreeMemory), X(GetComputerNameExW), X(AreFileApisANSI), X(WillowsReadOutput), X(WillowsProcessRunning), X(Beep), X(SetHandleInformation), X(IsDBCSLeadByteEx), X(LocalFileTimeToFileTime), X(GlobalMemoryStatus), X(ReadConsoleW),  X(FindFirstFileW), X(FindNextFileW), X(FindFirstFileExW), X(GetDateFormatW), X(GetTimeFormatW),
+  XD("secur32",InitSecurityInterfaceA), XD("secur32",InitSecurityInterfaceW), XD("secur32",GetUserNameExW), XD("secur32",LsaGetUserName), XD("advapi32",LsaGetUserName), XD("advapi32",LsaFreeMemory), XD("secur32",LsaFreeMemory), X(GetComputerNameExW), X(AreFileApisANSI), X(WillowsReadOutput), X(WillowsProcessRunning), X(Beep), X(SetHandleInformation), X(IsDBCSLeadByteEx), X(LocalFileTimeToFileTime), X(GlobalMemoryStatus), X(ReadConsoleW),  X(FindFirstFileW), X(FindNextFileW), X(FindFirstFileExW), X(GetDateFormatW), X(GetTimeFormatW),
   {"kernel32","GetCommState",x_fail0}, {"kernel32","SetCommState",x_fail0}, {"kernel32","SetCommBreak",x_fail0}, {"kernel32","ClearCommBreak",x_fail0}, {"kernel32","SetCommTimeouts",x_fail0},
 {"ole32","CoCreateInstance",x_CoCreateInstance},
   XD("advapi32",AllocateAndInitializeSid), XD("advapi32",EqualSid), XD("advapi32",GetLengthSid), XD("advapi32",CopySid), XD("advapi32",InitializeSecurityDescriptor), XD("advapi32",SetSecurityDescriptorDacl), XD("advapi32",SetSecurityDescriptorOwner),
@@ -683,16 +703,15 @@ const struct export x_exports[] = {
   X(EnumSystemLocalesW), X(EnumUILanguagesW), X(LCMapStringEx), X(LCIDToLocaleName), X(MulDiv), X(SetFileAttributesA), X(SetFileAttributesW), X(SetFileTime), X(GetFileTime),
   X(MoveFileW), X(MoveFileExW), X(ReplaceFileW), X(CopyFileW), X(CopyFileExA), X(CopyFileExW), X(MoveFileWithProgressA), X(MoveFileWithProgressW),
   X(GetLongPathNameA), X(GetLongPathNameW), X(RegisterWaitForSingleObject), X(UnregisterWait), X(UnregisterWaitEx),
-  {"ntdll","NtReadFile",x_NtReadFile}, {"ntdll","NtWriteFile",x_NtWriteFile}, X(GetFileAttributesExW), X(GetFileAttributesExA), X(GetFileInformationByHandle), X(GetVolumeInformationW), X(GetLogicalDriveStringsA), X(GetVolumePathNameA), X(GetVolumePathNameW), X(RemoveDirectoryW),X(GetTempFileNameW),
-    X(SetDefaultDllDirectories), X(SetThreadAffinityMask), X(GetProcessAffinityMask), X(VerifyVersionInfoA), X(GetProductInfo), X(AttachConsole), X(FreeConsole), X(GetConsoleWindow), X(SetStdHandle),
-  X(SystemTimeToTzSpecificLocalTime), X(HeapQueryInformation), XD("ntdll",RtlInitUnicodeString), XD("ntdll",RtlNtStatusToDosError),
+  {"ntdll","NtReadFile",x_NtReadFile}, {"ntdll","NtWriteFile",x_NtWriteFile}, X(GetFileAttributesExW), X(GetFileAttributesExA), X(GetFileInformationByHandle), X(GetVolumeInformationW), X(GetLogicalDriveStringsA), X(GetLogicalDriveStringsW), X(GetVolumePathNameA), X(GetVolumePathNameW), X(RemoveDirectoryW), X(GetTempFileNameW), X(GetTempFileNameA),
+    X(SetDefaultDllDirectories), X(SetThreadAffinityMask), X(GetProcessAffinityMask), X(VerifyVersionInfoA), X(GetProductInfo), X(AttachConsole), X(FreeConsole), X(GetConsoleWindow),  X(SystemTimeToTzSpecificLocalTime), X(HeapQueryInformation), XD("ntdll",RtlInitUnicodeString), XD("ntdll",RtlNtStatusToDosError),
   XD("user32",GetDesktopWindow), XD("user32",GetSysColor), XD("user32",MessageBeep), XD("user32",CharUpperBuffW), XD("user32",IsWindowVisible), XD("user32",EnableWindow), XD("user32",IsWindowEnabled),
   XD("user32",SetProcessDefaultLayout), XD("user32",ChangeWindowMessageFilterEx), XD("user32",InflateRect), XD("user32",OffsetRect), XD("user32",CopyRect), XD("user32",IntersectRect),
   X(IsValidCodePage), X(GetOEMCP), X(GetConsoleCP), X(SetConsoleCP), X(GetCPInfo), X(GetUserDefaultLCID), X(GetUserDefaultLangID), X(GetThreadLocale), X(IsValidLocale),
   X(GetUserDefaultLocaleName), X(GetLocaleInfoA), X(GetLocaleInfoW), X(GetStringTypeW), X(GetStringTypeA), X(LCMapStringW), X(LCMapStringA), X(CompareStringW), X(CompareStringA), X(CompareStringEx), X(CompareStringOrdinal),
   X(lstrlenW), X(lstrcpyW), X(lstrcpynW), X(lstrcpynA), X(lstrcatA), X(lstrcatW), X(lstrcmpiA), X(lstrcmpW), X(lstrcmpiW),
   XD("user32",CharUpperA), XD("user32",CharLowerA), XD("user32",CharUpperW), XD("user32",CharLowerW), XD("user32",CharNextA), XD("user32",CharNextW), XD("user32",IsCharAlphaA),
-  XD("user32",wsprintfA), XD("user32",wvsprintfA), XD("user32",wsprintfW),
+  XD("user32",wsprintfA), XD("user32",wvsprintfA), XD("user32",wsprintfW), XD("user32",wvsprintfW),
   X(GetModuleFileNameW), X(GetCurrentDirectoryW), X(SetCurrentDirectoryW), X(DeleteFileW), X(GetFileAttributesW), X(CreateDirectoryW), X(CreateFileW), X(GetFullPathNameW),
   X(GetTempPathA), X(GetTempPathW), X(GetWindowsDirectoryA), X(GetWindowsDirectoryW), X(GetSystemDirectoryA), X(GetSystemDirectoryW),
   X(GetLogicalDrives), X(GetDriveTypeA), X(GetDriveTypeW), X(GetDiskFreeSpaceExA), X(GetVolumeInformationA), X(FlushFileBuffers), X(SetEndOfFile),  X(GetEnvironmentVariableA), X(GetEnvironmentVariableW), X(GetEnvironmentStringsA), X(GetEnvironmentStringsW), {"kernel32","GetEnvironmentStrings",x_GetEnvironmentStringsA},

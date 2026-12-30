@@ -13,9 +13,9 @@ static void fill_rec(u8 *r, int vk, int ch, int down, int st, int wide){
 }
 /* Only the input handle has input events: on an output handle (stdout 7, stderr 11 in win32.c) this fails, as on Windows. Python
    tells console input from output this way, and took stdout for input ("Cannot open console input buffer for writing"). */
-static int WINAPI c_GetNumberOfConsoleInputEvents(HANDLE h, DWORD *n){ if(h==7 || h==11){ win32_set_last_error(6); return 0; } cur->con_in=1; if(n) *n=(DWORD)ci_count(); return 1; }
+static int WINAPI c_GetNumberOfConsoleInputEvents(HANDLE h, DWORD *n){ if(h==7 || h==11 || h==H_CONOUT){ win32_set_last_error(6); return 0; } con_reads(); if(n) *n=(DWORD)ci_count(); return 1; }
 static int read_events(u8 *rec, DWORD len, DWORD *got, int remove, int wide, int block){
-  cur->con_in=1; if(got) *got=0; if(!len) return 1;
+  con_reads(); if(got) *got=0; if(!len) return 1;
   if(block) while(ci_count()==0) idle_wait();
   DWORD k=0; int vk,ch,down,st;
   while(k<len && ci_pop(&vk,&ch,&down,&st,remove)){ fill_rec(rec+k*20,vk,ch,down,st,wide); k++; if(!remove) break; }   /* peek returns the first event only */
@@ -25,7 +25,7 @@ static int WINAPI c_ReadConsoleInputA(HANDLE h, u8 *rec, DWORD len, DWORD *got){
 static int WINAPI c_ReadConsoleInputW(HANDLE h, u8 *rec, DWORD len, DWORD *got){ (void)h; return read_events(rec,len,got,1,1,1); }
 static int WINAPI c_PeekConsoleInputA(HANDLE h, u8 *rec, DWORD len, DWORD *got){ (void)h; return read_events(rec,len,got,0,0,0); }
 static int WINAPI c_PeekConsoleInputW(HANDLE h, u8 *rec, DWORD len, DWORD *got){ (void)h; return read_events(rec,len,got,0,1,0); }
-static int WINAPI c_FlushConsoleInputBuffer(HANDLE h){ (void)h; cur->con_in=1; ci_flush(); kb_flush(); return 1; }
+static int WINAPI c_FlushConsoleInputBuffer(HANDLE h){ (void)h; con_reads(); ci_flush(); kb_flush(); return 1; }
 
 /* output control */
 static int WINAPI c_SetConsoleCursorPosition(HANDLE h, u32 coord){ (void)h; emit("\x1b["); emit_num((int)(coord>>16)+1); kputc(';'); emit_num((int)(coord&0xFFFF)+1); kputc('H'); return 1; }

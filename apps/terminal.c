@@ -650,8 +650,9 @@ static int tokenize(char *s, char **argv, int max){
   int n = 0;
   while(*s && n < max - 1){
     while(*s == ' ') s++; if(!*s) break;
-    if(*s == '"'){ argv[n++] = ++s; while(*s && *s != '"') s++; if(*s) *s++ = 0; }
-    else { argv[n++] = s; while(*s && *s != ' ') s++; if(*s) *s++ = 0; }
+    char *w = argv[n++] = s; int q = 0;                               /* quotes can stand inside a word too: --format="%h %s" */
+    while(*s && (q || *s != ' ')){ if(*s == '"') q = !q; else *w++ = *s; s++; }
+    if(*s) s++; *w = 0;
   }
   argv[n] = 0; return n;
 }
@@ -703,9 +704,19 @@ static void watch_output(unsigned pid){
 /* Not a built-in command: treat it as a program. Looks in the typed path, then Downloads, Documents and Desktop, with and without ".exe". */
 static int launch_bad_format;                                  /* set when a matching file exists but is not a runnable 64-bit Windows program */
 IMP(kernel32, BOOL, PeekNamedPipe, (HANDLE, void*, DWORD, DWORD*, DWORD*, DWORD*))
+IMP(kernel32, BOOL, GetExitCodeProcess, (HANDLE, DWORD*))
+IMP(kernel32, const char*, GetCommandLineA, (void))
+static int last_exit;                                          /* what the last program returned: the answer of `terminal --cmd` */
+/* a word for a program's command line: in quotes again if it has spaces (git commit -m "two words") */
+static int add_arg(char *out, int max, const char *a){
+  int sp = !*a, n = 0; for(const char *c = a; *c; c++) if(*c == ' ' || *c == '\t') sp = 1;
+  if(!sp) return snprintf(out, max, "%s", a);
+  if(max < 4) return 0; out[n++] = '"'; int bs = 0; for(; *a && n < max - 3; a++){ bs = *a == '\\' ? bs + 1 : 0; out[n++] = *a; }
+  while(bs-- > 0 && n < max - 2) out[n++] = '\\'; out[n++] = '"'; out[n] = 0; return n;          /* (a backslash before the last quote counts twice) */
+}
 static int launch_path(const char *path, int argc, char **argv){
-  char cmd[360]; int n = snprintf(cmd, sizeof cmd, "%s", path);
-  for(int i = 1; i < argc && n < 340; i++) n += snprintf(cmd + n, sizeof cmd - n, " %s", argv[i]);
+  char cmd[1200]; int n = add_arg(cmd, sizeof cmd, path);
+  for(int i = 1; i < argc && n < (int)sizeof cmd - 20; i++){ cmd[n++] = ' '; cmd[n] = 0; n += add_arg(cmd + n, sizeof cmd - n, argv[i]); if(n >= (int)sizeof cmd) n = sizeof cmd - 1; }
   PROCESS_INFORMATION pi;
   if(stdio_mode && !job_capture){                                  /* --stdio: the program gets our stdin/stdout; we wait for it (Ctrl+C stops it) */
     unsigned char si[104]; memset(si, 0, sizeof si); *(DWORD*)si = 104; *(DWORD*)(si + 60) = 0x100;
@@ -717,6 +728,7 @@ static int launch_path(const char *path, int argc, char **argv){
       if(API(kernel32, PeekNamedPipe)(in, &c, 1, 0, &avail, 0) && avail && c == 3){ DWORD g; API(kernel32, ReadFile)(in, &c, 1, &g, 0); API(kernel32, TerminateProcess)(pi.hProcess, 130); term_write("^C\n"); break; }
       API(kernel32, Sleep)(20);
     }
+    { DWORD c = 0; API(kernel32, GetExitCodeProcess)(pi.hProcess, &c); last_exit = (int)c; }
     return 1;
   }
   if(API(kernel32, CreateProcessA)(0, cmd, 0, 0, 0, 0x40000000, 0, 0, 0, &pi)){ watch_job(pi.pid); return 1; }
@@ -738,8 +750,9 @@ static int try_launch(int argc, char **argv){
 static void run_stage(char *stage, const char *in){
   char *argv[32]; int argc = tokenize(stage, argv, 32); if(!argc) return;
   for(int i = 0; i < NCMDS; i++) if(!stricmp_(argv[0], cmds[i].name)){ cmds[i].fn(argc, argv, in); return; }
-  launch_bad_format = 0;
+  launch_bad_format = 0; last_exit = 0;
   if(try_launch(argc, argv)) return;
+  last_exit = 1;
   if(launch_bad_format) outp(RED "%s: cannot run this file" RST GRY " (Willows runs 64-bit Windows programs; this one is 32-bit or damaged)\n" RST, argv[0]);
   else outp(RED "%s: command not found" RST GRY " (try 'help')\n" RST, argv[0]);
 }
@@ -900,6 +913,10 @@ static int stdio_main(int argc, char **argv){                      /* terminal -
 }
 int main(int argc, char **argv){
   if(argc > 1 && !strcmp(argv[1], "--stdio")) return stdio_main(argc, argv);
+  if(argc > 1 && !strcmp(argv[1], "--cmd")){                       /* what "cmd /c ..." becomes: the rest of the line as it was written, in the caller's folder */
+    const char *l = API(kernel32, GetCommandLineA)(); while(*l && strncmp(l, "--cmd", 5)) l++; if(*l) l += 5; while(*l == ' ') l++;
+    static char line[2048]; snprintf(line, sizeof line, "%s", l); stdio_mode = 1; run_line(line); return last_exit; }
+  int here = argc > 1 && !strcmp(argv[1], "--here"); if(here){ argc--; argv++; }      /* "cmd", "cmd /k ...": a window, in the caller's folder */
   HANDLE hi = API(kernel32, GetModuleHandleA)(0);
   WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = wndproc; wc.hInstance = hi; wc.lpszClassName = "WTERMINAL"; wc.hCursor = API(user32, LoadCursorA)(0, (const char*)32512ull);
   API(user32, RegisterClassA)(&wc);
@@ -909,7 +926,7 @@ int main(int argc, char **argv){
   { HANDLE dc = API(user32, BeginPaint)(hwnd, &(PAINTSTRUCT){0}); API(gdi32, SelectObject)(dc, hfont); SIZE sz; API(gdi32, GetTextExtentPoint32A)(dc, "M", 1, &sz); TEXTMETRICA tm; API(gdi32, GetTextMetricsA)(dc, &tm); cw = sz.cx > 0 ? sz.cx : 9; chh = tm.tmHeight > 0 ? tm.tmHeight : 20; }
   { RECT r; API(user32, GetClientRect)(hwnd, &r); relayout(r.right, r.bottom); }
   int runc = argc > 2 && !strcmp(argv[1], "-c");                  /* terminal -c <command line>: run one command at start (System\\autorun.cfg uses it) */
-  API(kernel32, SetCurrentDirectoryA)("/Documents"); if(argc > 1 && !runc) API(kernel32, SetCurrentDirectoryA)(argv[1]);
+  if(!here) API(kernel32, SetCurrentDirectoryA)("/Documents"); if(argc > 1 && !runc) API(kernel32, SetCurrentDirectoryA)(argv[1]);
   term_write(CYN "Willows Terminal" RST "  -  type " GRN "help" RST " for commands, " GRN "neofetch" RST " for a look at the system.\n\n");
   show_prompt();
   if(runc){ char l[200]; int n = 0; l[0] = 0; for(int i = 2; i < argc && n < 190; i++) n += snprintf(l + n, sizeof l - n, i > 2 ? " %s" : "%s", argv[i]);

@@ -101,7 +101,7 @@ static const char *handle_type(u64 h){
   if(o){ static const char *const n[]={"","Event","Mutant","Semaphore","Thread","IoCompletion","Timer"}; return o->kind<=KO_TIMER? n[o->kind] : "Event"; }
   if(h==(u64)-1 || (h>=0x8000 && h<0x8000+MAXPROC)) return "Process";
   if(h==(u64)-2) return "Thread";
-  if(fs_is_handle(h) || pipe_is_handle(h) || h==3 || h==7 || h==11) return "File";
+  if(fs_is_handle(h) || pipe_is_handle(h) || h==3 || h==7 || h==11 || h==H_NUL) return "File";
   if(map_is_handle(h)) return "Section";
   if(h>=0x7D00 && h<0x7D10) return "Token";
   if(h>=0x7200 && h<0x7A00) return "Key";
@@ -585,8 +585,8 @@ static BOOL WINAPI_ t_SetThreadStackGuarantee(DWORD *sz){ if(sz) *sz=0; return 1
 static void WINAPI_ t_GetCurrentThreadStackLimits(u64 *lo, u64 *hi){ u64 *teb=teb_now(); if(lo) *lo= teb? teb[2] : 0; if(hi) *hi= teb? teb[1] : 0; }
 static BOOL WINAPI_ t_GetThreadIOPendingFlag(HANDLE h, BOOL *f){ (void)h; if(f) *f=0; return 1; }
 static BOOL WINAPI_ t_DuplicateHandle(HANDLE sp, HANDLE sh, HANDLE tp, HANDLE *th, DWORD acc, BOOL inh, DWORD opt){
-  (void)sp;(void)tp;(void)acc;(void)inh;
-  if(sh==(HANDLE)-2){                                              /* a real handle for the calling thread */
+  (void)sp;(void)tp;(void)acc;(void)inh; sh=std_target(sh);
+  if(sh==(HANDLE)-2){                                             /* a real handle for the calling thread */
     HANDLE h= cur_thr? thread_handle((int)(cur_thr-threads),cur_thr->tid) : thread_handle(MAXTHR+cur->pid,thread_cur_tid()); if(th) *th=h; return h!=0; }
   if(sh==(HANDLE)-1){ if(th) *th=0x8000+(HANDLE)cur->pid; return 1; }
   struct kobj *o=ko_get(sh);

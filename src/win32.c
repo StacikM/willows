@@ -88,7 +88,31 @@ static void exit_note(const char *how, DWORD code, void *ra){            /* an e
     kdbg("    last API calls (newest last):"); while(k) kdbg(" %s",pick[--k]); kdbg("\n"); }
 }
 static void WINAPI k_ExitProcess(DWORD code){ exit_note("ExitProcess",code,CALLER()); proc_exit(code); }
-static HANDLE WINAPI k_GetStdHandle(DWORD n){ return n==STD_IN?H_STDIN: n==STD_OUT?H_STDOUT: n==STD_ERR?H_STDERR: (HANDLE)-1; }
+/* The standard handles are always 3, 7 and 11, also when a pipe or a file stands in for them; what the program set itself comes back as it is */
+static u64 *std_slot(struct proc *p, int k){ return k==0? &p->in_h : k==1? &p->out_h : &p->err_h; }
+u64 std_target(u64 h){ if(!cur || (h!=H_STDIN && h!=H_STDOUT && h!=H_STDERR)) return h; u64 t=*std_slot(cur,(int)(h>>2)); return t? t : h; }
+static HANDLE WINAPI k_GetStdHandle(DWORD n){ int k=(int)(STD_IN-n); if(k<0 || k>2) return (HANDLE)-1; return cur->std_set[k]? cur->std_set[k] : (HANDLE)(3+4*k); }
+/* SetStdHandle only changes what GetStdHandle says and new processes get: 3, 7 and 11 stay what the program was started with, so that it can put them back (_dup, _dup2) */
+static BOOL WINAPI k_SetStdHandle(DWORD n, HANDLE h){
+  int k=(int)(STD_IN-n); if(k<0 || k>2){ last_error=6; return 0; }
+  cur->std_set[k]= h==(HANDLE)(3+4*k)? 0 : h && h!=(HANDLE)-1? h : H_NUL; return 1;
+}
+static u64 std_real(u64 h){ u64 t=std_target(h); return pipe_is_handle(t) || fs_is_handle(t) || t==H_NUL? t : 0; }      /* 0: the console */
+void std_proc_exit(struct proc *p){                                          /* (pipe_proc_exit closes the pipes) */
+  for(int k=0;k<3;k++){ u64 *s=std_slot(p,k); if((p->std_own>>k&1) && fs_is_handle(*s)) fs_hclose(*s); *s=0; }
+  p->std_own=0; for(int i=1;i<MAXPROC;i++) if(procs[i].term==p->pid) procs[i].term=0;
+}
+/* A new process: the handles it was given (STARTUPINFO), or else its parent's */
+static void std_inherit(struct proc *c, const u8 *si, DWORD fl){
+  u64 h[3]; for(int k=0;k<3;k++) h[k]=std_real(cur->std_set[k]? cur->std_set[k] : (u64)(3+4*k));
+  if(si && (*(const u32*)(si+60)&0x100)){                                    /* STARTF_USESTDHANDLES */
+    const u64 *s=(const u64*)(si+80); for(int k=0;k<3;k++) h[k]=std_real(s[k]);
+    if(!s[2] || s[2]==(u64)-1) h[2]=h[1]; }
+  else if(fl&0x08000018) h[0]=h[1]=h[2]=0;                                   /* DETACHED_PROCESS, CREATE_NEW_CONSOLE, CREATE_NO_WINDOW */
+  for(int k=0;k<3;k++) if(h[k]){ *std_slot(c,k)=h[k]; c->std_own|=(u8)(1<<k); pipe_addref_for(h[k],c->pid); fs_haddref(h[k]); }
+  if(!(fl&0x08000018) && !c->img.gui) c->term= cur->cap_on? cur->pid : cur->term;
+}
+void con_reads(void){ cur->con_in=1; if(cur->term) procs[cur->term].con_in=1; }
 /* OVERLAPPED {Internal, InternalHigh, Offset, OffsetHigh, hEvent}: on a file it gives the position of the transfer (SQLite and
    others use it even on ordinary handles). Willows completes the I/O at once: the result goes into the structure, its event is
    set, and a handle attached to a completion port gets a completion packet, as on Windows. */
@@ -101,32 +125,34 @@ static void ov_end(HANDLE h, u8 *ov, DWORD n, BOOL ok){
 }
 int pipe_read_ov(u64 h, void *buf, u32 n, u32 *got, u8 *ov); int pipe_write_ov(u64 h, const void *buf, u32 n, u32 *wrote, u8 *ov);
 static BOOL WINAPI k_WriteFile(HANDLE h, const char *buf, DWORD n, DWORD *written, LPVOID ov){
+  h=std_target(h); if(h==H_NUL){ if(written) *written=n; if(ov) ov_end(h,ov,n,1); return 1; }
   if(fs_is_handle(h)) fs_hprepare(h,1);                                    /* (others may run here, before the position is set; the handle may be closed after it) */
   if(fs_is_handle(h)){ DWORD w=0; ov_begin(h,ov); BOOL r=fs_hwrite(h,buf,n,&w); if(written) *written=w; ov_end(h,ov,w,r); return r; }
   if(pipe_is_handle(h)) return pipe_write_ov(h,buf,n,written,ov);
-  if(h!=H_STDOUT && h!=H_STDERR){ last_error=6; return 0; }   /* ERROR_INVALID_HANDLE */
-  PROG_OUT(for(DWORD i=0;i<n;i++) kputc(buf[i]));
+  if(h!=H_STDOUT && h!=H_STDERR && h!=H_CONOUT){ last_error=6; return 0; }   /* ERROR_INVALID_HANDLE */
+  u64 sv=cur->out_h; cur->out_h=0;                                         /* (stderr can be the console while stdout is a pipe) */
+  PROG_OUT(for(DWORD i=0;i<n;i++) kputc(buf[i])); cur->out_h=sv;
   if(written) *written=n;
   return 1;
 }
 static BOOL WINAPI k_WriteConsoleA(HANDLE h, const char *b, DWORD n, DWORD *w, LPVOID r){ (void)r; return k_WriteFile(h,b,n,w,0); }
 static BOOL WINAPI k_WriteConsoleW(HANDLE h, const u16 *b, DWORD n, DWORD *w, LPVOID r){
-  (void)r; if(h!=H_STDOUT&&h!=H_STDERR){ last_error=6; return 0; }
-  PROG_OUT(for(DWORD i=0;i<n;i++) kputc(b[i]>127?'?':(char)b[i]));
+  (void)r; if((h!=H_STDOUT&&h!=H_STDERR&&h!=H_CONOUT) || std_target(h)!=h){ last_error=6; return 0; }
+  u64 sv=cur->out_h; cur->out_h=0; PROG_OUT(for(DWORD i=0;i<n;i++) kputc(b[i]>127?'?':(char)b[i])); cur->out_h=sv;
   if(w) *w=n;
   return 1;
 }
 static int trace_files(void){ struct ramfile *f=fs_find("/System/apitrace.cfg"); return f && !f->isdir; }
 static BOOL WINAPI k_ReadFile(HANDLE h, char *buf, DWORD n, DWORD *got, LPVOID ov){
+  h=std_target(h); if(h==H_NUL){ if(got) *got=0; if(ov) ov_end(h,ov,0,1); return 1; }
   if(fs_is_handle(h)) fs_hprepare(h,0);
   if(fs_is_handle(h)){ DWORD g=0; ov_begin(h,ov); BOOL r=fs_hread(h,buf,n,&g); if(got) *got=g; ov_end(h,ov,g,r);
     if(trace_files()) kdbg("  [file] ReadFile(%p, %u bytes%s) = %d, read %u\n",(void*)h,n,ov? ", overlapped" : "",r,g);
     if(r && ov && !g && n){ last_error=38; return 0; }                       /* ERROR_HANDLE_EOF: reading at or past the end with an offset */
     return r; }
   if(pipe_is_handle(h)) return pipe_read_ov(h,buf,n,got,ov);
-  if(h!=H_STDIN){ last_error=6; return 0; }
-  if(cur->in_h) return pipe_read(cur->in_h,buf,n,got);                    /* stdin redirected from a pipe */
-  cur->con_in=1;
+  if(h!=H_STDIN && h!=H_CONIN){ last_error=6; return 0; }
+  con_reads();
   DWORD r=n? kb_readline(buf,n):0; if(got) *got=r;
   return 1;
 }
@@ -160,12 +186,12 @@ static BOOL WINAPI k_SetConsoleTitleA(const char *s){ (void)s; return 1; }
 static long WINAPI n_NtClose(HANDLE h){ k_CloseHandle(h); return 0; }
 static HANDLE WINAPI k_LoadLibraryA(const char *n){ u64 r=dll_loadlib(n); if(r) return r; r=win32_fake_module(n); if(!r) last_error=126; return r; }
 static LPVOID WINAPI k_GetProcAddress(HANDLE m, const char *n){
-  int real; void *rf=dll_getproc(m,n,&real); if(real){ if(!rf) last_error=127; return (u64)n<0x10000? gate_for(rf,0) : gate_for(rf,n); } if((u64)n<0x10000) return 0;
+  int real; void *rf=dll_getproc(m,n,&real); if(real){ if(!rf) last_error=127; return pe_for_prog((u64)n<0x10000? 0 : n,rf,0); } if((u64)n<0x10000) return 0;
   const char *fake=win32_fake_name(m); void *f= fake? win32_resolve(fake,n) : 0;       /* a built-in DLL: its own functions first */
-  if(!f) f=resolve_any(n); if(!f){ f=pe_make_soft_stub(n); }
+  if(!f) f=resolve_any(n); int soft=!f; if(!f){ f=pe_make_soft_stub(n); }
   if(trace_files()){ int hit=0; for(const char *q=n;*q;q++) if(((q[0]|32)=='a'&&q[1]=='d'&&q[2]=='d'&&q[3]=='r')||(q[0]=='h'&&q[1]=='o'&&q[2]=='s'&&q[3]=='t')) hit=1;
     if(hit) kdbg("  [gpa] GetProcAddress(%s, %s) = %p\n",fake? fake : "?",n,f); }
-  return pe_trace_wrap(fake? fake : "GetProcAddress",n,f); }
+  return pe_trace_wrap(fake? fake : "GetProcAddress",n,f,soft); }
 static HANDLE WINAPI k_GetCurrentProcess(void){ return (HANDLE)-1; }
 static BOOL WINAPI k_CloseHandle(HANDLE h){
   for(int i=0;i<cur->ninh;i++) if(cur->inh[i]==h){ cur->inh[i]=cur->inh[--cur->ninh]; break; }   /* an inherited handle closed by the child itself: not again at exit */
@@ -179,6 +205,28 @@ static BOOL WINAPI k_TerminateProcess(HANDLE h, DWORD c){
   proc_terminate((int)c);   /* as on Windows: no DllMain(DETACH), so no C runtime exit callbacks (Firefox's ran off the main thread and crashed) */
 }
 static HANDLE WINAPI k_OpenProcess(DWORD acc, BOOL inh, DWORD pid){ (void)acc;(void)inh; return (pid>0&&pid<MAXPROC&&procs[pid].used)? 0x8000+pid : 0; }
+/* cmd.exe: the Terminal stands in for it. "cmd /c X" runs X with the caller's output and ends, "cmd" and "cmd /k X" open a window (git-cmd.exe:
+   its X only makes "git" a doskey macro, and the folder it puts into PATH does the same here). full: the command line, rewritten */
+static int cmd_alias(const char *name, char *full, int max){
+  if(stricmp(name,"cmd.exe") && stricmp(name,"cmd")) return 0;
+  static char t[2048]; const char *p=full; int n=0, how=0; if(*p=='"'){ p++; while(*p && *p!='"') p++; if(*p) p++; } else while(*p && *p!=' ') p++;
+  for(;;){ while(*p==' ') p++; if(*p!='/' || !p[1]) break; char c=(char)(p[1]|32); p+=2; if(c=='c' || c=='k'){ how=c; while(*p==' ') p++; break; } while(*p && *p!=' ' && *p!='/') p++; }      /* (/s, /d, /q, /v:on) */
+  while(p[n] && n<2047){ t[n]=p[n]; n++; } while(n && t[n-1]==' ') n--; t[n]=0;
+  char *x=t; if(t[0]=='"'){                                                                          /* cmd takes the first and the last quote away, except around one file's name */
+    int last=0, q=0; for(int i=0;i<n;i++) if(t[i]=='"'){ last=i; q++; }
+    struct ramfile *f=0; if(q==2 && last==n-1 && n<FS_PATH){ t[last]=0; f=fs_find(t+1); t[last]='"'; }
+    if(!(f && !f->isdir)){ if(last) memmove(t+last,t+last+1,(u64)(n-last)); x=t+1; } }
+  int doskey=0; for(const char *q=x;*q && !doskey;q++){ int k=0; while(k<6 && (q[k]|32)=="doskey"[k]) k++; doskey= k==6; }
+  if(how=='c') ksnprintf(full,max,"terminal.exe --cmd %s",x); else ksnprintf(full,max,how && *x && !doskey? "terminal.exe --here -c %s" : "terminal.exe --here",x);
+  return 1;
+}
+/* a program named without a folder that is not in the current one: the folder of the program that asks, then those of PATH */
+static struct ramfile *path_search(const char *name){
+  const char *env_get(const char*); char t[FS_PATH+264]; const char *v=env_get("PATH"); int k=(int)strlen(cur->exe); while(k && cur->exe[k-1]!='/') k--;
+  if(k){ ksnprintf(t,sizeof t,"/%.*s%s",k,cur->exe,name); struct ramfile *f=fs_find(t); if(f && !f->isdir) return f; }
+  while(v && *v){ int n=0; while(v[n] && v[n]!=';') n++; if(n && n<FS_PATH){ ksnprintf(t,sizeof t,"%.*s\\%s",n,v,name); struct ramfile *f=fs_find(t); if(f && !f->isdir) return f; } v+=n; if(*v) v++; }
+  return 0;
+}
 static BOOL WINAPI k_CreateProcessA(const char *app, char *cmd, void *pa, void *ta, BOOL inh, DWORD fl, void *env, const char *dir, void *si, u32 *pi){
   (void)pa;(void)ta;(void)inh;(void)env;(void)si;
   char name[260]; const char *src=app? app : cmd; if(!src){ last_error=87; return 0; }
@@ -189,19 +237,17 @@ static BOOL WINAPI k_CreateProcessA(const char *app, char *cmd, void *pa, void *
   static char full[2048]; int fn=0; if(cmd){ while(cmd[fn] && fn<2047){ full[fn]=cmd[fn]; fn++; } } else { for(int i=0;i<=n;i++) full[i]=name[i]; fn=n; } full[fn]=0;
   int own=0; for(const char *q=path;*q;q++) if(*q=='\\'||*q=='/') own=1;                                     /* a path to a file that is there means that file, not a built-in program of the same name */
   if(own){ struct ramfile *e=fs_find(path); if((!e||e->isdir) && n<250){ char t[264]; ksnprintf(t,sizeof t,"%s.exe",path); e=fs_find(t); } own= e && !e->isdir; }
+  if(!own && cmd_alias(name,full,sizeof full)) memcpy(name,"terminal.exe",13);
   int pid= own? -1 : proc_spawn_cwd(name,full,dir? dir : cur->cwd);
   struct ramfile *f=0;
   if(pid<0){ f=fs_find(path); if((!f||f->isdir) && n<250){ int dot=0; for(const char *q=path;*q;q++){ if(*q=='.') dot=1; if(*q=='\\'||*q=='/') dot=0; } if(!dot){ memcpy(path+strlen(path),".exe",5); f=fs_find(path); } }      /* "prog" means "prog.exe" */
-    if(!f||f->isdir) f=fs_find(name); if(f && !f->isdir && fs_load(f)){ proc_set_next_exe(f->name); pid=proc_spawn_data(fs_leaf(f),f->data,f->size,full,dir? dir : cur->cwd); } }       /* an .exe stored on disk */
+    if(!f||f->isdir) f=fs_find(name); if((!f||f->isdir) && !own){ int dir_in=0; for(const char *q=path;*q;q++) if(*q=='\\'||*q=='/') dir_in=1; if(!dir_in){ f=path_search(path); if(f) fs_prepare(f,1); } }
+    if(f && !f->isdir && fs_load(f)){ proc_set_next_exe(f->name); pid=proc_spawn_data(fs_leaf(f),f->data,f->size,full,dir? dir : cur->cwd); } }       /* an .exe stored on disk */
   if(pid<0){ last_error= (f && !f->isdir)? 193 : 2; kdbg("  [proc] CreateProcess by %s failed (error %u): %s\n",cur->name,last_error,full); return 0; }
   if(f && !f->isdir && pid>0 && pid<MAXPROC) memcpy(procs[pid].exe,f->name,FS_PATH);                     /* so GetModuleFileName can name the file it was started from */
   else if(pid>0 && pid<MAXPROC){ struct ramfile *g=fs_find(path); if(g && !g->isdir) memcpy(procs[pid].exe,g->name,FS_PATH); }             /* 193 = ERROR_BAD_EXE_FORMAT: the file exists but cannot run (32-bit or damaged) */
   if((fl&0x40000000u) && pid>0 && pid<MAXPROC){ struct proc *c=&procs[pid]; c->cap=heap_alloc(32768); c->cap_w=c->cap_r=0; c->cap_on=c->cap!=0; }      /* Willows extension: capture the child's console output */
-  if(si && pid>0 && pid<MAXPROC && (*(u32*)((u8*)si+60)&0x100)){                                                                       /* STARTF_USESTDHANDLES: stdin/stdout may be pipes */
-    struct proc *c=&procs[pid]; u64 hin=*(u64*)((u8*)si+80), hout=*(u64*)((u8*)si+88);
-    if(pipe_is_handle(hout)){ c->out_h=hout; pipe_addref_for(hout,pid); }       /* the child's own references: released when it exits */
-    if(pipe_is_handle(hin)){ c->in_h=hin; pipe_addref_for(hin,pid); }
-  }
+  if(!(fl&0x40000000u) && pid>0 && pid<MAXPROC) std_inherit(&procs[pid],si,fl);
   { void env_inherit(int child, int parent, const void *block, int wide); if(pid>0 && pid<MAXPROC) env_inherit(pid,cur->pid,env,(fl&0x400)!=0); }   /* its environment: the parent's, or the block it was given */
   if(si && inh && (fl&0x80000) && pid>0 && pid<MAXPROC){                                     /* EXTENDED_STARTUPINFO_PRESENT: the handle list to inherit */
     extern u64 *proc_attr_find(const u8 *list, u64 attr, u64 *size); u64 sz=0;
@@ -228,6 +274,9 @@ static BOOL ps_fill(u8 *pe){
 }
 static BOOL WINAPI k_Process32First(HANDLE h, u8 *pe){ (void)h; ps_next_i=0; return ps_fill(pe); }
 static BOOL WINAPI k_Process32Next(HANDLE h, u8 *pe){ (void)h; return ps_fill(pe); }
+static BOOL ps_wide(u8 *pe){ u8 a[304]; if(!ps_fill(a)){ win32_set_last_error(18); return 0; } *(u32*)(pe+8)=*(u32*)(a+8); *(u32*)(pe+28)=1; *(u32*)(pe+32)=0; int n=0; do ((u16*)(pe+44))[n]=a[44+n]; while(a[44+n++]); return 1; }      /* 18: ERROR_NO_MORE_FILES */
+static BOOL WINAPI k_Process32FirstW(HANDLE h, u8 *pe){ (void)h; ps_next_i=0; return ps_wide(pe); }
+static BOOL WINAPI k_Process32NextW(HANDLE h, u8 *pe){ (void)h; return ps_wide(pe); }
 static BOOL WINAPI k_GlobalMemoryStatusEx(u8 *ms){
   u64 total=mm_total(), freeb=mm_free(); memset(ms+4,0,60); *(u32*)ms=64; *(u32*)(ms+4)=total? (u32)((total-freeb)*100/total) : 0;
   *(u64*)(ms+8)=total; *(u64*)(ms+16)=freeb; *(u64*)(ms+24)=total; *(u64*)(ms+32)=freeb;    /* physical, page file */
@@ -275,12 +324,12 @@ static DWORD WINAPI k_GetModuleFileNameA(HANDLE m, char *b, DWORD n){
   if(mp || cur->exe[0]) fs_winpath(mp? mp : cur->exe,t,sizeof t); else ksnprintf(t,sizeof t,"C:\\Windows\\System32\\%s%s",cur->name,nl>4 && !stricmp(cur->name+nl-4,".exe")? "" : ".exe");      /* a built-in program: where Windows has its own (shell_run starts it from there) */
   u32 i=0; for(;t[i]&&i+1<n;i++) b[i]=t[i]; if(n) b[i]=0; return i; }
 static BOOL WINAPI k_SetConsoleCtrlHandler(LPVOID h, BOOL a){ (void)h;(void)a; return 1; }
-static BOOL WINAPI k_GetConsoleMode(HANDLE h, DWORD *m){ (void)h; if(m) *m=7; return 1; }
+static BOOL WINAPI k_GetConsoleMode(HANDLE h, DWORD *m){ h=std_target(h); if(pipe_is_handle(h) || fs_is_handle(h) || h==H_NUL){ last_error=6; return 0; } if(m) *m=7; return 1; }   /* (how programs tell a console from a pipe or a file) */
 static BOOL WINAPI k_SetConsoleMode(HANDLE h, DWORD m){ (void)h;(void)m; return 1; }
 static DWORD WINAPI k_GetConsoleOutputCP(void){ return 437; }
 static DWORD WINAPI k_GetACP(void){ return 1252; }
 static DWORD WINAPI k_GetFileType(HANDLE h){                              /* FILE_TYPE_CHAR / DISK / PIPE */
-  if(h==H_STDIN||h==H_STDOUT||h==H_STDERR) return 2;
+  h=std_target(h); if(h==H_STDIN||h==H_STDOUT||h==H_STDERR||h==H_NUL||h==H_CONOUT||h==H_CONIN) return 2;
   if(fs_is_handle(h)) return 1; if(pipe_is_handle(h)) return 3;
   last_error=6; return 0; }
 static void WINAPI k_GetSystemInfo(u32 *si){
@@ -416,7 +465,11 @@ static int WINAPI c___getmainargs(int *argc, char ***argv, char ***env, int wild
 static void WINAPI c___set_app_type(int t){ (void)t; }
 static int WINAPI c__configure_narrow_argv(int m){ (void)m; return 0; }
 static char **WINAPI c__get_initial_narrow_environment(void){ return (char**)*env_list(0,0); }
-static int *WINAPI c___p__fmode(void){ return &fmode_; }
+static int fmodes[MAXPROC];                                                  /* _O_BINARY or _O_TEXT: what files are opened as when the program does not say (Git: binary) */
+int crt_fmode(void){ return cur? fmodes[cur->pid] : 0; } void crt_fmode_reset(int pid){ fmodes[pid]=0; }
+static int *WINAPI c___p__fmode(void){ return cur? &fmodes[cur->pid] : &fmode_; }
+static int WINAPI c__set_fmode(int m){ if(m!=0x4000 && m!=0x8000) return 22; *c___p__fmode()=m; return 0; }
+static int WINAPI c__get_fmode(int *m){ if(!m) return 22; *m=crt_fmode(); return 0; }
 static int *WINAPI c___p__commode(void){ return &commode_; }
 static int *WINAPI c___p___argc(void){ argc_=cur->argc; return &argc_; }
 static char ***WINAPI c___p___argv(void){ argv_p=cur->argvp; return &argv_p; }
@@ -466,7 +519,7 @@ static int WINAPI c___stdio_common_vfprintf(u64 opt, void *fp, const char *f, LP
 static int WINAPI c___stdio_common_vsprintf(u64 opt, char *b, u64 n, const char *f, LPVOID loc, margs ap){ (void)opt;(void)loc; return kvsnprintf(b,(u32)(n>0x7FFFFFFF?0x7FFFFFFF:n),f,ap); }
 static int WINAPI c_puts(const char *s){ PROG_OUT(kputs(s); kputc('\n')); return 1; }
 static int WINAPI c_putchar(int c){ PROG_OUT(kputc(c)); return c; }
-static int WINAPI c_getch(void){ cur->con_in=1; return kb_getc(); }
+static int WINAPI c_getch(void){ con_reads(); return kb_getc(); }
 static int WINAPI c_kbhit(void){ return kb_poll(); }
 static int WINAPI c_setvbuf(void *fp, char *b, int m, u64 s){ (void)fp;(void)b;(void)m;(void)s; return 0; }
 static void *WINAPI c_malloc(u64 n){ return k_HeapAlloc(0,0,n); }
@@ -500,12 +553,12 @@ static int WINAPI c_isspace(int c){ return c==' '||(c>=9&&c<=13); }
 #define C(n) {"msvcrt", #n, c_##n}
 #define CX(name, fn) {"msvcrt", name, c_##fn}
 static const struct export exports[] = {
-  K(ExitProcess), K(GetStdHandle), K(WriteFile), K(WriteConsoleA), K(WriteConsoleW), K(ReadFile), K(ReadConsoleA),
+  K(ExitProcess), K(GetStdHandle), K(SetStdHandle), K(WriteFile), K(WriteConsoleA), K(WriteConsoleW), K(ReadFile), K(ReadConsoleA),
   K(GetLastError), K(SetLastError), K(GetCommandLineA), K(GetCommandLineW), K(GetModuleHandleA), K(GetModuleHandleW),
   K(GetProcessHeap), K(HeapCreate), K(HeapAlloc), K(HeapFree), K(HeapSize), K(HeapReAlloc),
     K(GetTickCount), K(GetTickCount64),   K(lstrlenA), K(SetConsoleTitleA), K(LoadLibraryA), K(GetProcAddress),
         K(GetCurrentProcess), K(CloseHandle), K(TerminateProcess), K(OpenProcess), K(CreateProcessA), K(GetExitCodeProcess), K(CreateToolhelp32Snapshot),
-  K(Process32First), K(Process32Next), K(GlobalMemoryStatusEx), K(GetComputerNameA),
+  K(Process32First), K(Process32Next), K(Process32FirstW), K(Process32NextW), K(GlobalMemoryStatusEx), K(GetComputerNameA),
   {"ntdll","NtClose",n_NtClose},
   {"advapi32","GetUserNameA",k_GetUserNameA}, {"shell32","ShellExecuteA",sh_ShellExecuteA}, {"user32","ExitWindowsEx",u_ExitWindowsEx},
   K(GetStartupInfoA), K(GetStartupInfoW),
@@ -533,7 +586,7 @@ static const struct export exports[] = {
   CX("_initterm_e",_initterm_e), CX("_amsg_exit",_amsg_exit), CX("_onexit",_onexit), CX("_crt_atexit",_crt_atexit),
   CX("_initialize_onexit_table",_initialize_onexit_table), CX("_register_onexit_function",_register_onexit_function), CX("_execute_onexit_table",_execute_onexit_table),
   CX("_cexit",_cexit), CX("_c_exit",_cexit), CX("_exit",_exit), CX("__setusermatherr",nop), CX("_lock",nop), CX("_unlock",nop),
-  CX("__lconv_init",zero), CX("_set_fmode",zero), CX("_set_new_mode",zero), CX("_seh_filter_exe",zero),
+  CX("__lconv_init",zero), CX("_set_fmode",_set_fmode), CX("_get_fmode",_get_fmode), CX("_set_new_mode",zero), CX("_seh_filter_exe",zero),
   CX("_set_invalid_parameter_handler",zero), CX("_configthreadlocale",zero), CX("_set_abort_behavior",zero),
   CX("__stdio_common_vfprintf",__stdio_common_vfprintf), CX("__stdio_common_vsprintf",__stdio_common_vsprintf),
   CX("_isatty",one),
@@ -593,10 +646,12 @@ static const char *ordinal_name(const char *dll, int ord){
     {57,"gethostname"},{111,"WSAGetLastError"},{112,"WSASetLastError"},{115,"WSAStartup"},{116,"WSACleanup"},{151,"__WSAFDIsSet"},{500,"WEP"}};
   static const struct { short o; const char *n; } ole[]={
     {2,"SysAllocString"},{3,"SysReAllocString"},{4,"SysAllocStringLen"},{5,"SysReAllocStringLen"},{6,"SysFreeString"},{7,"SysStringLen"},{8,"VariantInit"},
-    {9,"VariantClear"},{10,"VariantCopy"},{12,"VariantChangeType"},{147,"VariantChangeTypeEx"},{149,"SysStringByteLen"},{150,"SysAllocStringByteLen"}};
+    {9,"VariantClear"},{10,"VariantCopy"},{12,"VariantChangeType"},{147,"VariantChangeTypeEx"},{149,"SysStringByteLen"},{150,"SysAllocStringByteLen"},
+    {418,"OleLoadPicture"},{419,"OleCreatePictureIndirect"},{420,"OleCreateFontIndirect"},{421,"OleTranslateColor"},{422,"OleLoadPictureFile"},{423,"OleSavePictureFile"},{424,"OleLoadPicturePath"}};
   char k[16]; unsigned i=0; for(;dll[i] && dll[i]!='.' && i<15;i++) k[i]=(char)(dll[i]|32); k[i]=0;
   if(!strcmp(k,"wsock32")){ if(ord==10) return "inet_addr"; if(ord==11) return "inet_ntoa"; if(ord==12) return "ioctlsocket"; }   /* the old DLL numbers these three differently */
   if(!strcmp(k,"ws2_32") || !strcmp(k,"wsock32")){ for(unsigned j=0;j<sizeof ws/sizeof *ws;j++) if(ws[j].o==ord) return ws[j].n; }
+  if(!strcmp(k,"comctl32") && ord==17) return "InitCommonControls"; if(!strcmp(k,"shlwapi") && ord==437) return "IsOS"; if(!strcmp(k,"shell32")){ if(ord==680) return "IsUserAnAdmin"; if(ord==89) return "SHCloneSpecialIDList"; }
   if(!strcmp(k,"oleaut32")){ for(unsigned j=0;j<sizeof ole/sizeof *ole;j++) if(ole[j].o==ord) return ole[j].n; }
   return 0;
 }

@@ -9,6 +9,8 @@ int printf(const char *, ...); int putchar(int); void *calloc(unsigned long, uns
 /* ---------- the kernel around fs.c ---------- */
 volatile u32 ticks=1000; struct proc procs[MAXPROC]; struct proc *cur=&procs[0]; static int verbose, short_of_ram;
 void *heap_alloc(u64 n){ u64 *p=calloc(1,n+16); *p=n; return p+2; }
+void *heap_alloc_kernel(u64 n){ u64 *p=calloc(1,n+16); *p=n; return p+2; }
+u64 std_target(u64 h){ return h; }
 void heap_free(void *p){ if(p) free((u64*)p-2); }
 u64 mm_free(void){ return short_of_ram? 1 : 30; } u64 mm_total(void){ return 100; }
 int stricmp(const char *a, const char *b){ for(;;a++,b++){ int x=*a, y=*b; if(x>='A'&&x<='Z') x+=32; if(y>='A'&&y<='Z') y+=32; if(x!=y) return x-y; if(!x) return 0; } }

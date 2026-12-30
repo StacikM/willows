@@ -167,7 +167,7 @@ static i32 WINAPI w_Chord(u64 dc, i32 l, i32 t, i32 r, i32 b, i32 xs, i32 ys, i3
 #define DT_NOPREFIX 0x800
 #define DT_END_ELLIPSIS 0x8000
 static i32 draw_text_utf8(u64 dc, const char *text, int len, i32 *rc, u32 fmt){
-  struct dcst *d = dc_state(dc); struct wnd *t = dc_target(dc); if(!d || !t || !rc) return 0; const struct font *f = font_of_dc(d); int lh = ui_lineh(f);
+  struct dcst *d = dc_state(dc); if(!d || !rc || (!(fmt & DT_CALCRECT) && !dc_target(dc))) return 0; const struct font *f   /* (measuring works on any DC, the screen's too) */ = font_of_dc(d); int lh = ui_lineh(f);
   if(len < 0) len = (int)strlen(text); static char buf[2048]; int n = 0;
   for(int i = 0; i < len && n < 2040; i++){ char c = text[i]; if(!(fmt & DT_NOPREFIX) && c == '&'){ if(i + 1 < len && text[i + 1] == '&'){ buf[n++] = '&'; i++; } continue; } if(c == '\t') c = ' '; buf[n++] = c; }
   buf[n] = 0;

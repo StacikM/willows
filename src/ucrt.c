@@ -465,6 +465,8 @@ static int sprint(int wide, void *buf, u64 n, const void *fmt, u8 *ap, u64 opt, 
     if(!(opt&OPT_LEGACY_VSPRINTF_NULL)){ if(wide) ((wc*)buf)[n-1]=0; else ((char*)buf)[n-1]=0; } }
   return (opt&OPT_STANDARD_SNPRINTF)? r : -1;
 }
+/* user32's wsprintf family: the same formats (%S and %hs the other width), at most 1023 characters, which is also what it returns then */
+int ucrt_wsprintf(int wide, void *buf, const void *fmt, void *ap){ int r=sprint(wide,buf,1024,fmt,ap,OPT_STANDARD_SNPRINTF,0); return r>1023? 1023 : r; }
 static int W_ u___stdio_common_vsprintf(u64 opt, char *b, u64 n, const char *f, void *l, u8 *ap){ (void)l; return sprint(0,b,n,f,ap,opt,0); }
 static int W_ u___stdio_common_vsprintf_s(u64 opt, char *b, u64 n, const char *f, void *l, u8 *ap){ (void)l; return sprint(0,b,n,f,ap,opt,1); }
 static int W_ u___stdio_common_vsprintf_p(u64 opt, char *b, u64 n, const char *f, void *l, u8 *ap){ (void)l; return sprint(0,b,n,f,ap,opt,0); }
@@ -509,8 +511,8 @@ static int fd_new(HANDLE h, int text, int app, int dev){
   for(int i=3;i<MAXFD;i++) if(!t[i].used){ t[i]=(struct fdent){1,(u8)text,(u8)app,(u8)dev,h}; return i; }
   set_errno(24); return -1;                                          /* EMFILE */
 }
-static void ucrt_proc_reset_startup(int pid);
-void ucrt_proc_reset(int pid){ if(pid>=0 && pid<MAXPROC){ memset(fds[pid],0,sizeof fds[pid]); ucrt_proc_reset_startup(pid); } }   /* a new process in this slot */
+static void ucrt_proc_reset_startup(int pid); int crt_fmode(void); void crt_fmode_reset(int pid);      /* (the last two: win32.c) */
+void ucrt_proc_reset(int pid){ if(pid>=0 && pid<MAXPROC){ memset(fds[pid],0,sizeof fds[pid]); crt_fmode_reset(pid); ucrt_proc_reset_startup(pid); } }   /* a new process in this slot */
 static BOOL rd(HANDLE h, void *b, u32 n, u32 *got){ return KCALL(BOOL (W_*)(HANDLE,void*,u32,u32*,void*),ReadFile)(h,b,n,got,0); }
 static BOOL wr(HANDLE h, const void *b, u32 n, u32 *put){ return KCALL(BOOL (W_*)(HANDLE,const void*,u32,u32*,void*),WriteFile)(h,b,n,put,0); }
 static i64 seek_h(HANDLE h, i64 off, int wh){ i64 np=0; if(!KCALL(BOOL (W_*)(HANDLE,i64,i64*,DWORD),SetFilePointerEx)(h,off,&np,(DWORD)wh)) return -1; return np; }
@@ -523,12 +525,13 @@ static i64 seek_h(HANDLE h, i64 off, int wh){ i64 np=0; if(!KCALL(BOOL (W_*)(HAN
 #define O_EXCL 0x400
 #define O_TEXT 0x4000
 #define O_BINARY 0x8000
+static int is_text(int fl){ return !((fl&(O_BINARY|O_TEXT)? fl : crt_fmode())&O_BINARY); }
 static int open_a(const char *path, int fl){
   DWORD acc= (fl&3)==O_RDONLY? 0x80000000 : (fl&3)==O_WRONLY? 0x40000000 : 0xC0000000;
   DWORD disp= (fl&O_CREAT)? ((fl&O_EXCL)? 1 : (fl&O_TRUNC)? 2 : 4) : (fl&O_TRUNC)? 5 : 3;
   HANDLE h=KCALL(HANDLE (W_*)(const char*,DWORD,DWORD,void*,DWORD,DWORD,HANDLE),CreateFileA)(path,acc,3,0,disp,0x80,0);
   if(h==(HANDLE)-1 || !h){ u32 e=win32_get_last_error(); *doserrno_p()=e; set_errno(e==2||e==3? ENOENT : e==80? EEXIST : EACCES); return -1; }
-  int fd=fd_new(h,!(fl&O_BINARY),(fl&O_APPEND)!=0,0); if(fd<0) KCALL(BOOL (W_*)(HANDLE),CloseHandle)(h); return fd;
+  int fd=fd_new(h,is_text(fl),(fl&O_APPEND)!=0,0); if(fd<0) KCALL(BOOL (W_*)(HANDLE),CloseHandle)(h); return fd;
 }
 static int W_ u__open(const char *p, int fl, int mode){ (void)mode; return open_a(p,fl); }
 static int W_ u__wopen(const wc *p, int fl, int mode){ (void)mode; WPATH(a,p); return open_a(a,fl); }
@@ -536,7 +539,13 @@ static int W_ u__sopen(const char *p, int fl, int sh, int mode){ (void)sh;(void)
 static int W_ u__wsopen(const wc *p, int fl, int sh, int mode){ (void)sh;(void)mode; WPATH(a,p); return open_a(a,fl); }
 static int W_ u__sopen_s(int *fd, const char *p, int fl, int sh, int mode){ (void)sh;(void)mode; *fd=open_a(p,fl); return *fd<0? *errno_p() : 0; }
 static int W_ u__wsopen_s(int *fd, const wc *p, int fl, int sh, int mode){ (void)sh;(void)mode; WPATH(a,p); *fd=open_a(a,fl); return *fd<0? *errno_p() : 0; }
-static int W_ u__close(int fd){ struct fdent *f=fd_get(fd); if(!f){ set_errno(EBADF); return -1; } if(!f->isdev) KCALL(BOOL (W_*)(HANDLE),CloseHandle)(f->h); f->used=0; return 0; }
+static int is_std(HANDLE h){ return h==3 || h==7 || h==11; }
+static void std_set(int fd, HANDLE h){ if(fd<3) KCALL(BOOL (W_*)(DWORD,HANDLE),SetStdHandle)((DWORD)(-10-fd),h); }      /* descriptors 0 to 2 are the standard handles, which programs started later get */
+static int W_ u__close(int fd){
+  struct fdent *f=fd_get(fd); if(!f){ set_errno(EBADF); return -1; }
+  if(!is_std(f->h)){ KCALL(BOOL (W_*)(HANDLE),CloseHandle)(f->h); std_set(fd,0); }
+  if(fd<3){ *f=(struct fdent){1,0,0,0,H_NUL}; return 0; }                  /* (fd_get would give the console back) */
+  f->used=0; return 0; }
 static int W_ u__read(int fd, void *b, u32 n){
   struct fdent *f=fd_get(fd); if(!f){ set_errno(EBADF); return -1; } u32 got=0;
   if(!rd(f->h,b,n,&got)){ if(win32_get_last_error()==109) return 0; set_errno(EBADF); return -1; }      /* broken pipe = end of file */
@@ -560,15 +569,19 @@ static int W_ u__commit(int fd){ return fd_get(fd)? 0 : -1; }
 static int W_ u__chsize_s(int fd, i64 sz){ struct fdent *f=fd_get(fd); if(!f) return EBADF; i64 p=seek_h(f->h,0,1); seek_h(f->h,sz,0); KCALL(BOOL (W_*)(HANDLE),SetEndOfFile)(f->h); seek_h(f->h,p,0); return 0; }
 static int W_ u__chsize(int fd, i32 sz){ return u__chsize_s(fd,sz)? -1 : 0; }
 static int W_ u__setmode(int fd, int m){ struct fdent *f=fd_get(fd); if(!f){ set_errno(EBADF); return -1; } int old=f->text? O_TEXT : O_BINARY; f->text= !(m&O_BINARY); return old; }
-static int W_ u__isatty(int fd){ struct fdent *f=fd_get(fd); return f && f->isdev && !cur->out_h; }
+static int W_ u__isatty(int fd){ struct fdent *f=fd_get(fd); if(!f) return 0; HANDLE t=std_target(f->h); return is_std(t) || t==H_NUL? 0x40 : 0; }
 static HANDLE W_ u__get_osfhandle(int fd){ struct fdent *f=fd_get(fd); if(!f){ set_errno(EBADF); return (HANDLE)-1; } return f->h; }
 static int W_ u__open_osfhandle(HANDLE h, int fl){ return fd_new(h,!(fl&O_BINARY),(fl&O_APPEND)!=0,h==3||h==7||h==11); }
-static int W_ u__dup(int fd){ struct fdent *f=fd_get(fd); if(!f){ set_errno(EBADF); return -1; } HANDLE h=f->h; if(pipe_is_handle(h)) pipe_addref(h); return fd_new(h,f->text,f->append,1); }
-static int W_ u__dup2(int a, int b){ struct fdent *f=fd_get(a); if(!f || b<0 || b>=MAXFD){ set_errno(EBADF); return -1; } fd_get(b); fds[cur->pid][b]=*f; fds[cur->pid][b].isdev=1; return 0; }
+static HANDLE dup_h(HANDLE h){ HANDLE n=h; KCALL(BOOL (W_*)(HANDLE,HANDLE,HANDLE,HANDLE*,DWORD,BOOL,DWORD),DuplicateHandle)((HANDLE)-1,h,(HANDLE)-1,&n,0,1,2); return n; }
+static int W_ u__dup(int fd){ struct fdent *f=fd_get(fd); if(!f){ set_errno(EBADF); return -1; } HANDLE h=dup_h(f->h); return fd_new(h,f->text,f->append,is_std(h)); }
+static int W_ u__dup2(int a, int b){
+  struct fdent *f=fd_get(a); if(!f || b<0 || b>=MAXFD){ set_errno(EBADF); return -1; } if(a==b) return 0;
+  struct fdent n=*f, *o=fd_get(b); n.h=dup_h(f->h); n.isdev=(u8)is_std(n.h); if(o && !is_std(o->h)) KCALL(BOOL (W_*)(HANDLE),CloseHandle)(o->h);
+  fds[cur->pid][b]=n; std_set(b,n.h); return 0; }
 static int W_ u__locking(int fd, int m, i32 n){ (void)fd;(void)m;(void)n; return 0; }
 static int W_ u__pipe(int *fds2, u32 sz, int fl){
   HANDLE r,w; if(!KCALL(BOOL (W_*)(HANDLE*,HANDLE*,void*,DWORD),CreatePipe)(&r,&w,0,sz)) return -1;
-  fds2[0]=fd_new(r,!(fl&O_BINARY),0,0); fds2[1]=fd_new(w,!(fl&O_BINARY),0,0); return 0;
+  fds2[0]=fd_new(r,is_text(fl),0,0); fds2[1]=fd_new(w,is_text(fl),0,0); return 0;
 }
 static int W_ u__getmaxstdio(void){ return 512; }
 static int W_ u__setmaxstdio(int n){ return n; }
@@ -583,10 +596,10 @@ static struct ufile *W_ u___acrt_iob_func(u32 i){ return stdf((int)(i%3)); }
 static struct ufile *W_ u___iob_func(void){ stdf(0); stdf(1); stdf(2); return files_; }
 static struct ufile *file_from_fd(int fd){ if(fd<0) return 0; for(int i=3;i<MAXFILE;i++) if(!files_[i].used){ struct ufile *f=&files_[i]; memset(f,0,sizeof *f); f->used=1; f->fd=fd; f->owner_pid=(u8)(cur? cur->pid : 0); return f; } set_errno(24); return 0; }
 static int mode_flags(const char *m){
-  int fl=0; char c=m[0]; int plus=0, bin=0; for(const char *p=m+1;*p;p++){ if(*p=='+') plus=1; else if(*p=='b') bin=1; else if(*p==',') break; }
+  int fl=0; char c=m[0]; int plus=0, bin=0; for(const char *p=m+1;*p;p++){ if(*p=='+') plus=1; else if(*p=='b') bin=O_BINARY; else if(*p=='t') bin=O_TEXT; else if(*p==',') break; }
   if(c=='r') fl= plus? O_RDWR : O_RDONLY; else if(c=='w') fl=(plus? O_RDWR : O_WRONLY)|O_CREAT|O_TRUNC; else if(c=='a') fl=(plus? O_RDWR : O_WRONLY)|O_CREAT|O_APPEND; else return -1;
   for(const char *p=m+1;*p;p++) if(*p=='x') fl|=O_EXCL;
-  return fl|(bin? O_BINARY : 0);
+  return fl|bin;
 }
 static struct ufile *fopen_a(const char *path, const char *mode){
   int fl=mode_flags(mode); if(fl<0){ set_errno(EINVAL); return 0; }

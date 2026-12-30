@@ -141,7 +141,7 @@ static BOOL WINAPI i_CreatePipe(u64 *rd, u64 *wr, void *sa, DWORD size){
   ref_add(p,0,cur->pid); ref_add(p,1,cur->pid); u64 base=PIPE_BASE+(u64)(p-P)*2; if(rd) *rd=base; if(wr) *wr=base+1; return 1;
 }
 static BOOL WINAPI i_PeekNamedPipe(u64 h, u8 *buf, DWORD n, DWORD *rd, DWORD *avail, DWORD *left){
-  if(!pipe_is_handle(h)){ win32_set_last_error(ERR_INVALID_HANDLE); return 0; }
+  h=std_target(h); if(!pipe_is_handle(h)){ win32_set_last_error(ERR_INVALID_HANDLE); return 0; }
   struct pipe *p=pp(h); int rr=rx_ring(p,side(h)); if(rr<0){ win32_set_last_error(5); return 0; }
   u32 have=p->w[rr]-p->r[rr]; if(have==0 && p->refs[1-side(h)]<=0){ win32_set_last_error(ERR_BROKEN_PIPE); return 0; }
   u32 k=have<n? have : n; if(buf) for(u32 i=0;i<k;i++) buf[i]=p->buf[rr][(p->r[rr]+i)%p->cap[rr]];
@@ -210,7 +210,7 @@ static BOOL WINAPI i_GetNamedPipeHandleStateA(u64 h, DWORD *st, DWORD *cur_, DWO
 #define MAXVIEW 8192
 #define MAPBASE 0x40000
 struct fmap { u8 used, write, borrowed, adopted; int refs, views;                /* borrowed: base is the file's own data (read-only mapping) */ char name[64]; u8 *base; u64 size; struct ramfile *f; };
-struct view { u8 *p; u64 len; int map; };
+struct view { u8 *p; u64 len; int map, pid; };
 static struct fmap M[MAXMAP]; static struct view V[MAXVIEW];
 int map_is_handle(u64 h){ return h>=MAPBASE && h<MAPBASE+MAXMAP && M[h-MAPBASE].used; }
 void ipc_report(void){                                                       /* Ctrl+F12: what pipes and shared memory hold (memory leaks) */
@@ -260,7 +260,7 @@ static void *view_map(u64 h, DWORD hi, DWORD lo, u64 bytes){
   if(!map_is_handle(h)){ win32_set_last_error(ERR_INVALID_HANDLE); return 0; }
   struct fmap *m=&M[h-MAPBASE]; u64 off=((u64)hi<<32)|lo; if(off>=m->size){ win32_set_last_error(ERR_INVALID_PARAMETER); return 0; }
   int v=-1; for(int i=0;i<MAXVIEW;i++) if(!V[i].p){ v=i; break; } if(v<0){ kdbg("  [map!] MapViewOfFile: all %d views in use (pid %d)\n",MAXVIEW,cur->pid); win32_set_last_error(8); return 0; }
-  V[v].p=m->base+off; V[v].len=bytes? bytes : m->size-off; V[v].map=(int)(m-M); m->views++; return V[v].p;
+  V[v].p=m->base+off; V[v].len=bytes? bytes : m->size-off; V[v].map=(int)(m-M); V[v].pid=cur->pid; m->views++; return V[v].p;
 }
 static void *WINAPI i_MapViewOfFile(u64 h, DWORD acc, DWORD hi, DWORD lo, u64 bytes){ void *r=view_map(h,hi,lo,bytes);
   if(map_trace()){ kdbg("  [map] MapViewOfFile(%p, access %x, off %x:%x, %p bytes) = %p pid %d:",(void*)h,acc,hi,lo,(void*)bytes,r,cur->pid);
@@ -271,7 +271,14 @@ static void flush_map(struct fmap *m){ if(m->f && m->write) fs_file_write_at(m->
 static BOOL WINAPI i_FlushViewOfFile(void *p, u64 n){ (void)n; for(int i=0;i<MAXVIEW;i++) if(V[i].p==(u8*)p){ flush_map(&M[V[i].map]); return 1; } return 0; }
 static BOOL WINAPI i_UnmapViewOfFile(void *p){
   if(map_trace()) kdbg("  [map] UnmapViewOfFile(%p)\n",p);
-  for(int i=0;i<MAXVIEW;i++) if(V[i].p==(u8*)p){ struct fmap *m=&M[V[i].map]; V[i].p=0; flush_map(m); m->views--; map_release(m); return 1; }
+  int v=-1; for(int i=0;i<MAXVIEW && v<0;i++) if(V[i].p==(u8*)p) v=i;
+  /* On Windows views start at multiples of 64 KB, and Firefox rounds down to one to get the view's address back (JavaScript's mapped buffers). Here a view of
+     a file is the file's own data in memory, wherever that is, and what was rounded was up to 64 KB into it: take the program's view that this address is in,
+     or else the one that begins in the 64 KB after it. */
+  for(int in=1;in>=0 && v<0 && p && !((u64)p&0xFFFF);in--) for(int i=0;i<MAXVIEW && v<0;i++) if(V[i].p && V[i].pid==cur->pid && M[V[i].map].f){
+    u64 a=(u64)V[i].p, q=(u64)p; if(in? a<q && a+0x10000>q && a+V[i].len>q : a>q && a<q+0x10000) v=i; }
+  if(v>=0){ struct fmap *m=&M[V[v].map]; V[v].p=0; flush_map(m); m->views--; map_release(m); return 1; }
+  char at[64]; if(!dll_addr_name((u64)CALLER(),at,sizeof at)) at[0]=0; kdbg("  [map!] UnmapViewOfFile(%p): no view there (%s, from %s)\n",p,cur->name,at);
   win32_set_last_error(ERR_INVALID_PARAMETER); return 0;
 }
 

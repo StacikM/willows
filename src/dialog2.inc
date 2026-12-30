@@ -1,7 +1,7 @@
 /* Willows dialog manager (included into wm.c after the message functions):
    resource lookup, dialog templates, DialogBox/CreateDialog, the modal loop and keyboard navigation, plus
    the user32/kernel32 entry points that go with them and wide-string window functions. */
-struct dlgst { i64 result; int done; int defid; i64 msgres; int modal; };
+struct dlgst { i64 result; int done; int defid; int modal; };
 static i32 WINAPI w_PeekMessageA(u8 *msg, u64 h, u32 lo, u32 hi, u32 rm);
 static i32 WINAPI w_GetMessageA(u8 *msg, u64 h, u32 lo, u32 hi);
 static i32 WINAPI w_TranslateMessage(const u8 *msg);
@@ -117,6 +117,7 @@ static int ctrl_type_for(const char *cls, u32 style){
   if(!stricmp(cls, "LISTBOX")) return CT_LIST;
   if(!stricmp(cls, "COMBOBOX")) return CT_COMBO;
   if(!stricmp(cls, "SysTreeView32")) return CT_TREE;
+  if(!stricmp(cls, "msctls_progress32")) return CT_PROG;
   return 0;
 }
 static int is_dialog_wnd(u64 h){ struct wnd *w = get(h); return w && w->kind == K_DIALOG; }
@@ -127,6 +128,7 @@ static u64 make_ctrl(u64 parent, int ct, const char *text, u32 style, int x, int
   if(ct == CT_LIST || ct == CT_COMBO) lst_of(c)->sel = -1;
   if(ct == CT_CHECK || ct == CT_RADIO || ct == CT_PUSH || ct == CT_EDIT || ct == CT_STATIC || ct == CT_GROUP) settext(c, text ? text : "");
   if(ct == CT_EDIT){ struct edt *e = edt_of(c); e->pw = (style & ES_PASSWORD) ? '*' : 0; e->sel0 = e->sel1 = (int)c->tlen; }
+  if(ct == CT_PROG){ c->extra[1] = 100; c->extra[2] = 10; }                          /* PBM_SETRANGE, PBM_SETSTEP: Windows' defaults */
   if(ct == CT_COMBO){ c->extra[0] = (u64)h; if(c->h > 22) c->h = 22; }
   c->visible = (style & WS_VISIBLE) ? 1 : 0; created = 1; dirty = 1; return hof(c);
 }
@@ -154,8 +156,11 @@ static u64 build_dialog(const u8 *t, u64 owner_hwnd, u64 dlgproc, i64 lparam, in
   int cw = DLU_X(dcx), ch = DLU_Y(dcy);
   int idx = -1; for(int i = 0; i < MAXW; i++) if(!W[i].used){ idx = i; break; } if(idx < 0) return 0;
   struct wnd *w = &W[idx]; memset(w, 0, sizeof *w); w->used = 1; w->owner = cur->pid; w->tid = thread_cur_tid(); w->kind = K_DIALOG; w->proc = B_DIALOG; w->style = WS_CAPTION | WS_VISIBLE; w->seq = ++g_seq;
-  w->w = cw + 2 * FRAME; w->h = ch + FRAME + TITLE_H + FRAME; w->x = ((int)gfx_w - w->w) / 2 + 12 * nz; w->y = ((int)gfx_h - TB_H - w->h) / 2 - 10 + 12 * nz; if(w->x < 0) w->x = 0; if(w->y < 0) w->y = 0;
-  settext(w, title); w->userdata = dlgproc; { u64 o = owner_hwnd; while(get(o) && (get(o)->style & WS_CHILD)) o = get(o)->parent; if(get(o) && get(o) != w) w->ownerw = o; }   /* stays above its owner and gets no icon of its own in the dock */
+  int child = (style & WS_CHILD) && get(owner_hwnd);                                /* a page inside another window, as installers have them */
+  if(child){ w->style = style & ~(u32)WS_CAPTION; w->exstyle = ex; w->parent = owner_hwnd; w->x = DLU_X(dx); w->y = DLU_Y(dy); w->w = cw; w->h = ch; }
+  else { w->w = cw + 2 * FRAME; w->h = ch + FRAME + TITLE_H + FRAME; w->x = ((int)gfx_w - w->w) / 2 + 12 * nz; w->y = ((int)gfx_h - TB_H - w->h) / 2 - 10 + 12 * nz; if(w->x < 0) w->x = 0; if(w->y < 0) w->y = 0; }
+  settext(w, title); w->dlgproc = dlgproc;                                                      /* (programs read and change it as DWLP_DLGPROC: installers' pages) */
+  if(!child){ u64 o = owner_hwnd; while(get(o) && (get(o)->style & WS_CHILD)) o = get(o)->parent; if(get(o) && get(o) != w) w->ownerw = o; }   /* stays above its owner and gets no icon of its own in the dock */
   struct dlgst *d = kmalloc(sizeof *d, 16); d->modal = modal; d->defid = 1; w->ext = d; u64 h = hof(w);
   u64 firstfocus = 0;
   for(int i = 0; i < cdit; i++){
@@ -168,25 +173,24 @@ static u64 build_dialog(const u8 *t, u64 owner_hwnd, u64 dlgproc, i64 lparam, in
     char text[300]; u32 tord; p = read_szord(p, text, sizeof text, &tord);
     int extra = *(const u16 *)p; p += 2 + extra; if(ext && 0) p += 0;
     int ct = ctrl_type_for(cls, istyle); if(!ct){ if(!stricmp(cls, "SCROLLBAR")) continue; ct = CT_STATIC; }
-    if((istyle & 0x1F) == 3 && ct == CT_STATIC){ continue; }                    /* SS_ICON */
-    u32 vis = istyle | WS_VISIBLE; if(!(istyle & WS_VISIBLE) && 0) vis = istyle;
     if(ct == CT_PUSH && (istyle & 0xF) == 1) ((struct dlgst *)w->ext)->defid = (int)id;
     u64 c = make_ctrl(h, ct, text, istyle & ~(u32)WS_VISIBLE, DLU_X(ix), DLU_Y(iy), DLU_X(icx), DLU_Y(icy), id);
-    struct wnd *cw2 = get(c); if(cw2){ cw2->visible = (istyle & WS_VISIBLE) ? 1 : 1; if(istyle & 0x08000000u) cw2->visible = 1; if(!firstfocus && (istyle & WS_TABSTOP) && !(istyle & WS_DISABLED) && ct != CT_STATIC && ct != CT_GROUP) firstfocus = c; (void)vis; }
+    struct wnd *cw2 = get(c); if(cw2){ cw2->visible = (istyle & WS_VISIBLE) ? 1 : 0; if(!firstfocus && cw2->visible && (istyle & WS_TABSTOP) && !(istyle & WS_DISABLED) && ct != CT_STATIC && ct != CT_GROUP) firstfocus = c; }
   }
-  w->visible = 0; Z[nz++] = h; created = 1;
+  w->visible = 0; if(!child) Z[nz++] = h; created = 1;
   i64 r = send(h, WM_INITDIALOG, firstfocus, lparam);
   if(!get(h)) return 0;
-  w = get(h); w->visible = 1; raise_top(h);
+  w = get(h); if(!modal && !(style & WS_VISIBLE)) return h;                         /* CreateDialog: the program shows it when it wants to */
+  w->visible = 1; if(child){ dirty = 1; return h; } raise_top(h);
   if(r && firstfocus) set_focus(firstfocus); else if(!r) { /* the program chose the focus itself (or none) */ if(!get(g_focus) || W[(g_focus - 0x10000) >> 2].parent != h) set_focus(firstfocus ? firstfocus : h); } else set_focus(h);
   dirty = 1; return h;
 }
 static i64 dlg_proc(u64 h, u32 m, u64 wp, i64 lp){
   struct wnd *w = get(h); if(!w) return 0; struct dlgst *d = (struct dlgst *)w->ext;
-  if(w->userdata){
-    u64 f = w->userdata; i64 r = PROG(f, ((wndproc_t)f)(h, m, wp, lp));
+  if(w->dlgproc){
+    u64 f = w->dlgproc; i64 r = PROG(f, ((wndproc_t)f)(h, m, wp, lp));
     w = get(h); if(!w) return r; d = (struct dlgst *)w->ext;
-    if(r){ if(m == WM_INITDIALOG) return r; return d ? d->msgres : 1; }
+    if((i32)r){ if(m == WM_INITDIALOG || (m >= 0x132 && m <= 0x138)) return r; return procs[w->owner].img.is32 ? ((i32 *)w->extra)[0] : (i64)w->extra[0]; }      /* DWLP_MSGRESULT; WM_CTLCOLOR...: the brush */
   }
   switch(m){
     case WM_CLOSE: post(h, WM_COMMAND, 2, 0); return 0;
@@ -198,20 +202,22 @@ static i64 dlg_proc(u64 h, u32 m, u64 wp, i64 lp){
 }
 
 /* ---- keyboard navigation (IsDialogMessage) ---- */
+static int dlg_has(u64 dlg, const struct wnd *c){                       /* a control of this dialog, or of a page shown in it */
+  for(u64 p = c->parent; get(p); p = get(p)->parent){ if(p == dlg) return 1; if(!get(p)->visible) return 0; } return 0;
+}
 static struct wnd *dlg_next_tab(u64 dlg, struct wnd *from, int dir){
   struct wnd *best = 0; u32 bseq = 0;
-  for(int i = 0; i < MAXW; i++){ struct wnd *c = &W[i]; if(!c->used || c->parent != dlg || c->kind != K_CTRL || c->disabled || !c->visible) continue; if(!(c->style & WS_TABSTOP)) continue;
+  for(int i = 0; i < MAXW; i++){ struct wnd *c = &W[i]; if(!c->used || !dlg_has(dlg, c) || c->kind != K_CTRL || c->disabled || !c->visible) continue; if(!(c->style & WS_TABSTOP)) continue;
     if(c->ctype == CT_STATIC || c->ctype == CT_GROUP || c->ctype == CT_LINE) continue;
     u32 s = c->seq; if(from){ if(dir > 0 ? s > from->seq : s < from->seq){ if(!best || (dir > 0 ? s < bseq : s > bseq)){ best = c; bseq = s; } } }
     else if(!best || (dir > 0 ? s < bseq : s > bseq)){ best = c; bseq = s; } }
-  if(!best && from){ for(int i = 0; i < MAXW; i++){ struct wnd *c = &W[i]; if(!c->used || c->parent != dlg || c->kind != K_CTRL || c->disabled || !c->visible || !(c->style & WS_TABSTOP)) continue; if(c->ctype == CT_STATIC || c->ctype == CT_GROUP || c->ctype == CT_LINE) continue; if(!best || (dir > 0 ? c->seq < bseq : c->seq > bseq)){ best = c; bseq = c->seq; } } }
+  if(!best && from){ for(int i = 0; i < MAXW; i++){ struct wnd *c = &W[i]; if(!c->used || !dlg_has(dlg, c) || c->kind != K_CTRL || c->disabled || !c->visible || !(c->style & WS_TABSTOP)) continue; if(c->ctype == CT_STATIC || c->ctype == CT_GROUP || c->ctype == CT_LINE) continue; if(!best || (dir > 0 ? c->seq < bseq : c->seq > bseq)){ best = c; bseq = c->seq; } } }
   return best;
 }
 static int dlg_is_msg(u64 dlg, const u8 *msg){
   struct wnd *d = get(dlg); if(!d || d->kind != K_DIALOG) return 0;
   u64 target = *(const u64 *)msg; u32 m = *(const u32 *)(msg + 8); u64 wp = *(const u64 *)(msg + 16);
-  struct wnd *t = get(target); if(!t) return 0; u64 dh = t->parent ? t->parent : target; if(t->kind == K_DIALOG) dh = target;
-  if(dh != dlg) return 0;
+  struct wnd *t = get(target); if(!t || (target != dlg && !dlg_has(dlg, t))) return 0;
   if(m == WM_KEYDOWN){
     int vk = (int)wp; struct dlgst *st = (struct dlgst *)d->ext;
     if(vk == 0x09){ struct wnd *n = dlg_next_tab(dlg, t->kind == K_CTRL ? t : 0, kb_vk(0x10) ? -1 : 1); if(n) set_focus(hof(n)); return 1; }
@@ -223,7 +229,7 @@ static int dlg_is_msg(u64 dlg, const u8 *msg){
     if(vk == 0x1B){ if(t->kind == K_CTRL && t->ctype == CT_LIST && t->id == 0xC0DE) return 0; post(dlg, WM_COMMAND, 2, 0); return 1; }
     if(t->kind == K_CTRL && t->ctype == CT_RADIO && (vk >= 0x25 && vk <= 0x28)){        /* arrows move within a radio group */
       int dir = (vk == 0x25 || vk == 0x26) ? -1 : 1; struct wnd *best = 0;
-      for(int i = 0; i < MAXW; i++){ struct wnd *c = &W[i]; if(!c->used || c->parent != dlg || c->ctype != CT_RADIO || c->disabled) continue; if(dir > 0 ? c->seq > t->seq : c->seq < t->seq){ if(c != t && (c->seq < t->seq ? !(t->style & WS_GROUP) : !(c->style & WS_GROUP))) if(!best || (dir > 0 ? c->seq < best->seq : c->seq > best->seq)) best = c; } }
+      for(int i = 0; i < MAXW; i++){ struct wnd *c = &W[i]; if(!c->used || c->parent != t->parent || c->ctype != CT_RADIO || c->disabled) continue; if(dir > 0 ? c->seq > t->seq : c->seq < t->seq){ if(c != t && (c->seq < t->seq ? !(t->style & WS_GROUP) : !(c->style & WS_GROUP))) if(!best || (dir > 0 ? c->seq < best->seq : c->seq > best->seq)) best = c; } }
       if(best){ set_focus(hof(best)); ctrl_proc(hof(best), BM_CLICK, 0, 0); } return 1;
     }
   }
@@ -278,7 +284,7 @@ static i32 WINAPI w_IsDialogMessageA(u64 dlg, const u8 *msg){
   if(dlg_is_msg(dlg, msg)) return 1;
   u32 m = *(const u32 *)(msg + 8);
   if(m == WM_KEYDOWN || m == WM_KEYUP || m == WM_CHAR){                  /* like Windows: the dialog manager translates and delivers keys itself */
-    struct wnd *t = get(*(const u64 *)msg); if(!t) return 0; u64 dh = t->kind == K_DIALOG ? *(const u64 *)msg : t->parent; if(dh != dlg) return 0;
+    struct wnd *t = get(*(const u64 *)msg); if(!t || (*(const u64 *)msg != dlg && !dlg_has(dlg, t))) return 0;
     w_TranslateMessage(msg); w_DispatchMessageA(msg); return 1;
   }
   return 0;
@@ -315,6 +321,7 @@ static i64 wide_msg(u64 h, u32 m, u64 wp, i64 lp, int post_it){
   return send(h, m, wp, lp);
 }
 static i64 WINAPI w_SendMessageW(u64 h, u32 m, u64 wp, i64 lp){ return wide_msg(h, m, wp, lp, 0); }
+static i64 WINAPI w_SendDlgItemMessageW(u64 dlg, i32 id, u32 m, u64 wp, i64 lp){ struct wnd *c = dlg_item(dlg, id); return c ? wide_msg(hof(c), m, wp, lp, 0) : 0; }
 static i32 WINAPI w_PostMessageW(u64 h, u32 m, u64 wp, i64 lp){ return (i32)wide_msg(h, m, wp, lp, 1); }
 static i64 WINAPI w_DefWindowProcW(u64 h, u32 m, u64 wp, i64 lp){                /* text reaching a window procedure is already narrow ... */
   if(m == WM_SETTEXT && lp && (const char *)lp != narrowed_text){ char a[512]; wd_to_a((const u16 *)lp, a, sizeof a); return def_proc(h, m, wp, (i64)a); }   /* ... unless the program passes its own wide text (Firefox sets its title this way) */
@@ -327,7 +334,7 @@ static i64 WINAPI w_DispatchMessageW(const u8 *msg){ return w_DispatchMessageA(m
 #define DLG_EXPORTS \
   U(DialogBoxParamA), U(DialogBoxParamW), U(DialogBoxIndirectParamA), U(DialogBoxIndirectParamW), U(CreateDialogParamA), U(CreateDialogParamW), U(CreateDialogIndirectParamA), U(CreateDialogIndirectParamW), \
   U(EndDialog), U(GetDlgItem), U(GetDlgCtrlID), U(SetDlgItemTextA), U(SetDlgItemTextW), U(GetDlgItemTextA), U(GetDlgItemTextW), U(SetDlgItemInt), U(GetDlgItemInt), U(SendDlgItemMessageA), \
-  {"user32","SendDlgItemMessageW",w_SendDlgItemMessageA}, U(CheckDlgButton), U(IsDlgButtonChecked), U(CheckRadioButton), U(EnableWindow), U(IsWindowEnabled), U(IsDialogMessageA), {"user32","IsDialogMessageW",w_IsDialogMessageA}, \
+  U(SendDlgItemMessageW), U(CheckDlgButton), U(IsDlgButtonChecked), U(CheckRadioButton), U(EnableWindow), U(IsWindowEnabled), U(IsDialogMessageA), {"user32","IsDialogMessageW",w_IsDialogMessageA}, \
   U(DefDlgProcA), {"user32","DefDlgProcW",w_DefDlgProcA}, U(MapDialogRect), U(GetDialogBaseUnits), U(GetNextDlgTabItem), U(GetNextDlgGroupItem), U(MessageBeep), \
   U(LoadStringA), U(LoadStringW), \
   {"kernel32","FindResourceA",k_FindResourceA}, {"kernel32","FindResourceW",k_FindResourceW}, {"kernel32","FindResourceExA",k_FindResourceExA}, {"kernel32","FindResourceExW",k_FindResourceExW}, {"kernel32","LoadResource",k_LoadResource}, {"kernel32","LockResource",k_LockResource}, {"kernel32","SizeofResource",k_SizeofResource}, \

@@ -171,12 +171,12 @@ static void *heap32(u64 n, u64 cap, int cl){
 }
 static void heap32_free(void *p, u64 cap){ if(cap>(256u<<10)) vmem_release((u8*)p-4096); else { int cl=hclass(cap); *(void**)p=hfree32[cl]; hfree32[cl]=p; } }
 int mm_plain(u64 a, u64 n){ return a+n<0x100000000ull && a+n>=a && !(a<WIN_HI && a+n>WIN_LO) && !(a<A32_HI && a+n>A32_LO); }      /* is the address the physical one? (for DMA) */
-void *heap_alloc(u64 n){
+static inline __attribute__((always_inline)) void *heap_get(u64 n, int low){
   if(!n) n=1;
   u64 cap; int cl=-1;
   if(n<=(256u<<10)){ cl=hclass(n); cap=(u64)1<<cl; }
   else cap=(n+4095)&~4095ull;
-  { extern struct proc *cur; if((cur && cur->teb32) || heap_low) return heap32(n,cap,cl); }
+  if(low) return heap32(n,cap,cl);
   void *blk=NULL;
   if(cl>=0){ if(hfree_[cl]){ blk=hfree_[cl]; hfree_[cl]=*(void**)blk; heap_free_bytes-=cap; } }
   else { u8 *k=vmem_kbig_alloc(cap+4096);                            /* pool pages (vmem.c): header in the first page, zeroed already */
@@ -187,6 +187,10 @@ void *heap_alloc(u64 n){
     if(!h) return NULL; h[0]=cap; blk=h+2; }
   ((u64*)blk)[-1]=n; memset(blk,0,n); return blk;
 }
+void *heap_alloc(u64 n){ extern struct proc *cur; return heap_get(n,(cur && cur->teb32) || heap_low); }
+/* What programs never get a pointer to, such as what is in files: not from A32 even while a 32-bit program runs. The files an installer
+   writes would fill it (Git's: 440 MB). */
+void *heap_alloc_kernel(u64 n){ return heap_get(n,0); }
 /* Program allocations (HeapAlloc, malloc, LocalAlloc, CoTaskMemAlloc ...): the same heap, but each block is on its process's list
    and freed when the process ends - a program that exits (or crashes) without freeing must not keep the memory. Layout: an ordinary
    block holding [prev][next][PROG tag | pid][size], then the program's bytes; the tag sits where heap_free/heap_size/heap_realloc
@@ -217,6 +221,8 @@ void heap_free(void *p){
   if(!p) return;
   if(is_prog(p)){ u64 *b=(u64*)p-4; prog_unlink(b); b[2]=0; heap_free(b); return; }
   u64 cap=((u64*)p)[-2];
+  if(!cap){                                                         /* a program's block that is free already (see above): putting it on a list would hand out its middle later */
+    extern struct proc *cur; static u32 said; if(said++<20) kdbg("  [heap!] %s freed %p twice (from %p)\n",cur? cur->name : "the kernel",p,__builtin_return_address(0)); return; }
   if((u64)p>=A32_LO && (u64)p<A32_HI){ heap32_free(p,cap); return; }
   if(vmem_is_kbig(p)){ u8 *k=(u8*)p-4096; kbig_note(k,*(void**)k,-(i64)cap); vmem_kbig_free(k,cap+4096); return; }
   heap_free_bytes+=cap;

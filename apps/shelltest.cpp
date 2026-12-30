@@ -9,6 +9,9 @@
 #include <shobjidl.h>
 #include <propsys.h>
 #include <propkey.h>
+#include <tlhelp32.h>
+#include <io.h>
+#include <fcntl.h>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -99,6 +102,56 @@ static void bar_checks(){
   APPBARDATA ab; memset(&ab, 0, sizeof ab); ab.cbSize = sizeof ab; check("the taskbar's place", SHAppBarMessage(ABM_GETTASKBARPOS, &ab) && ab.uEdge == ABE_BOTTOM && ab.rc.right > ab.rc.left);
   PWSTR s = nullptr; check("the application id is told back", SetCurrentProcessExplicitAppUserModelID(L"Willows.ShellTest") == S_OK && GetCurrentProcessExplicitAppUserModelID(&s) == S_OK && !std::wcscmp(s, L"Willows.ShellTest")); CoTaskMemFree(s);
 }
+/* what installers, git and Firefox Portable stumbled over */
+static std::string slurp(const std::wstring &p){ std::string s; HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, 3, nullptr, OPEN_EXISTING, 0, nullptr); char b[512]; DWORD n = 0;
+  if(h != INVALID_HANDLE_VALUE){ while(ReadFile(h, b, sizeof b, &n, nullptr) && n) s.append(b, n); CloseHandle(h); } return s; }
+static int run(const wchar_t *line, HANDLE out, HANDLE err){                               /* its exit code, -1: did not start */
+  std::wstring l = line; STARTUPINFOW si; memset(&si, 0, sizeof si); si.cb = sizeof si; si.dwFlags = STARTF_USESTDHANDLES; si.hStdInput = GetStdHandle(STD_INPUT_HANDLE); si.hStdOutput = out; si.hStdError = err;
+  PROCESS_INFORMATION pi; if(!CreateProcessW(nullptr, &l[0], nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) return -1;
+  DWORD c = 0; WaitForSingleObject(pi.hProcess, 10000); GetExitCodeProcess(pi.hProcess, &c); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); return (int)c; }
+typedef ULONGLONG (WINAPI *count_fn)(void);
+static count_fn counter(){ return (count_fn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32"), "GetTickCount64"); }
+static int patch(){                                                                         /* a program that changes a Windows function for itself (mov eax, 77; ret) and ends */
+  unsigned char *p = (unsigned char *)(void *)counter(); DWORD old; VirtualProtect(p, 6, PAGE_EXECUTE_READWRITE, &old); const unsigned char c[6] = { 0xB8, 77, 0, 0, 0, 0xC3 }; memcpy(p, c, 6);
+  FlushInstructionCache(GetCurrentProcess(), p, 6); return counter()() == 77 ? 5 : 6; }
+static int told[3]; static INT_PTR seen_proc;
+static LRESULT CALLBACK act_proc(HWND h, UINT m, WPARAM w, LPARAM l){ if(m == WM_ACTIVATE) told[LOWORD(w) ? 0 : 1]++; if(m == WM_SETFOCUS && told[0]) told[2] = 1; return DefWindowProcW(h, m, w, l); }
+static INT_PTR CALLBACK dlg_two(HWND h, UINT m, WPARAM, LPARAM){ if(m == WM_USER + 1){ SetWindowLongPtrW(h, DWLP_MSGRESULT, 4321); return TRUE; } return FALSE; }
+static INT_PTR CALLBACK dlg_one(HWND h, UINT m, WPARAM, LPARAM){ if(m == WM_INITDIALOG) seen_proc = GetWindowLongPtrW(h, DWLP_DLGPROC); return FALSE; }
+static void pump(int ms){ MSG m; for(int i = 0; i < ms / 10; i++){ while(PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)){ TranslateMessage(&m); DispatchMessageW(&m); } Sleep(10); } }
+static void compat_checks(){
+  wchar_t w[300], dir[300]; char a[300]; std::wstring me = L"\"" + self() + L"\""; HANDLE con = GetStdHandle(STD_OUTPUT_HANDLE); GetTempPathW(300, dir);
+  int r = run((me + L" patch").c_str(), con, con); ULONGLONG t0 = counter()(); Sleep(30); ULONGLONG t1 = counter()();
+  check("a function changed by one program stays whole for the others", r == 5 && t1 > t0 && t1 - t0 < 5000);
+  UINT need = GetSystemDirectoryW(w, 2), len = GetSystemDirectoryW(w, 300); check("GetSystemDirectory asks for the room it needs", len == wcslen(w) && need == len + 1);
+  need = GetEnvironmentVariableW(L"SystemRoot", nullptr, 0); len = GetEnvironmentVariableW(L"SystemRoot", w, 300); check("so does GetEnvironmentVariableW", len && need == len + 1);
+  UINT id = GetTempFileNameW(dir, L"wil", 0, w); std::wstring tmp = w; WIN32_FILE_ATTRIBUTE_DATA fa; check("GetTempFileName makes the file", id && GetFileAttributesExW(w, GetFileExInfoStandard, &fa) && fa.nFileSizeLow == 0);
+  wsprintfW(w, L"%S|%hs|%05d|%-4s|%lX", "ab", "cd", 42, L"x", 255L); wsprintfA(a, "%s %c%%", "ab", 'c'); check("wsprintf", !wcscmp(w, L"ab|cd|00042|x   |FF") && !std::strcmp(a, "ab c%"));
+  HANDLE n = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, 3, nullptr, OPEN_EXISTING, 0, nullptr); DWORD put = 0, got = 9;
+  check("NUL swallows everything and is empty", n != INVALID_HANDLE_VALUE && WriteFile(n, "abc", 3, &put, nullptr) && put == 3 && ReadFile(n, a, 5, &got, nullptr) && got == 0);
+  HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 3, nullptr, OPEN_EXISTING, 0, nullptr); WriteFile(f, "12345", 5, &put, nullptr); CloseHandle(f);
+  f = CreateFileW(tmp.c_str(), FILE_APPEND_DATA, 3, nullptr, OPEN_EXISTING, 0, nullptr); BOOL ok = WriteFile(f, "67", 2, &put, nullptr); SetFilePointer(f, 0, nullptr, FILE_BEGIN); ok = ok && WriteFile(f, "89", 2, &put, nullptr); CloseHandle(f);
+  check("a file opened to append", ok && slurp(tmp) == "123456789");
+  SECURITY_ATTRIBUTES sa = { sizeof sa, nullptr, TRUE }; f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 3, &sa, CREATE_ALWAYS, 0, nullptr); std::wstring tmp2 = tmp + L".err"; HANDLE e = CreateFileW(tmp2.c_str(), GENERIC_WRITE, 3, &sa, CREATE_ALWAYS, 0, nullptr);
+  r = run((me + L" say").c_str(), f, e); CloseHandle(f); CloseHandle(e); check("a program's output and errors go to two files", r == 3 && slurp(tmp).substr(0, 3) == "out" && slurp(tmp2).substr(0, 3) == "err");      /* (Windows ends the lines with \r\n, Willows' C runtime with \n on a standard handle) */
+  f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 3, &sa, CREATE_ALWAYS, 0, nullptr); r = run((L"cmd.exe /c \"" + me + L" say\"").c_str(), f, n); CloseHandle(f); CloseHandle(n); check("cmd /c: the output and the exit code", r == 3 && slurp(tmp).find("out") != std::string::npos);
+  int fd = _dup(1); f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 3, nullptr, CREATE_ALWAYS, 0, nullptr); int g = _open_osfhandle((intptr_t)f, _O_BINARY); std::fflush(stdout); _dup2(g, 1); _close(g); ok = _write(1, "to\n", 3) == 3; _dup2(fd, 1); _close(fd);
+  check("_dup2 sends the output elsewhere and back", ok && slurp(tmp) == "to\n" && _get_osfhandle(1) != -1);
+  DEVMODEW dm; memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm; check("the screen's mode", EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm) && (int)dm.dmPelsWidth == GetSystemMetrics(SM_CXSCREEN) && dm.dmBitsPerPel == 32 && !EnumDisplaySettingsW(nullptr, 1, &dm));
+  HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); PROCESSENTRY32W pe; pe.dwSize = sizeof pe; bool found = false; for(BOOL m = Process32FirstW(sn, &pe); m; m = Process32NextW(sn, &pe)) if(pe.th32ProcessID == GetCurrentProcessId()) found = !_wcsicmp(pe.szExeFile, L"shelltest.exe");
+  CloseHandle(sn); check("the list of programs", found);
+  std::wstring d = std::wstring(dir) + L"sh tree"; CreateDirectoryW(d.c_str(), nullptr); CreateDirectoryW((d + L"\\in").c_str(), nullptr); CopyFileW(tmp.c_str(), (d + L"\\in\\f.txt").c_str(), FALSE);
+  std::wstring from = d + L'\0', to = d + L" 2" + L'\0'; SHFILEOPSTRUCTW op; memset(&op, 0, sizeof op); op.wFunc = FO_COPY; op.pFrom = from.c_str(); op.pTo = to.c_str(); op.fFlags = FOF_NO_UI; ok = SHFileOperationW(&op) == 0 && slurp(d + L" 2\\in\\f.txt") == "to\n";
+  op.wFunc = FO_DELETE; op.pTo = nullptr; ok = ok && SHFileOperationW(&op) == 0; op.pFrom = to.c_str(); ok = ok && SHFileOperationW(&op) == 0; check("SHFileOperation copies and deletes folders", ok && GetFileAttributesW(d.c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW((d + L" 2").c_str()) == INVALID_FILE_ATTRIBUTES);
+  f = CreateFileW(tmp.c_str(), GENERIC_READ, 3, nullptr, OPEN_EXISTING, 0, nullptr); HANDLE mp = CreateFileMappingW(f, nullptr, PAGE_READONLY, 0, 0, nullptr); char *vw = mp ? (char *)MapViewOfFile(mp, FILE_MAP_READ, 0, 0, 0) : nullptr; ok = vw && !std::memcmp(vw, "to\n", 3);
+  check("a file's view is found by its 64 KB block", ok && UnmapViewOfFile((void *)((ULONG_PTR)vw & ~(ULONG_PTR)0xFFFF)) && !UnmapViewOfFile(vw)); CloseHandle(mp); CloseHandle(f);
+  DeleteFileW(tmp.c_str()); DeleteFileW(tmp2.c_str());
+  alignas(4) static const WORD tpl[] = { 0, 0x90C0, 0, 0, 0, 10, 10, 100, 60, 0, 0, 0 };                                /* DLGTEMPLATE: WS_POPUP | WS_VISIBLE | WS_CAPTION, nothing in it */
+  HWND dl = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), (LPCDLGTEMPLATEW)tpl, nullptr, dlg_one, 0); bool one = dl && seen_proc && GetWindowLongPtrW(dl, DWLP_DLGPROC) == seen_proc; SetWindowLongPtrW(dl, DWLP_DLGPROC, (LONG_PTR)dlg_two);
+  check("a dialog's procedure can be replaced, and gives results", one && SendMessageW(dl, WM_USER + 1, 0, 0) == 4321);
+  WNDCLASSW wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = act_proc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"shellact"; RegisterClassW(&wc); HWND h = CreateWindowExW(0, L"shellact", L"Active", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 50, 50, 300, 200, nullptr, nullptr, wc.hInstance, nullptr);
+  pump(60); bool on = told[0] == 1 && told[1] == 0 && told[2]; SetFocus(dl); pump(60); check("a window is told that it is active, before it gets the focus", on && told[1] == 1); DestroyWindow(dl); DestroyWindow(h); pump(20);
+}
 static int gui(){
   std::wstring me = self(); save_link(folder(CSIDL_PROGRAMS) + L"\\Shell test.lnk", me, L"gui again"); CreateDirectoryW((folder(CSIDL_COMMON_PROGRAMS) + L"\\Some Company").c_str(), nullptr);
   save_link(folder(CSIDL_COMMON_PROGRAMS) + L"\\Some Company\\In a folder.lnk", L"C:\\Windows\\System32\\notepad.exe", L""); save_link(folder(CSIDL_DESKTOPDIRECTORY) + L"\\Shell test.lnk", me, L"gui again");
@@ -108,6 +161,8 @@ static int gui(){
   MSG m; while(GetMessageW(&m, nullptr, 0, 0) > 0){ TranslateMessage(&m); DispatchMessageW(&m); } return 0;
 }
 int main(int argc, char **argv){
+  if(argc > 1 && !std::strcmp(argv[1], "patch")) return patch();
+  if(argc > 1 && !std::strcmp(argv[1], "say")){ std::puts("out"); std::fputs("err\n", stderr); return 3; }
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); if(argc > 1 && !std::strcmp(argv[1], "gui")) return gui();
-  link_checks(); icon_checks(); bar_checks(); std::printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
+  link_checks(); icon_checks(); bar_checks(); compat_checks(); std::printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
 }

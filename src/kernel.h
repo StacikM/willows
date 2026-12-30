@@ -58,7 +58,7 @@ void gfx_pixel(int x,int y,u32 rgb); void gfx_rect(int x,int y,int w,int h,u32 r
 void gfx_char(int x,int y,char c,u32 fg,u32 bg,int opaque); void gfx_text(int x,int y,const char*s,int n,u32 fg,u32 bg,int opaque);
 void gfx_blit(int x,int y,int w,int h,const u32 *src); void gfx_scroll_up(int px,u32 bg); u32 gfx_get(int x,int y);
 int gfx_offscreen_begin(void); void gfx_present(void);
-void gfx_cursor_enable(int x,int y); void gfx_cursor_shape(int kind); void gfx_cursor_size(int s); void gfx_canvas(u32 *px,int w,int h); void gfx_canvas_end(void);
+void gfx_cursor_enable(int x,int y); void gfx_cursor_shape(int kind); void gfx_cursor_size(int s); void gfx_canvas(u32 *px,int w,int h); void gfx_canvas_end(void); u64 gfx_limit(int x,int y); void gfx_unlimit(u64 was);
 void ui_text_to(const struct font *f,u32 *dst,int stride,int dw,int dh,int x,int y,const char *s,int n,u32 fg); void gfx_blit_stride(int x,int y,int w,int h,const u32 *src,int stride); void gfx_blit_alpha(int x,int y,int w,int h,const u32 *src,int stride); void gfx_cursor_move(int x,int y); void gfx_cursor_show(int on);
 /* text (font.c / gfx.c): proportional, anti-aliased when fontdata.c exists; y is the top of the line box */
 struct font;
@@ -106,7 +106,7 @@ unsigned long strlen(const char*); int strcmp(const char*, const char*); int str
 /* mm.c / vm.c */
 void mm_init(u64 heap_start, u64 heap_end); void mm_guard_null(void); void *kmalloc(u64 size, u64 align);
 void ***env_list(int wide, int again); void env_lists_changed(void);     /* win32x.c: the environment as the C runtime's _environ / _wenviron */
-void *heap_alloc(u64 n); void *heap_alloc_prog(u64 n); void *heap_alloc_for(int pid, u64 n); void *heap_alloc_for64(int pid, u64 n); void heap_free_process(int pid); void heap_free(void *p); u64 heap_size(void *p); void *heap_realloc(void *p, u64 n);
+void *heap_alloc(u64 n); void *heap_alloc_kernel(u64 n); void *heap_alloc_prog(u64 n); void *heap_alloc_for(int pid, u64 n); void *heap_alloc_for64(int pid, u64 n); void heap_free_process(int pid); void heap_free(void *p); u64 heap_size(void *p); void *heap_realloc(void *p, u64 n);
 int vm_map(u64 virt, u64 phys, u64 len);       /* 2MB-granular mapping above 4GB */
 /* idt.c */
 void idt_init(void); void timer_init(void); extern volatile u32 ticks;
@@ -137,7 +137,7 @@ struct pe_image { u64 base, entry, stack_top, stack_lo, tls_start, tls_end, tls_
 int pe_load(const void *file, u64 size, struct pe_image *out); int pe_load_ex(const void *file, u64 size, struct pe_image *out, int dll); void pe_unload(u64 base); extern int pe_owner;
 /* dll.c: real DLL loading (LoadLibrary / static imports of DLLs found in the file system) */
 void *dll_import(const char *dll, const char *fn, int owner); void dll_init_owner(int owner); void dll_exit(int owner); void dll_cleanup(int owner);
-u64 dll_module_at(u64 a); void *dll_find_export(int owner, const char *name);u64 win32_fake_module(const char *name); const char *win32_fake_name(u64 h); u64 win32_fake_at(u64 a); void pe_register_mapping(u64 base, u64 span); void *pe_trace_wrap(const char *dll, const char *fn, void *target); int pe_find_mapping(u64 a, u64 *base, u64 *span);
+u64 dll_module_at(u64 a); void *dll_find_export(int owner, const char *name);u64 win32_fake_module(const char *name); const char *win32_fake_name(u64 h); u64 win32_fake_at(u64 a); void pe_register_mapping(u64 base, u64 span); void *pe_trace_wrap(const char *dll, const char *fn, void *target, int soft); void *pe_for_prog(const char *fn, void *target, int soft); void pe_proc_exit(int pid); int pe_find_mapping(u64 a, u64 *base, u64 *span);
 void dll_tls_fill(int owner, u64 *arr); void dll_thread_notify(int owner, u32 reason); int dll_addr_name(u64 a, char *out, int max);
 u64 dll_loadlib(const char *name); u64 dll_modhandle(const char *name); void *dll_getproc(u64 h, const char *name, int *real); int dll_freelib(u64 h); const char *dll_modpath(u64 h);
 int win32_dll_is_builtin(const char *name);
@@ -156,7 +156,10 @@ struct proc {
   u8 tls_used[64], fls_used[128]; u64 fls_slots[128];
   struct msg q[MSGQ]; u32 qh, qt; int quit, quit_code;
   char *cap; u32 cap_w, cap_r; u8 cap_on;                         /* console output captured for the parent (terminal) instead of the Console window */
-  u64 out_h, in_h;                                                /* pipe handles standing in for stdout/stdin (CreateProcess with STARTF_USESTDHANDLES) */
+  int term;                                                      /* 0 or the process whose terminal output this one's joins: the one that started it, or that one's (cap) */
+  u64 out_h, in_h, err_h; u8 std_own;                             /* what stands in for stdout, stdin, stderr: a pipe, a file or H_NUL; 0 the console (CreateProcess). std_own: bits 1, 2, 4,
+                                                                     those with a reference of this process's, closed when it exits */
+  u64 std_set[3];                                                 /* SetStdHandle: stdin, stdout, stderr, 0 not changed */
   u64 inh[64]; int ninh;                                          /* handles inherited from the parent (its own references, closed when it exits) */
   char exe[FS_PATH];                                            /* canonical path of the program file (GetModuleFileName), empty for built-in apps */
   u16 con_w, con_h;                                             /* size of its terminal in characters, inherited; 0: 80 x 25 */
@@ -299,6 +302,10 @@ const char *disk_name(int d); const char *disk_serial(int d); u32 disk_queued(in
 struct disk_info { u32 id; u64 built; char version[64]; }; int disk_info(int d, struct disk_info *o);
 int fs_load_disk(const char *cmdline); int fs_persistence(void); int fs_disk(void); int fs_willows_disk(int d, const char **why); u32 fs_disk_end(void); void fs_hold(int on); int fs_held(void);
 extern const struct export install_exports[]; extern const unsigned install_nexports;   /* install.c: installing on a drive, updating */
+#define H_NUL 0x13                                             /* the NUL device: takes everything, has nothing (the console's handles are 3, 7 and 11) */
+#define H_CONOUT 0x17                                          /* CONOUT$, CONIN$: the console itself, whatever stands in for the standard handles */
+#define H_CONIN 0x1B
+u64 std_target(u64 h); void con_reads(void); void fs_haddref(u64 h);   /* win32.c: the pipe or file that stands in for a console handle (else h itself); the program wants keys */
 int fs_is_file(void *fp); int fs_is_handle(u64 h);
 int fs_hread(u64 h, void *buf, u32 n, u32 *got); int fs_hwrite(u64 h, const void *buf, u32 n, u32 *wrote); int fs_hclose(u64 h); void fs_hseek(u64 h, u64 pos);
 /* wm.c */

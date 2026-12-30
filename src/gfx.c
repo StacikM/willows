@@ -139,6 +139,9 @@ int gfx_init(struct mb_info *m){
 static struct { u8 *fb; u32 pitch, w, h; } can_prev;
 void gfx_canvas(u32 *px,int w,int h){ busy++; can_prev.fb=fb; can_prev.pitch=pitch; can_prev.w=can_w; can_prev.h=can_h; fb=(u8*)px; pitch=(u32)w*4; can_w=(u32)w; can_h=(u32)h; }
 void gfx_canvas_end(void){ fb=can_prev.fb; pitch=can_prev.pitch; can_w=can_prev.w; can_h=can_prev.h; busy--; }
+/* Nothing is drawn right of x or below y until gfx_unlimit with what this gives back (a window's controls, some of which reach past its edge) */
+u64 gfx_limit(int x,int y){ u64 was=(u64)can_h<<32|can_w; if(x<0) x=0; if(y<0) y=0; if((u32)x<can_w) can_w=(u32)x; if((u32)y<can_h) can_h=(u32)y; return was; }
+void gfx_unlimit(u64 was){ can_w=(u32)was; can_h=(u32)(was>>32); }
 /* from here on, the size of what is drawn on */
 #define gfx_w can_w
 #define gfx_h can_h

@@ -214,7 +214,7 @@ static void draw_wrapped(const struct font *f, int x, int y, int w, int h, const
   while(*p && ly + lh <= y + h + lh){
     const char *line_end = p; int last_space = -1; int cnt = 0;
     while(line_end[cnt] && line_end[cnt] != '\n'){ if(line_end[cnt] == ' ') last_space = cnt; if(ui_width(f, p, cnt + 1) > w){ if(last_space > 0) cnt = last_space; break; } cnt++; }
-    int len = cnt; while(len > 0 && p[len - 1] == ' ') len--;
+    int len = cnt; while(len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\r')) len--;
     int tw = ui_width(f, p, len); int tx = align == 1 ? x + (w - tw) / 2 : align == 2 ? x + w - tw : x;
     ui_text(f, tx, ly, p, len, col); ly += lh;
     p += cnt; if(*p == ' ' || *p == '\n') p++;
@@ -224,6 +224,7 @@ static void draw_wrapped(const struct font *f, int x, int y, int w, int h, const
 static void draw_scroll_thumb(int x, int y, int h, int n, int vis, int top){
   if(n <= vis) return; int th = h * vis / n; if(th < 16) th = 16; int ty = y + (h - th) * top / (n - vis); gfx_round_rect(x, ty, 8, th, 3, 0xC5CAD3);
 }
+static void static_image(struct wnd *w, int x, int y); static void static_fit(struct wnd *w);      /* icons.inc */
 static void ctrl_draw(struct wnd *w, int ox, int oy){
   const struct font *f = ui(FS_REGULAR, 13); int lh = ui_lineh(f); int en = ctrl_enabled(w); u32 tcol = en ? TXT_DARK : 0x9CA3AF;
   int focus = hof(w) == g_focus; char lab[256]; strip_amp(w->text ? w->text : "", lab, sizeof lab); int ln = (int)strlen(lab);
@@ -246,7 +247,12 @@ static void ctrl_draw(struct wnd *w, int ox, int oy){
       gfx_rect(ox, ty, w->w, 1, 0xC5CAD3); gfx_rect(ox, oy + w->h - 1, w->w, 1, 0xC5CAD3); gfx_rect(ox, ty, 1, w->h - lh / 2, 0xC5CAD3); gfx_rect(ox + w->w - 1, ty, 1, w->h - lh / 2, 0xC5CAD3);
       if(ln){ gfx_rect(ox + 8, oy, tw + 8, lh, CHROME_BG); ui_text(f, ox + 12, oy, lab, ln, 0x4B5563); } return; }
     case CT_LINE: gfx_rect(ox, oy + w->h / 2, w->w, 1, 0xC5CAD3); return;
+    case CT_PROG: {                                                       /* extra: lowest, highest value, step; check: where it stands */
+      i64 lo = (i64)w->extra[0], hi = (i64)w->extra[1], in = w->w - 2, p = hi > lo ? (w->check - lo) * in / (hi - lo) : 0; p = p < 0 ? 0 : p > in ? in : p;
+      gfx_round_rect(ox, oy, w->w, w->h, 4, 0xC5CAD3); gfx_round_rect(ox + 1, oy + 1, w->w - 2, w->h - 2, 3, 0xF3F4F6); if(p > 0) gfx_round_rect(ox + 1, oy + 1, (int)p, w->h - 2, p > 6 ? 3 : 0, ACCENT); return; }
     case CT_STATIC: {
+      if(w->extra[0] && ((w->style & 0x1F) == 3 || (w->style & 0x1F) == 0xE)){ static_image(w, ox, oy); return; }      /* SS_ICON, SS_BITMAP */
+      if((w->style & 0x1F) == 0xE) return;
       int al = (w->style & 3) == 1 ? 1 : (w->style & 3) == 2 ? 2 : 0;
       if((w->style & 0x1F) == 0x10 || (w->style & 0x1F) == 0x11 || (w->style & 0x1F) == 5 || (w->style & 0x1F) == 6){ gfx_rect(ox, oy, w->w, w->h, 0xC5CAD3); gfx_rect(ox + 1, oy + 1, w->w - 2, w->h - 2, CHROME_BG); return; }
       if(w->tlen == 0) return;
@@ -323,17 +329,17 @@ static void check_radio_group(struct wnd *w){                          /* select
   u32 gend = 0xFFFFFFFFu; for(int i = 0; i < MAXW; i++){ struct wnd *c = &W[i]; if(c->used && c->parent == parent && c->kind == K_CTRL && c->seq > gstart && c->seq > w->seq && (c->style & WS_GROUP) && c->seq < gend) gend = c->seq; }
   for(int i = 0; i < MAXW; i++){ struct wnd *c = &W[i]; if(c->used && c->parent == parent && c->kind == K_CTRL && c->ctype == CT_RADIO && c != w && c->seq >= gstart && c->seq < gend){ c->check = 0; } }
 }
-static void combo_close_popup(struct wnd *w){ if(w->userdata){ u64 p = w->userdata; w->userdata = 0; if(get(p)) destroy(p); dirty = 1; } }
+static void combo_close_popup(struct wnd *w){ if(w->popup){ u64 p = w->popup; w->popup = 0; if(get(p)) destroy(p); dirty = 1; } }
 static i64 ctrl_proc(u64 h, u32 m, u64 wp, i64 lp);
 static void combo_open(struct wnd *w){
-  struct lst *l = lst_of(w); if(w->userdata || l->n == 0) return;
+  struct lst *l = lst_of(w); if(w->popup || l->n == 0) return;
   int rh = row_h(); int rows = l->n < 8 ? l->n : 8; if(w->extra[0] > 22){ int fit_rows = ((int)w->extra[0] - 4) / rh; if(fit_rows >= 3 && fit_rows < rows) rows = fit_rows; } int ph = rows * rh + 4;
   int idx = -1; for(int i = 0; i < MAXW; i++) if(!W[i].used){ idx = i; break; } if(idx < 0) return;
   struct wnd *p = &W[idx]; memset(p, 0, sizeof *p); p->used = 1; p->owner = w->owner; p->kind = K_CTRL; p->ctype = CT_LIST; p->proc = B_CTRL; p->style = WS_CHILD | WS_VISIBLE | 0x80000000u; p->parent = w->parent;
   p->x = w->x; p->y = w->y + w->h; p->w = w->w; p->h = ph; p->id = 0xC0DE; p->visible = 1; p->seq = ++g_seq; p->check = (int)(w - W);   /* check holds the owning combo's slot */
   struct lst *pl = lst_of(p); for(int i = 0; i < l->n; i++) lst_insert(pl, -1, l->s[i]);
   pl->sel = l->sel; if(pl->sel >= rows) pl->top = pl->sel - rows + 1;
-  w->userdata = hof(p); set_focus(hof(p)); dirty = 1;
+  w->popup = hof(p); set_focus(hof(p)); dirty = 1;
 }
 static i64 ctrl_proc(u64 h, u32 m, u64 wp, i64 lp){
   struct wnd *w = get(h); if(!w) return 0;
@@ -348,10 +354,29 @@ static i64 ctrl_proc(u64 h, u32 m, u64 wp, i64 lp){
       dirty = 1;
       if(m == WM_KILLFOCUS && w->ctype == CT_LIST && w->id == 0xC0DD){ if(h == g_menu_win) g_menu_done = 1; destroy(h); return 0; }
       if(m == WM_KILLFOCUS && w->ctype == CT_LIST && w->id == 0xC0DE){                    /* a combo popup closes when it loses focus */
-        struct wnd *cb = &W[w->check]; if(cb->used && cb->userdata == h){ cb->userdata = 0; } destroy(h); return 0; }
+        struct wnd *cb = &W[w->check]; if(cb->used && cb->popup == h){ cb->popup = 0; } destroy(h); return 0; }
       if(m == WM_SETFOCUS && w->ctype == CT_EDIT){ struct edt *e = edt_of(w); e->sel0 = 0; e->sel1 = (int)w->tlen; }
       return 0;
     case WM_GETTEXT: case WM_GETTEXTLENGTH: return def_proc(h, m, wp, lp);
+  }
+  if(w->ctype == CT_STATIC) switch(m){                                    /* STM_SETICON, STM_SETIMAGE and their GETs: the picture shown before is the answer */
+    case 0x170: case 0x172: { u64 was = w->extra[0]; w->extra[0] = m == 0x170 ? wp : (u64)lp; static_fit(w); dirty = 1; return (i64)was; }
+    case 0x171: case 0x173: return (i64)w->extra[0];
+  }
+  if(w->ctype == CT_PROG){
+    i64 lo = (i64)w->extra[0], hi = (i64)w->extra[1]; int was = w->check;
+    switch(m){
+      case 0x401: w->extra[0] = (u16)lp; w->extra[1] = (u16)(lp >> 16); dirty = 1; return (i64)(((u64)(u16)hi << 16) | (u16)lo);      /* PBM_SETRANGE */
+      case 0x402: w->check = (i32)wp; break;                              /* PBM_SETPOS */
+      case 0x403: w->check += (i32)wp; break;                             /* PBM_DELTAPOS */
+      case 0x404: w->extra[2] = (u64)(i64)(i32)wp; return 0;                /* PBM_SETSTEP */
+      case 0x405: w->check += (int)w->extra[2]; if(w->check > hi) w->check = (int)lo; break;       /* PBM_STEPIT: starts again at the end */
+      case 0x406: w->extra[0] = (u64)(i64)(i32)wp; w->extra[1] = (u64)(i64)(i32)lp; dirty = 1; return (i64)(((u64)(u16)hi << 16) | (u16)lo);      /* PBM_SETRANGE32 */
+      case 0x407: if(lp){ ((i32 *)lp)[0] = (i32)lo; ((i32 *)lp)[1] = (i32)hi; } return wp ? lo : hi;      /* PBM_GETRANGE */
+      case 0x408: return w->check;                                        /* PBM_GETPOS */
+      default: return 0;
+    }
+    if(w->check > hi) w->check = (int)hi; if(w->check < lo) w->check = (int)lo; if(w->check != was) dirty = 1; return was;
   }
   if(!en && (m == WM_LBUTTONDOWN || m == WM_KEYDOWN || m == WM_CHAR || m == WM_LBUTTONUP)) return 0;
   /* ---- push / check / radio ---- */
@@ -422,7 +447,7 @@ static i64 ctrl_proc(u64 h, u32 m, u64 wp, i64 lp){
         if(idx >= 0 && idx < l->n){
           l->sel = idx; dirty = 1;
           if(w->id == 0xC0DD){ struct menu *mm = &menus[w->check]; if(!(mm->it[idx].flags & (MF_SEPARATOR | MF_GRAYED | MF_DISABLED))){ g_menu_result = (i64)mm->it[idx].id; g_menu_row = idx; g_menu_done = 1; } else return 0; destroy(h); return 0; }
-          if(w->id == 0xC0DE){ struct wnd *cb = &W[w->check]; if(cb->used){ struct lst *cl = lst_of(cb); cl->sel = idx; if(!((cb->style & 3) == 3)){ settext(cb, l->s[idx]); } cb->userdata = 0; notify_parent(cb, CBN_SELCHANGE); } destroy(h); return 0; }
+          if(w->id == 0xC0DE){ struct wnd *cb = &W[w->check]; if(cb->used){ struct lst *cl = lst_of(cb); cl->sel = idx; if(!((cb->style & 3) == 3)){ settext(cb, l->s[idx]); } cb->popup = 0; notify_parent(cb, CBN_SELCHANGE); } destroy(h); return 0; }
           notify_parent(w, LBN_SELCHANGE); }
         return 0; }
       case WM_MOUSEMOVE: if(w->id == 0xC0DD){ int idx = l->top + ((int)((lp >> 16) & 0xFFFF) - 2) / rh; if(idx >= 0 && idx < l->n && idx != l->sel){ l->sel = idx; dirty = 1; } } return 0;     /* a menu: the row under the pointer lights up */
@@ -439,7 +464,7 @@ static i64 ctrl_proc(u64 h, u32 m, u64 wp, i64 lp){
           const struct menu *mm = &menus[w->check]; for(int i = 0; i < mm->n && i < l->n; i++) if(menu_letter(mm->it[i].text) == vk) return ctrl_proc(h, WM_LBUTTONDOWN, 0, ((i64)(2 + (i - l->top) * rh) << 16));
           return 0; }
         else if(vk == 0x0D && w->id == 0xC0DD){ ctrl_proc(h, WM_LBUTTONDOWN, 0, ((i64)(2 + (l->sel - l->top) * rh) << 16)); return 0; }
-        else if(vk == 0x1B && w->id == 0xC0DE){ struct wnd *cb = &W[w->check]; if(cb->used) cb->userdata = 0; destroy(h); return 0; }
+        else if(vk == 0x1B && w->id == 0xC0DE){ struct wnd *cb = &W[w->check]; if(cb->used) cb->popup = 0; destroy(h); return 0; }
         else return 0;
         if(s != l->sel){ l->sel = s; if(s < l->top) l->top = s; if(s >= l->top + vis) l->top = s - vis + 1; dirty = 1; if(w->id != 0xC0DE) notify_parent(w, LBN_SELCHANGE); }
         return 0; }
@@ -465,7 +490,7 @@ static i64 ctrl_proc(u64 h, u32 m, u64 wp, i64 lp){
       case CB_SETITEMDATA: if((int)wp >= 0 && (int)wp < l->n) l->data[wp] = (u64)lp; return 0;
       case CB_SHOWDROPDOWN: if(wp) combo_open(w); else combo_close_popup(w); return 0;
       case CB_LIMITTEXT: case CB_SETEDITSEL: case CB_GETEDITSEL: case CB_SETDROPPEDWIDTH: return 0;
-      case WM_LBUTTONDOWN: set_focus(h); if(w->userdata) combo_close_popup(w); else combo_open(w); return 0;
+      case WM_LBUTTONDOWN: set_focus(h); if(w->popup) combo_close_popup(w); else combo_open(w); return 0;
       case WM_KEYDOWN: if(wp == 0x28 || wp == 0x26){ if(drop || 1){ int s = l->sel; if(wp == 0x28 && s < l->n - 1) s++; else if(wp == 0x26 && s > 0) s--; if(s != l->sel && s >= 0){ l->sel = s; if(!drop) settext(w, l->s[s]); notify_parent(w, CBN_SELCHANGE); dirty = 1; } } } return 0;
       case WM_CHAR: if(!drop){ int c = (int)wp; u32 n = w->tlen; if(c == 8){ if(n){ w->text[n - 1] = 0; w->tlen--; notify_parent(w, CBN_EDITCHANGE); dirty = 1; } } else if(c >= 32 && c < 127){ char s[2] = {(char)c, 0}; if(w->tlen + 2 > w->tcap){ u32 cc = (w->tlen + 2) * 2 + 32; char *nb = kmalloc(cc, 16); if(nb){ if(w->text) memcpy(nb, w->text, w->tlen + 1); else nb[0] = 0; w->text = nb; w->tcap = cc; } } if(w->text){ w->text[w->tlen++] = s[0]; w->text[w->tlen] = 0; notify_parent(w, CBN_EDITCHANGE); dirty = 1; } } }
         else { int c = (int)wp; if(c >= 32 && c < 127){ char s[2] = {(char)c, 0}; int i = l->n ? lst_find(l, s, 0, l->sel) : -1; if(i >= 0){ l->sel = i; notify_parent(w, CBN_SELCHANGE); dirty = 1; } } } return 0;
