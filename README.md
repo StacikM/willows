@@ -62,6 +62,10 @@ needs a cable and an Intel e1000-family or Realtek RTL8168/8111 port, or a Qualc
 the Intel one for ports in the chipset (ICH9, ICH10), have only been tested on pretend chips so far, so to be safe download LibreWolf in QEMU first (`getlibrewolf`), then write the image to
 the stick. Files are read from the stick when they are needed, so leave it plugged in while Willows runs.
 
+To put programs or files from this PC on a stick that already has Willows, without changing anything else on it:
+
+    sudo python3 tools/stick-put.py /dev/sdX Folder 'C:\Programs\Name'
+
 ### Installing on the PC, and updating
 Start the PC from the stick and open **Install Willows** in the Start menu. It lists the drives inside the PC with what is on them.
 Installing **erases the whole drive**: it asks you to type ERASE first, copies Willows (and, if you like, your files, settings and Wi-Fi
