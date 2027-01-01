@@ -27,8 +27,8 @@ static struct ramfile *find_file(const char *name, int owner){
   char base[100]; for(const char *p=name;*p;p++) if(*p=='\\'||*p=='/') name=p+1;
   int n=0; for(;name[n]&&n<90;n++) base[n]=name[n]; base[n]=0;
   int has_ext=0; for(int i=0;i<n;i++) if(base[i]=='.') has_ext=1; if(!has_ext){ memcpy(base+n,".dll",5); }
-  for(unsigned d=0;d<sizeof dirs/sizeof *dirs;d++){
-    char path[128]; unsigned k=0; for(const char *s=dirs[d];*s;) path[k++]=*s++; for(const char *s=base;*s&&k<126;) path[k++]=*s++; path[k]=0;
+  for(int d= pe_bits32? -1 : 0;d<(int)(sizeof dirs/sizeof *dirs);d++){           /* 32-bit programs: their own system folder first */
+    char path[128]; unsigned k=0; for(const char *s= d<0? "/Windows/SysWOW64/" : dirs[d];*s;) path[k++]=*s++; for(const char *s=base;*s&&k<126;) path[k++]=*s++; path[k]=0;
     struct ramfile *f=fs_find(path); if(f && !f->isdir && f->size>64) return f;
   }
   return 0;

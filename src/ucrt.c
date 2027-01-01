@@ -801,6 +801,27 @@ static int W_ u_rename(const char *a, const char *b){ return okfail(KCALL(BOOL (
 static int W_ u__wrename(const wc *a, const wc *b){ WPATH(x,a); WPATH(y,b); return u_rename(x,y); }
 static int W_ u__mkdir(const char *p){ return okfail(KCALL(BOOL (W_*)(const char*,void*),CreateDirectoryA)(p,0)); }
 static int W_ u__wmkdir(const wc *p){ WPATH(a,p); return u__mkdir(a); }
+/* _findfirst and its family: FindFirstFile with the C library's structures, which differ in how wide the times and the size are (bit 0: 64-bit
+   times, bit 1: a 64-bit size). The plain names mean 32-bit times in msvcrt.dll for 32-bit programs and 64-bit ones otherwise. */
+#define PLAIN() (cur && cur->img.is32? 0 : 1)
+static void find_out(u8 *o, const u8 *fd, int kind, int wide){
+  memset(o,0,8); *(u32*)o=*(const u32*)fd&0x37; u32 k=4; static const u8 at[3]={4,12,20};                /* created, accessed, written */
+  if(kind&1) k=8; for(int i=0;i<3;i++){ u64 ft=*(const u32*)(fd+at[i])|(u64)*(const u32*)(fd+at[i]+4)<<32; i64 t= ft? (i64)(ft/10000000ull)-11644473600ll : -1; if(kind&1) *(i64*)(o+k)=t; else *(i32*)(o+k)=(i32)t; k+= kind&1? 8 : 4; }
+  u64 size=*(const u32*)(fd+32)|(u64)*(const u32*)(fd+28)<<32; if(kind&2) *(u64*)(o+k)=size; else *(u32*)(o+k)=(u32)size; k+= kind&2? 8 : 4;
+  const char *n=(const char*)fd+44; if(!wide){ u32 i=0; for(;n[i]&&i<259;i++) o[k+i]=(u8)n[i]; o[k+i]=0; return; }
+  wc *w=a2w_dup(n), *d=(wc*)(o+k); u32 i=0; for(;w&&w[i]&&i<259;i++) d[i]=w[i]; d[i]=0; heap_free(w);
+}
+static i64 find_first(const char *p, void *o, int kind, int wide){
+  u8 fd[320]; HANDLE h=KCALL(HANDLE (W_*)(const char*,void*),FindFirstFileA)(p,fd); if(h==(HANDLE)-1){ set_errno(ENOENT); return -1; }
+  find_out(o,fd,kind,wide); return (i64)h;
+}
+static int find_next(i64 h, void *o, int kind, int wide){ u8 fd[320]; if(!KCALL(BOOL (W_*)(HANDLE,void*),FindNextFileA)((HANDLE)h,fd)){ set_errno(ENOENT); return -1; } find_out(o,fd,kind,wide); return 0; }
+#define FIND(suffix,kind) \
+  static i64 W_ u__findfirst##suffix(const char *p, void *o){ return find_first(p,o,kind,0); } static int W_ u__findnext##suffix(i64 h, void *o){ return find_next(h,o,kind,0); } \
+  static i64 W_ u__wfindfirst##suffix(const wc *p, void *o){ WPATH(a,p); return find_first(a,o,kind,1); } static int W_ u__wfindnext##suffix(i64 h, void *o){ return find_next(h,o,kind,1); }
+FIND(,PLAIN()) FIND(i64,PLAIN()|2) FIND(32,0) FIND(64i32,1) FIND(32i64,2) FIND(64,3)
+#define FINDS(suffix) U(_findfirst##suffix), U(_findnext##suffix), U(_wfindfirst##suffix), U(_wfindnext##suffix)
+static int W_ u__findclose(i64 h){ if(h==-1){ set_errno(ENOENT); return -1; } KCALL(BOOL (W_*)(HANDLE),FindClose)((HANDLE)h); return 0; }
 static int W_ u__rmdir(const char *p){ return okfail(KCALL(BOOL (W_*)(const char*),RemoveDirectoryA)(p)); }
 static int W_ u__wrmdir(const wc *p){ WPATH(a,p); return u__rmdir(a); }
 static int W_ u__chdir(const char *p){ return okfail(KCALL(BOOL (W_*)(const char*),SetCurrentDirectoryA)(p)); }
@@ -1075,7 +1096,7 @@ const struct export ucrt_exports[] = {
   UA("__stdio_common_vfwprintf_p",__stdio_common_vfwprintf), U(vfprintf), U(vprintf), U(vfwprintf), U(printf), U(fprintf), U(wprintf), U(fwprintf), U(perror),
   U(__stdio_common_vsscanf), U(__stdio_common_vswscanf), U(__stdio_common_vfscanf), U(__stdio_common_vfwscanf), U(sscanf), U(vsscanf), U(swscanf),
   U(_stat64), U(_wstat64), U(_stat64i32), U(_wstat64i32), UA("_stat",_stat64i32), UA("_wstat",_wstat64i32), U(_fstat64), U(_fstat64i32), UA("_fstat",_fstat64i32), U(_access), U(_waccess), U(_access_s), U(_waccess_s),
-  U(_chmod), U(_wchmod), U(remove), U(_wremove), U(_unlink), U(_wunlink), U(rename), U(_wrename), U(_mkdir), U(_wmkdir), U(_rmdir), U(_wrmdir), U(_chdir), U(_wchdir),
+  U(_chmod), U(_wchmod), U(remove), U(_wremove), U(_unlink), U(_wunlink), U(rename), U(_wrename), U(_mkdir), U(_wmkdir), FINDS(), FINDS(i64), FINDS(32), FINDS(64i32), FINDS(32i64), FINDS(64), U(_findclose), U(_rmdir), U(_wrmdir), U(_chdir), U(_wchdir),
   U(_getcwd), U(_wgetcwd), U(_getdcwd), U(_wgetdcwd), U(_fullpath), U(_wfullpath), U(_getdrives), U(_mktemp_s), U(_wmktemp_s), U(_mktemp),
   U(getenv), U(_wgetenv), U(getenv_s), U(_wgetenv_s), U(_dupenv_s), U(_wdupenv_s), U(_putenv), U(_putenv_s), U(_wputenv), U(_wputenv_s),
   U(_configure_wide_argv), U(_initialize_wide_environment), U(_get_initial_wide_environment), U(__p__wenviron), U(__p___wargv), U(__p___wargc), U(__wgetmainargs),

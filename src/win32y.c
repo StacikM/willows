@@ -376,6 +376,7 @@ static BOOL WINAPI y_GetProcessMemoryInfo(HANDLE h, u8 *pmc, DWORD cb){
   u64 ws=6u<<20; *(u64*)(pmc+8)=ws+(2u<<20); *(u64*)(pmc+16)=ws; *(u64*)(pmc+24)=64<<10; *(u64*)(pmc+32)=64<<10; *(u64*)(pmc+40)=32<<10; *(u64*)(pmc+48)=32<<10; *(u64*)(pmc+56)=ws; *(u64*)(pmc+64)=ws+(2u<<20); return 1;
 }
 static BOOL WINAPI y_EnumProcessModules(HANDLE h, u64 *mods, DWORD cb, DWORD *needed){ int p=pid_of(h); if(p<0){ last_error=6; return 0; } if(needed) *needed=8; if(cb>=8 && mods) mods[0]=procs[p].imagebase; return 1; }
+static BOOL WINAPI y_EnumProcessModulesEx(HANDLE h, u64 *mods, DWORD cb, DWORD *needed, DWORD filter){ (void)filter; return y_EnumProcessModules(h,mods,cb,needed); }
 static DWORD WINAPI y_GetModuleBaseNameW(HANDLE h, HANDLE m, u16 *out, DWORD n){ (void)m; int p=pid_of(h); if(p<0||!n) return 0; return (DWORD)a2w(procs[p].name,out,(int)n); }
 static DWORD WINAPI y_GetModuleBaseNameA(HANDLE h, HANDLE m, char *out, DWORD n){ (void)m; int p=pid_of(h); if(p<0||!n) return 0; unsigned i=0; for(;procs[p].name[i]&&i+1<n;i++) out[i]=procs[p].name[i]; out[i]=0; return i; }
 static DWORD WINAPI y_GetModuleFileNameExW(HANDLE h, HANDLE m, u16 *out, DWORD n){ (void)m; int p=pid_of(h); if(p<0||n<12) return 0; char t[80]="C:\\Willows\\"; cat_(t,procs[p].name); return (DWORD)a2w(t,out,(int)n); }
@@ -615,9 +616,36 @@ static long WINAPI fd_Slot28(struct fdlg *d, void *a){ (void)d; if(!d->save && a
 static long WINAPI fd_Props(struct fdlg *d, void *a, BOOL b){ (void)d;(void)a;(void)b; return S_OK_; }
 static long WINAPI fd_GetProperties(struct fdlg *d, void **out){ (void)d; if(out) *out=0; return E_NOTIMPL_; }
 static long WINAPI fd_ApplyProperties(struct fdlg *d, void *a, void *b, HANDLE c, void *e){ (void)d;(void)a;(void)b;(void)c;(void)e; return S_OK_; }
+/* DirectInput 8 (game controllers): it is there, and no controller is connected. SDL, and so most small games, does not start without it.
+   Keyboards and mice are not given out as devices either; games take those from window messages when they have to. The object has no state,
+   so one serves everybody; 32-bit programs get a table of their own (wow.c), made from di_methods. */
+static long WINAPI di_QueryInterface(void **o, const u8 *iid, void **out){
+  static const u8 any[3][16]={{0,0,0,0,0,0,0,0,0xC0,0,0,0,0,0,0,0x46}, {0x30,0x80,0x79,0xBF,0x3A,0x48,0xA2,0x4D,0xAA,0x99,0x5D,0x64,0xED,0x36,0x97,0}, {0x31,0x80,0x79,0xBF,0x3A,0x48,0xA2,0x4D,0xAA,0x99,0x5D,0x64,0xED,0x36,0x97,0}};     /* IUnknown, IDirectInput8A, IDirectInput8W */
+  if(!out) return E_POINTER_; for(int i=0;i<3;i++) if(!memcmp(iid,any[i],16)){ *out=o; return S_OK_; } *out=0; return E_NOINTERFACE_;
+}
+static u32 WINAPI di_AddRef(void *o){ (void)o; return 2; }
+static u32 WINAPI di_Release(void *o){ (void)o; return 1; }
+static long WINAPI di_CreateDevice(void *o, const void *guid, void **out, void *outer){ (void)o;(void)guid;(void)outer; if(out) *out=0; return (long)0x80040154; }      /* DIERR_DEVICENOTREG */
+static long WINAPI di_EnumDevices(void *o, u32 type, void *cb, void *ref, u32 fl){ (void)o;(void)type;(void)cb;(void)ref;(void)fl; return S_OK_; }
+static long WINAPI di_GetDeviceStatus(void *o, const void *guid){ (void)o;(void)guid; return 1; }                                  /* DI_NOTATTACHED */
+static long WINAPI di_RunControlPanel(void *o, HANDLE w, u32 fl){ (void)o;(void)w;(void)fl; return E_NOTIMPL_; }
+static long WINAPI di_Initialize(void *o, HANDLE inst, u32 ver){ (void)o;(void)inst;(void)ver; return S_OK_; }
+static long WINAPI di_FindDevice(void *o, const void *guid, const void *name, void *out){ (void)o;(void)guid;(void)name;(void)out; return (long)0x80040154; }
+static long WINAPI di_EnumDevicesBySemantics(void *o, const void *user, void *fmt, void *cb, void *ref, u32 fl){ (void)o;(void)user;(void)fmt;(void)cb;(void)ref;(void)fl; return S_OK_; }
+static long WINAPI di_ConfigureDevices(void *o, void *cb, void *par, u32 fl, void *ref){ (void)o;(void)cb;(void)par;(void)fl;(void)ref; return E_NOTIMPL_; }
+const struct di_method di_methods[11]={ {"di_QueryInterface","sINNN",di_QueryInterface}, {"di_AddRef","sIN",di_AddRef}, {"di_Release","sIN",di_Release}, {"di_CreateDevice","sINNNN",di_CreateDevice},
+  {"di_EnumDevices","sININNI",di_EnumDevices}, {"di_GetDeviceStatus","sINN",di_GetDeviceStatus}, {"di_RunControlPanel","sINNI",di_RunControlPanel}, {"di_Initialize","sINNI",di_Initialize},
+  {"di_FindDevice","sINNNN",di_FindDevice}, {"di_EnumDevicesBySemantics","sINNNNNI",di_EnumDevicesBySemantics}, {"di_ConfigureDevices","sINNNIN",di_ConfigureDevices} };
+int di_is_class(const u8 *clsid){ static const u8 c[16]={0xE4,0x09,0xE6,0x25,0x59,0xB2,0xCF,0x11,0xBF,0xC7,0x44,0x45,0x53,0x54,0,0}; return !memcmp(clsid,c,16); }      /* CLSID_DirectInput8 */
+static long di_create(const u8 *iid, void **out){
+  static void *vt[11], *obj; if(!obj){ void *v[11]; for(int i=0;i<11;i++) v[i]=di_methods[i].fn; gate_table(v,11); memcpy(vt,v,sizeof v); obj=vt; }
+  return di_QueryInterface(&obj,iid,out);
+}
+static long WINAPI y_DirectInput8Create(HANDLE inst, u32 ver, const u8 *iid, void **out, void *outer){ (void)inst;(void)ver;(void)outer; return di_create(iid,out); }
+
 /* CoCreateInstance for the classes Willows implements itself; REGDB_E_CLASSNOTREG for the rest */
 long com_create_builtin(const u8 *clsid, const u8 *iid, void **out){
-  if(!out) return E_POINTER_; *out=0;
+  if(!out) return E_POINTER_; *out=0; if(di_is_class(clsid)) return di_create(iid,out);
   int save=IS_CLSID_FILESAVE(clsid);
   if(!save && !IS_CLSID_FILEOPEN(clsid)){ extern long shellapi_create(const u8*, const u8*, void**); long r=shellapi_create(clsid,iid,out); if(r!=(long)0x80040154) return r; }      /* shortcuts, the taskbar (shellapi.cpp) */
   if(!save && !IS_CLSID_FILEOPEN(clsid)){ extern long wasapi_create(const u8*, const u8*, void**); return wasapi_create(clsid,iid,out); }   /* MMDeviceEnumerator (wasapi.cpp), or REGDB_E_CLASSNOTREG */
@@ -657,7 +685,7 @@ const struct export y_exports[] = {
       {"kernel32","WaitOnAddress",y_WaitOnAddress}, {"api-ms-win-core-synch-l1-2-0","WaitOnAddress",y_WaitOnAddress}, {"kernel32","WakeByAddressSingle",y_WakeByAddressSingle}, {"kernel32","WakeByAddressAll",y_WakeByAddressAll},
   Y(InitializeSListHead), Y(InterlockedPushEntrySList), Y(InterlockedPopEntrySList), Y(InterlockedFlushSList), Y(QueryDepthSList), Y(InterlockedPushListSListEx), Y(SetThreadDescription), Y(SetThreadStackGuarantee), Y(GetCurrentProcessorNumber),
   YD("ole32",CoInitializeEx), YD("ole32",CoInitialize), YD("ole32",CoUninitialize), YD("ole32",CoGetApartmentType), YD("combase",CoGetApartmentType), YD("combase",CoInitializeEx),YD("ole32",CoTaskMemAlloc), YD("ole32",CoTaskMemFree), YD("ole32",CoTaskMemRealloc), YD("ole32",OleInitialize), YD("ole32",OleUninitialize), YD("ole32",CoInitializeSecurity), YD("ole32",CoSetProxyBlanket),
-  YD("ole32",CoGetClassObject), YD("ole32",CoCreateInstanceEx), YD("ole32",CoFreeUnusedLibraries), YD("ole32",CoCreateGuid), YD("ole32",StringFromGUID2), YD("ole32",CLSIDFromString), {"ole32","IIDFromString",y_CLSIDFromString}, YD("ole32",StringFromCLSID), {"ole32","StringFromIID",y_StringFromCLSID},
+  YD("dinput8",DirectInput8Create), YD("ole32",CoGetClassObject),YD("ole32",CoCreateInstanceEx), YD("ole32",CoFreeUnusedLibraries), YD("ole32",CoCreateGuid), YD("ole32",StringFromGUID2), YD("ole32",CLSIDFromString), {"ole32","IIDFromString",y_CLSIDFromString}, YD("ole32",StringFromCLSID), {"ole32","StringFromIID",y_StringFromCLSID},
   YD("oleaut32",SysAllocString), YD("oleaut32",SysAllocStringLen), YD("oleaut32",SysFreeString), YD("oleaut32",SysStringLen), YD("oleaut32",SysStringByteLen), YD("oleaut32",SysReAllocString), YD("oleaut32",VariantInit), YD("oleaut32",VariantClear),
   YD("shell32",SHCreateItemFromParsingName), YD("shell32",SHGetKnownFolderPath), YD("shell32",SHGetFolderPathW), YD("shell32",SHGetFolderPathA), YD("shell32",SHGetSpecialFolderPathW), YD("shell32",SHGetSpecialFolderPathA), YD("shell32",SHCreateDirectoryExW), YD("shell32",SHCreateDirectoryExA),
   YD("shell32",SHFileOperationW), YD("shell32",SHFileOperationA), YD("shell32",SHBrowseForFolderW), YD("shell32",SHBrowseForFolderA), YD("shlwapi",IsOS), YD("shell32",IsUserAnAdmin),
@@ -669,7 +697,7 @@ const struct export y_exports[] = {
   YD("shlwapi",PathStripPathA), YD("shlwapi",PathStripPathW), YD("shlwapi",PathRemoveExtensionW), YD("shlwapi",PathAddBackslashW), YD("shlwapi",StrStrIW), YD("shlwapi",StrStrW), YD("shlwapi",StrCmpIW), YD("shlwapi",StrStrIA), YD("shlwapi",StrStrA), Y(SetConsoleOutputCP),
   Y(CreateProcessW), Y(GetProcessId), Y(SetPriorityClass), Y(GetPriorityClass), Y(WaitForInputIdle), YD("user32",WaitForInputIdle),
   YP(EnumProcesses), YP(GetProcessMemoryInfo), YP(EnumProcessModules), YP(GetModuleBaseNameW), YP(GetModuleBaseNameA), YP(GetModuleFileNameExW), YP(GetModuleFileNameExA),
-  {"kernel32","K32EnumProcesses",y_EnumProcesses}, {"kernel32","K32GetProcessMemoryInfo",y_GetProcessMemoryInfo}, {"kernel32","K32EnumProcessModules",y_EnumProcessModules}, {"kernel32","K32GetModuleBaseNameW",y_GetModuleBaseNameW},
+  {"kernel32","K32EnumProcesses",y_EnumProcesses}, {"kernel32","K32GetProcessMemoryInfo",y_GetProcessMemoryInfo}, {"kernel32","K32EnumProcessModules",y_EnumProcessModules}, {"kernel32","K32EnumProcessModulesEx",y_EnumProcessModulesEx}, YP(EnumProcessModulesEx),{"kernel32","K32GetModuleBaseNameW",y_GetModuleBaseNameW},
   {"kernel32","K32GetModuleBaseNameA",y_GetModuleBaseNameA}, {"kernel32","K32GetModuleFileNameExW",y_GetModuleFileNameExW}, {"kernel32","K32GetModuleFileNameExA",y_GetModuleFileNameExA}, Y(QueryFullProcessImageNameW),
   Y(CreateJobObjectW), Y(CreateJobObjectA), Y(AssignProcessToJobObject), Y(SetInformationJobObject), Y(QueryInformationJobObject), Y(TerminateJobObject), Y(IsProcessInJob),
 };

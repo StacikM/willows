@@ -272,6 +272,21 @@ IMP(user32, BOOL, DestroyWindow, (HANDLE))
 IMP(gdi32, DWORD, SetPixel, (HANDLE, int, int, DWORD))
 IMP(gdi32, DWORD, GetPixel, (HANDLE, int, int))
 static LRESULT WINAPI plainproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){ return API(user32, DefWindowProcA)(h, m, wp, lp); }
+IMP(user32, HANDLE, SetWindowsHookExA, (int, void *, HANDLE, DWORD))
+IMP(user32, int, UnhookWindowsHookEx, (HANDLE))
+IMP(user32, LRESULT, CallNextHookEx, (HANDLE, int, WPARAM, LPARAM))
+IMP(user32, HANDLE, WindowFromDC, (HANDLE))
+IMP(user32, LRESULT, SendMessageA, (HANDLE, UINT, WPARAM, LPARAM))
+IMP(kernel32, DWORD, GetCurrentThreadId, (void))
+static int hook_order; static HANDLE hook1, hook2;                     /* digits: which ran, in order */
+static LRESULT WINAPI hookproc1(int code, WPARAM wp, LPARAM lp){ if(!code && *(UINT*)(lp + 16) == 0x401) hook_order = hook_order * 10 + 1; return API(user32, CallNextHookEx)(hook1, code, wp, lp); }
+static LRESULT WINAPI hookproc2(int code, WPARAM wp, LPARAM lp){ if(!code && *(UINT*)(lp + 16) == 0x401 && *(U64*)(lp + 8) == 7 && *(U64*)lp == 8) hook_order = hook_order * 10 + 2; return API(user32, CallNextHookEx)(hook2, code, wp, lp); }
+static void hook_checks(HANDLE w, HANDLE dc){
+  DWORD t = API(kernel32, GetCurrentThreadId)(); hook1 = API(user32, SetWindowsHookExA)(4, hookproc1, 0, t); hook2 = API(user32, SetWindowsHookExA)(4, hookproc2, 0, t);      /* WH_CALLWNDPROC */
+  API(user32, SendMessageA)(w, 0x401, 7, 8); int both = hook_order; API(user32, UnhookWindowsHookEx)(hook2); API(user32, SendMessageA)(w, 0x401, 7, 8);
+  check("SetWindowsHookEx: the newest hook first, then the next", hook1 && hook2 && both == 21 && hook_order == 211 && API(user32, UnhookWindowsHookEx)(hook1) && !API(user32, UnhookWindowsHookEx)(hook1));
+  check("WindowFromDC", API(user32, WindowFromDC)(dc) == w && !API(user32, WindowFromDC)(0));
+}
 static void window_checks(void){
   WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = plainproc; wc.lpszClassName = "WPLAIN"; API(user32, RegisterClassA)(&wc); MSG m;
   HANDLE w = API(user32, CreateWindowExA)(0, "WPLAIN", "", 0x80000000u, 10, 10, 100, 80, 0, 0, 0, 0), kid = API(user32, CreateWindowExA)(0, "WPLAIN", "", 0x50000000u, 0, 0, 10, 10, w, 0, 0, 0);
@@ -284,7 +299,7 @@ static void window_checks(void){
   API(user32, PostMessageA)(w, 0x100, 'A', (LPARAM)(0x1E0001 | (U64)'a' << 32)); API(user32, PostMessageA)(w, 0x101, 'A', (LPARAM)0xC01E0001u);     /* (the character rides in the upper half in Willows) */
   got = API(user32, PeekMessageA)(&m, w, 0x100, 0x109, 1) && m.message == 0x100; API(user32, TranslateMessage)(&m);
   check("a key's character comes before the key's release", got && API(user32, PeekMessageA)(&m, w, 0x100, 0x109, 1) && m.message == 0x102 && m.wParam == 'a' && API(user32, PeekMessageA)(&m, w, 0x100, 0x109, 1) && m.message == 0x101);
-  API(user32, DestroyWindow)(w);
+  hook_checks(w, dc); API(user32, DestroyWindow)(w);
 }
 int main(int argc, char **argv){
   if(argc > 1 && !strcmp(argv[1], "argv")){ own_argv(); return 7; }

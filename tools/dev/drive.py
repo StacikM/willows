@@ -19,6 +19,8 @@ Steps:
   mb1 / mb0     mouse button down / up   (click = mb1 wait0.3 mb0; mb2 = the right button, mb4 = the middle one)
   wheelN        scroll wheel
   mon:COMMAND   a QEMU monitor command, e.g. with PC=modern: mon:device_del ukbd  /  mon:device_add usb-kbd,bus=xhci.0,id=ukbd
+--stay leaves the VM running after the last step; then  drive.py --attach STEP...  sends more steps to it (same VM=), as often as needed, and
+drive.py --attach mon:quit  ends it. To try something out by hand, one look at a time, instead of booting for every click.
 The tool boots a private copy of willows.img (build/dev/test.img) and never modifies the real image or its saved settings.
 The copy starts with an empty saved-data area (US keyboard layout); pass --keep to keep the saved data (your layout, downloads) in the copy.
 Notes: the first click on the Start button is sometimes swallowed, so click twice with a wait between. Ctrl+Shift+T opens a terminal.
@@ -42,7 +44,10 @@ args = sys.argv[1:]
 # which is what scripted typing needs; --keep carries your saved data into the copy instead.
 KEEP = "--keep" in args
 REUSE = "--reuse" in args          # boot the previous run's test.img as it was left (to check that saved files survive a reboot)
-args = [a for a in args if a not in ("--keep", "--fresh", "--reuse")]
+ATTACH = "--attach" in args        # no boot: the steps go to the VM that an earlier call left running
+STAY = "--stay" in args or ATTACH
+if ATTACH: REUSE = True
+args = [a for a in args if a not in ("--keep", "--fresh", "--reuse", "--stay", "--attach")]
 if not args: print(__doc__); sys.exit(0)
 TEST_IMG = os.path.join(OUT, "test.img")
 if not REUSE: subprocess.run(["cp", "--sparse=always", IMG, TEST_IMG], check=True)
@@ -50,8 +55,8 @@ if not KEEP and not REUSE:
     subprocess.run(["dd", "if=/dev/zero", f"of={TEST_IMG}", "bs=512", "seek=122880", "count=8192", "conv=notrunc", "status=none"], check=True)
 IMG = TEST_IMG
 
-if os.path.exists(SOCK): os.remove(SOCK)
-if os.path.exists(f"{OUT}/serial.txt"): os.remove(f"{OUT}/serial.txt")      # until: must not match the previous run's log
+if os.path.exists(SOCK) and not ATTACH: os.remove(SOCK)
+if os.path.exists(f"{OUT}/serial.txt") and not ATTACH: os.remove(f"{OUT}/serial.txt")      # until: must not match the previous run's log
 accel = ["-enable-kvm", "-cpu", "host"] if os.access("/dev/kvm", os.W_OK) else ["-cpu", "max"]
 # PC=uefi: boot with UEFI firmware (OVMF) instead of the BIOS. PC=modern: a PC like current ones - UEFI, no PS/2 controller, the
 # keyboard and mouse on USB and the disk a USB stick (xHCI); keys and the mouse then reach Willows through its USB driver.
@@ -98,9 +103,9 @@ if os.environ.get("AUDIO"):
 # FWD=2222-:22 (comma-separated list): forward host TCP ports to the guest (localhost only), e.g. to test the SSH server with the
 # host's ssh. The guest reaches the host itself at 10.0.2.2.
 nic = "user,model=e1000" + "".join(f",hostfwd=tcp:127.0.0.1:{f}" for f in os.environ.get("FWD", "").split(",") if f)
-q = subprocess.Popen(["qemu-system-x86_64", *accel, "-m", os.environ.get("MEM", "1024"), "-smp", os.environ.get("CPUS", "1"), *fw, *disk, "-nic", nic,
+q = None if ATTACH else subprocess.Popen(["qemu-system-x86_64", *accel, "-m", os.environ.get("MEM", "1024"), "-smp", os.environ.get("CPUS", "1"), *fw, *disk, "-nic", nic,
                       "-serial", f"file:{OUT}/serial.txt", "-monitor", f"unix:{SOCK},server,nowait", "-display", "none", *os.environ.get("QEMU_EXTRA", "").split()],
-                     stdout=subprocess.DEVNULL, stderr=open(f"{OUT}/qemu.txt", "w"))      # QEMU's own complaints: a VM that stands still may be its doing
+                     start_new_session=STAY, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(f"{OUT}/qemu.txt", "w"))      # QEMU's own complaints: a VM that stands still may be its doing
 for _ in range(100):
     if os.path.exists(SOCK): break
     time.sleep(0.1)
@@ -134,6 +139,7 @@ try:
                 time.sleep(0.25)
             else: print("until: timed out waiting for", pat)
         elif step.startswith("off:"):                      # off:SECONDS - wait until the VM has turned itself off
+            assert q, "off: not with --attach"
             try: q.wait(float(step[4:])); print("off: the VM turned itself off"); break
             except subprocess.TimeoutExpired: print("off: still running after", step[4:], "s"); sys.exit(3)
         elif step.startswith("wait"): time.sleep(float(step[4:]))
@@ -195,4 +201,4 @@ try:
         elif step.startswith("wheel"): cmd("mouse_move 0 0 " + step[5:])
         else: cmd("sendkey " + step, 0.1)
 finally:
-    if q.poll() is None: cmd("quit"); q.wait()
+    if not STAY and q.poll() is None: cmd("quit"); q.wait()

@@ -21,8 +21,12 @@ typedef u32 DWORD; typedef i32 BOOL; typedef u64 HANDLE;
 #define WHDR_INQUEUE 0x10
 #define WAVE_MAPPER 0xFFFFFFFFu
 /* WAVEHDR (x64): lpData 0, dwBufferLength 8, dwBytesRecorded 12, dwUser 16, dwFlags 24, dwLoops 28, lpNext 32, reserved 40 */
-#define HDR_LEN(h) (*(u32*)((u8*)(h)+8))
-#define HDR_FLAGS(h) (*(u32*)((u8*)(h)+24))
+/* In a 32-bit program: 0, 4, 8, 12, 16, 20, 24, 28. The header stays the program's until the buffer was played, so it is read and written where it
+   is (mkwow.py's EXTRA: no converted copy, as other structures get) */
+#define HDR_LEN(h) (*(u32*)((u8*)(h)+(cur->img.is32? 4 : 8)))
+#define HDR_FLAGS(h) (*(u32*)((u8*)(h)+(cur->img.is32? 16 : 24)))
+#define HDR_DATA(h) (cur->img.is32? (u8*)(u64)*(u32*)(h) : *(u8**)(h))
+u64 wow_call32(u32 fn, const u32 *args, u32 n);                      /* boot.S (see wow.c) */
 
 /* WAVEFORMATEX (and WAVEFORMATEXTENSIBLE): format tag, channels, rate, bits */
 static int wfx_parse(const u8 *f, int *rate, int *ch, int *bits, int *flt){
@@ -51,7 +55,8 @@ static void *K(const char *dll, const char *fn){ return win32_resolve(dll,fn); }
 static void notify(struct wdev *d, u32 msg, u64 p1){
   HANDLE h=hwo_of((int)(d-D));
   switch(d->cbtype){
-    case 0x30000: if(d->cb) PROGV(d->cb,((void (WINAPI*)(u64,u32,u64,u64,u64))d->cb)(h,msg,d->inst,p1,0)); break;            /* CALLBACK_FUNCTION */
+    case 0x30000: if(d->cb && cur->img.is32){ u32 a[5]={(u32)h,msg,(u32)d->inst,(u32)p1,0}; PROGV(~0ull,wow_call32((u32)d->cb,a,5)); }
+      else if(d->cb) PROGV(d->cb,((void (WINAPI*)(u64,u32,u64,u64,u64))d->cb)(h,msg,d->inst,p1,0)); break;            /* CALLBACK_FUNCTION */
     case 0x50000: if(d->cb) ((BOOL (WINAPI*)(u64))K("kernel32","SetEvent"))(d->cb); break;                         /* CALLBACK_EVENT */
     case 0x10000: if(d->cb) ((BOOL (WINAPI*)(u64,u32,u64,i64))K("user32","PostMessageA"))(d->cb,msg,h,(i64)p1); break;          /* CALLBACK_WINDOW */
     case 0x20000: if(d->cb) ((BOOL (WINAPI*)(u32,u32,u64,i64))K("user32","PostThreadMessageA"))((u32)d->cb,msg,h,(i64)p1); break;  /* CALLBACK_THREAD */
@@ -61,7 +66,7 @@ static void notify(struct wdev *d, u32 msg, u64 p1){
 static void dev_work(struct wdev *d){
   u64 lead=(u64)d->rate*d->fsz*3/10;                                 /* keep about 300 ms queued in the mixer */
   while(d->nfed<d->qn && audio_queued(d->stream)<lead){
-    u64 h=d->q[d->nfed]; u8 *data=*(u8**)h; u32 len=HDR_LEN(h);
+    u64 h=d->q[d->nfed]; u8 *data=HDR_DATA(h); u32 len=HDR_LEN(h);
     u64 took= len>d->fed? audio_write(d->stream,data+d->fed,len-d->fed) : 0;
     d->written+=took; d->fed+=(u32)took;
     if(d->fed>=len){ d->qend[d->nfed++]=d->written; d->fed=0; } else break;   /* the mixer is full for now */

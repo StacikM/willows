@@ -126,7 +126,7 @@ static u32 WINAPI w_SetTextAlign(u64 dc, u32 a){ struct dcst *d = dc_state(dc); 
 static i32 WINAPI w_SetMapMode(u64 dc, i32 m){ (void)dc; (void)m; return 1; }
 static u32 WINAPI w_GetTextColor(u64 dc){ struct dcst *d = dc_state(dc); return d ? cref(d->fg) : 0; }
 static i32 WINAPI w_GetDeviceCaps(u64 dc, i32 i){
-  (void)dc; switch(i){ case 2: return 1; case 4: return 338; case 6: return 190; case 8: return wm_screen_w(); case 10: return wm_screen_h(); case 12: return 32; case 14: return 1; case 24: return -1; case 38: return 0x7E99;
+  (void)dc; switch(i){ case 2: return 1; case 4: return 338; case 6: return 190; case 8: return (i32)gfx_w; case 10: return (i32)gfx_h; case 12: return 32; case 14: return 1; case 24: return -1; case 38: return 0x7E99;
     case 40: case 42: return 36; case 44: return 51; case 88: case 90: return 96; case 104: return 0; case 108: return 24; default: return 0; }
 }
 /* palettes are not needed for 32-bit colour */
@@ -424,6 +424,17 @@ static i32 WINAPI w_RedrawWindow(u64 h, const void *r, u64 rgn, u32 fl){ (void)r
   if(fl&0x100) w_UpdateWindow(h); return 1; }                          /* RDW_UPDATENOW */
 static i32 WINAPI w_ValidateRect(u64 h, const void *r){ struct wnd *w=get(h); if(w && !r) w->paint_pending=0; return 1; }
 static i32 WINAPI w_GetPhysicalCursorPos(i32 *pt){ if(!pt) return 0; wm_cursor_pos(&pt[0],&pt[1]); return 1; }   /* (physical and logical pixels are the same here) */
+/* Games put the pointer back in the middle of their window after every move (looking around with the mouse), and keep it inside. Only for the
+   program in front; ClipCursor ends when another window comes to the front or the program ends (clip_check, called by the main loop). */
+static int clip_pid;
+static i32 WINAPI w_SetCursorPos(i32 x, i32 y){ if(wm_proc_focused()) mouse_motion(x - mouse_x, y - mouse_y, mouse_buttons, 0); return 1; }
+static i32 WINAPI w_ClipCursor(const i32 *r){
+  if(!r || r[2] <= r[0] || r[3] <= r[1]){ if(!r && clip_pid == cur->pid) mouse_clip_on = clip_pid = 0; return 1; }
+  if(!wm_proc_focused()) return 1;
+  mouse_clip_on = 0; for(int i = 0; i < 4; i++) mouse_clip[i] = r[i]; clip_pid = cur->pid; mouse_clip_on = 1; mouse_motion(0, 0, mouse_buttons, 0); return 1;
+}
+static i32 WINAPI w_GetClipCursor(i32 *r){ if(!r) return 0; r[0] = r[1] = 0; r[2] = gfx_w; r[3] = gfx_h; if(mouse_clip_on) for(int i = 0; i < 4; i++) r[i] = mouse_clip[i]; return 1; }
+static void clip_check(void){ if(!clip_pid) return; struct wnd *t = get(top_visible()); if(!t || t->owner != clip_pid) mouse_clip_on = clip_pid = 0; }
 static i32 WINAPI w_IsClipboardFormatAvailable(u32 fmt){ return fmt && fmt==clip_fmt; }
 static i32 WINAPI w_IsProcessDPIAware(void){ return 1; }
 static i32 WINAPI w_SetWindowPos(u64 h, u64 after, i32 x, i32 y, i32 cx, i32 cy, u32 fl){
@@ -452,7 +463,7 @@ static i32 spi(u32 act, u32 p, void *pv, int wide){
   (void)p; u32 *d = pv; int lfs = wide ? 92 : 60;
   if(!pv && act != 0x14 && (act & 1) == 0) return 0;
   switch(act){
-    case 0x30: { i32 *r = pv; r[0] = 0; r[1] = 0; r[2] = wm_screen_w(); r[3] = wm_screen_h() - 56; return 1; }       /* SPI_GETWORKAREA (the dock takes the bottom) */
+    case 0x30: { i32 *r = pv; r[0] = 0; r[1] = 0; r[2] = (i32)gfx_w; r[3] = tb_y(); return 1; }       /* SPI_GETWORKAREA (the dock takes the bottom) */
     case 0x29: { u8 *m = pv; u32 sz = *(u32 *)m; if(sz < 4u + 5 * 4 + (u32)lfs) return 0; i32 *v = (i32 *)(m + 4);                /* SPI_GETNONCLIENTMETRICS */
       v[0] = 1; v[1] = 17; v[2] = 17; v[3] = 22; v[4] = 22; u8 *q = m + 24; spi_font(q, wide, -12, 400); q += lfs;
       ((i32 *)q)[0] = 22; ((i32 *)q)[1] = 22; q += 8; spi_font(q, wide, -12, 400); q += lfs;
@@ -564,7 +575,7 @@ static u64 WINAPI w_MonitorFromPoint(i64 pt, u32 fl){ (void)pt; (void)fl; return
 static u64 WINAPI w_MonitorFromRect(const i32 *r, u32 fl){ (void)r; (void)fl; return 0x1234; }
 static i32 WINAPI w_GetMonitorInfoA(u64 m, u32 *mi){
   (void)m; u32 sz = mi[0]; if(sz < 40) return 0; i32 *rc = (i32 *)(mi + 1);
-  rc[0] = 0; rc[1] = 0; rc[2] = wm_screen_w() + 2 * FRAME; rc[3] = (i32)gfx_h; rc[4] = 0; rc[5] = 0; rc[6] = rc[2]; rc[7] = (i32)gfx_h - 60; mi[9] = 1;
+  rc[0] = 0; rc[1] = 0; rc[2] = (i32)gfx_w; rc[3] = (i32)gfx_h; rc[4] = 0; rc[5] = 0; rc[6] = rc[2]; rc[7] = tb_y(); mi[9] = 1;        /* the screen; without the dock */
   if(sz >= 72) memset((u8 *)mi + 40, 0, sz - 40); return 1;
 }
 static i32 WINAPI w_EnumDisplayMonitors(u64 dc, const i32 *clip, i32 (WINAPI *cb)(u64, u64, i32 *, i64), i64 data){ (void)dc; (void)clip; i32 rc[4] = {0, 0, (i32)gfx_w, (i32)gfx_h}; return cb ? PROG(cb, cb(0x1234, 0, rc, data)) : 0; }
@@ -633,7 +644,7 @@ static i32 WINAPI w_GetUserObjectInformationW(u64 h, i32 idx, u32 *info, u32 len
   {"user32","ToAsciiEx",w_ToAsciiEx}, {"user32","ToUnicodeEx",w_ToUnicodeEx}, \
   {"user32","MapVirtualKeyExW",w_MapVirtualKeyExW}, {"user32","MapVirtualKeyExA",w_MapVirtualKeyExW}, {"user32","MapVirtualKeyW",w_MapVirtualKeyW}, {"user32","MapVirtualKeyA",w_MapVirtualKeyW}, \
   {"user32","GetKeyboardLayoutList",w_GetKeyboardLayoutList}, {"user32","ToUnicode",w_ToUnicode}, {"user32","ScreenToClient",w_ScreenToClient}, {"user32","ClientToScreen",w_ClientToScreen}, {"user32","MapWindowPoints",w_MapWindowPoints}, {"user32","GetMessagePos",w_GetMessagePos},{"user32","GetMessageExtraInfo",w_GetMessageExtraInfo}, \
-  {"user32","ValidateRect",w_ValidateRect}, {"user32","GetPhysicalCursorPos",w_GetPhysicalCursorPos}, {"user32","WindowFromPhysicalPoint",w_WindowFromPoint}, {"user32","IsClipboardFormatAvailable",w_IsClipboardFormatAvailable}, {"user32","IsProcessDPIAware",w_IsProcessDPIAware}, \
+  {"user32","SetCursorPos",w_SetCursorPos}, {"user32","ClipCursor",w_ClipCursor}, {"user32","GetClipCursor",w_GetClipCursor}, {"user32","ValidateRect",w_ValidateRect},{"user32","GetPhysicalCursorPos",w_GetPhysicalCursorPos}, {"user32","WindowFromPhysicalPoint",w_WindowFromPoint}, {"user32","IsClipboardFormatAvailable",w_IsClipboardFormatAvailable}, {"user32","IsProcessDPIAware",w_IsProcessDPIAware}, \
   {"user32","WindowFromPoint",w_WindowFromPoint},{"user32","GetWindowThreadProcessId",w_GetWindowThreadProcessId}, {"user32","TrackMouseEvent",w_TrackMouseEvent}, {"user32","_TrackMouseEvent",w_TrackMouseEvent}, {"user32","GetWindowDC",w_GetWindowDC}, {"user32","GetWindow",w_GetWindow}, {"user32","RedrawWindow",w_RedrawWindow}, {"user32","SetWindowPos",w_SetWindowPos}, {"user32","GetWindowPlacement",w_GetWindowPlacement}, \
   {"user32","SetWindowPlacement",w_SetWindowPlacement}, {"user32","SystemParametersInfoA",w_SystemParametersInfoA}, {"user32","SystemParametersInfoW",w_SystemParametersInfoW}, {"user32","SystemParametersInfoForDpi",w_SystemParametersInfoForDpi},{"user32","SetScrollInfo",w_SetScrollInfo}, {"user32","GetScrollInfo",w_GetScrollInfo}, \
   {"user32","MsgWaitForMultipleObjects",w_MsgWaitForMultipleObjects}, {"user32","MsgWaitForMultipleObjectsEx",w_MsgWaitForMultipleObjectsEx}, {"user32","GetQueueStatus",w_GetQueueStatus}, {"comctl32","InitCommonControls",w_InitCommonControls}, {"comctl32","InitCommonControlsEx",w_InitCommonControls}, \

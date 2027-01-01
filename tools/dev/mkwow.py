@@ -27,6 +27,8 @@ EXTRA = {
     "_lock": "cvI", "_unlock": "cvI", "_malloc_base": "cNN", "_free_base": "cvN", "_calloc_base": "cNNN", "_realloc_base": "cNNN", "_msize_base": "cNN", "_dclass": "cID", "_fdclass": "cIF",
     "_dsign": "cID", "_fdsign": "cIF", "_hypotf": "cFFF", "_wassert": "cvNNI", "_assert": "cvNNI", "__fpe_flt_rounds": "cI", "strtoimax": "cLNPI", "strtoumax": "cLNPI", "imaxabs": "cLL",
     "_open": "cINII", "_wopen": "cINII", "_sopen": "cINIII", "_wsopen": "cINIII", "WaitOnAddress": "sINNNI", "FlsSetValue": "sIIN", "SysAllocStringLen": "sNNI",
+    "waveOutPrepareHeader": "sINNI", "waveOutUnprepareHeader": "sINNI", "waveOutWrite": "sINNI",
+    "_findfirst": "cNNN", "_findnext": "cINN", "_wfindfirst": "cNNN", "_wfindnext": "cINN", "_findfirsti64": "cNNN", "_findnexti64": "cINN", "_wfindfirsti64": "cNNN", "_wfindnexti64": "cINN",
     "_callnewh": "cIN", "_seh_filter_exe": "cIIN", "_seh_filter_dll": "cIIN", "GetProcessMemoryInfo": "sINNI",
 }
 # DLLs whose other functions fail politely for a 32-bit program (pops)
@@ -154,10 +156,11 @@ class Out:
         if n == 8: return ["L"]
         if n in (1, 2, 4): return ["I"]
         raise ValueError(p.spelling)
-    def func(s, a, b):
+    def func(s, a, b, lists=()):
+        """lists: which parameters are a va_list (the canonical type only says char *, so the declaration has to be asked)"""
         sig = ["s" if "stdcall" in a.spelling else "c"] + s.kind(a.get_result(), b.get_result(), False); A, B = list(a.argument_types()), list(b.argument_types())
         for i, (p, q) in enumerate(zip(A, B)):
-            if q.spelling in ("va_list", "__builtin_va_list", "__gnuc_va_list", "__ms_va_list"):
+            if i in lists:
                 fmt = next((t for t in reversed(A[:i]) if t.get_canonical().kind == T.POINTER and t.get_canonical().get_pointee().is_const_qualified()), None)
                 sig.append("X" if fmt and fmt.get_canonical().get_pointee().get_size() == 2 else "V"); continue
             sig += s.kind(p, q, i > 0 and A[i - 1].get_canonical().kind in (T.ULONG, T.UINT, T.INT))
@@ -173,7 +176,7 @@ def main():
         if n in EXTRA: funcs[n] = list(EXTRA[n]); continue
         try:
             if a is None or b is None: raise ValueError("not in the headers")
-            funcs[n] = out.func(a.type.get_canonical(), b.type.get_canonical())
+            funcs[n] = out.func(a.type.get_canonical(), b.type.get_canonical(), [i for i, p in enumerate(b.get_arguments()) if p.type.spelling in ("va_list", "__builtin_va_list", "__gnuc_va_list", "__ms_va_list")])
         except ValueError as e: left.append(f"{n}" if "headers" in str(e) else f"{n} ({e})")
     def types(tu): return {c.spelling: c.underlying_typedef_type for c in tu.cursor.get_children() if c.kind == K.TYPEDEF_DECL and c.spelling in STRUCTS}
     a, b = types(_t1), types(_t2)

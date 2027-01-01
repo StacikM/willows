@@ -78,7 +78,7 @@ extern int tp_speed, tp_reverse, tp_tap;                          /* touchpad.c:
 /* mouse.c */
 void mouse_rel(int dx, int dy, int buttons, int wheel);           /* a mouse's own counts: the pointer speed and swapped buttons apply. mouse_motion: pixels */
 extern u32 kb_rep_delay, kb_rep_every;                            /* how held keys repeat, in ms (usb.c does it for USB keyboards) */
-int mouse_init(void); int mouse_has_wheel(void); extern volatile int mouse_x, mouse_y, mouse_buttons, mouse_wheel, mouse_fine; void mouse_scroll(int d);
+int mouse_init(void); int mouse_has_wheel(void); extern volatile int mouse_x, mouse_y, mouse_buttons, mouse_wheel, mouse_fine; void mouse_scroll(int d); void mouse_motion(int dx, int dy, int buttons, int wheel); extern volatile int mouse_clip_on; extern int mouse_clip[4];
 void mouse_motion(int dx, int dy, int buttons, int wheel); void mouse_absolute(int ax, int ay, int buttons, int wheel); void mouse_attach_usb(void);
 /* touchpad.c: Synaptics and Elan touchpads on the PS/2 port; mouse.c lends it the port */
 int tp_init(void); void tp_byte(u8 v); void tp_tick(void); void tp_typed(void); void tp_log_state(void); const char *tp_name(void);
@@ -190,6 +190,7 @@ void win32_set_last_error(u32 e); u32 win32_get_last_error(void); u64 *win32_cur
 int pe32_load(const void *file, u64 size, struct pe_image *out, int isdll); void wow_init_proc(struct proc *p, const struct pe_image *img); void wow_load_fs(struct proc *p);
 void wow_main(struct proc *p); u32 wow_import(const char *dll, const char *name, int pid); const char *win32_ordinal(const char *dll, const char *name); u64 pe_soft_unimpl(const char *what);
 void wow_tls_callbacks(u64 list, u64 base, u32 reason); int wow_dll_main(u64 entry, u64 base, u32 reason, u32 reserved); void wow_tls_sync(u64 *teb); u8 *wow_teb(struct proc *p, u8 *t, u32 tid, u64 top, u64 lo);
+struct di_method { const char *name, *sig; void *fn; }; extern const struct di_method di_methods[11]; int di_is_class(const u8 *clsid);      /* DirectInput's object (win32y.c) */
 extern int pe_bits32;                                              /* the process that DLLs are being loaded for is a 32-bit one: they must be too */
 extern int heap_low;                                               /* heap_alloc: memory for a 32-bit program that is being started */
 /* ipc.c: anonymous and named pipes, file mappings (shared memory) */

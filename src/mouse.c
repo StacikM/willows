@@ -81,11 +81,13 @@ void mouse_absolute(int ax, int ay, int buttons, int wheel){       /* a tablet o
   mouse_motion((int)((i64)ax*(w-1)/65535)-mouse_x,(int)((i64)ay*(h-1)/65535)-mouse_y,buttons,wheel);
 }
 volatile int mouse_fine; void mouse_scroll(int d){ mouse_fine+=d; }    /* a touchpad's scrolling, in 1/120 of a wheel step (from an interrupt; wm.c takes it) */
+volatile int mouse_clip_on; int mouse_clip[4];                       /* ClipCursor: the pointer stays inside (left, top, right, bottom) */
 void mouse_motion(int dx, int dy, int buttons, int wheel){
   if(!present) return;
   mouse_wheel+=wheel;
   int w=gfx_ok?(int)gfx_w:1024, h=gfx_ok?(int)gfx_h:768;
   int x=mouse_x+dx, y=mouse_y+dy;
+  if(mouse_clip_on){ if(x>=mouse_clip[2]) x=mouse_clip[2]-1; if(y>=mouse_clip[3]) y=mouse_clip[3]-1; if(x<mouse_clip[0]) x=mouse_clip[0]; if(y<mouse_clip[1]) y=mouse_clip[1]; }
   if(x<0)x=0; if(x>=w)x=w-1; if(y<0)y=0; if(y>=h)y=h-1;
   mouse_x=x; mouse_y=y; mouse_buttons=buttons&7;
   if(gfx_ok) gfx_cursor_move(x,y);

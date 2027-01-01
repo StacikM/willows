@@ -616,6 +616,10 @@ static DWORD WINAPI x_GetTempFileNameW(const u16 *dir, const u16 *pre, u32 u, u1
 /* condition variables: cooperative scheduling, so a sleep is a yield */
 static BOOL WINAPI x_SetDefaultDllDirectories(DWORD f){ (void)f; return 1; }
 static u64 WINAPI x_SetThreadAffinityMask(HANDLE h, u64 m){ (void)h;(void)m; return (1ull<<ncpu)-1; }      /* the mask before: every core (threads are not tied to cores) */
+static BOOL WINAPI x_SetProcessAffinityMask(HANDLE h, u64 m){ (void)h; if(!(m&((1ull<<ncpu)-1))){ win32_set_last_error(87); return 0; } return 1; }
+static u64 WINAPI x_GetLargePageMinimum(void){ return 0; }                                                 /* no large pages */
+static i32 WINAPI x_RtlGetLastNtStatus(void){ return 0; }                                                  /* LLVM asks after "access denied" whether the file is being deleted: no */
+static BOOL WINAPI x_Thread32First(HANDLE h, void *te){ (void)h;(void)te; win32_set_last_error(18); return 0; }     /* a snapshot lists no threads (ERROR_NO_MORE_FILES) */
 static BOOL WINAPI x_GetProcessAffinityMask(HANDLE h, u64 *p, u64 *s){ (void)h; u64 m=(1ull<<ncpu)-1; if(p) *p=m; if(s) *s=m; return 1; }
 static BOOL WINAPI x_VerifyVersionInfoA(void *v, DWORD m, u64 c){ (void)v;(void)m;(void)c; return 1; }
 static BOOL WINAPI x_GetProductInfo(DWORD a, DWORD b, DWORD c, DWORD d, DWORD *o){ (void)a;(void)b;(void)c;(void)d; if(o) *o=0x30; return 1; }
@@ -702,7 +706,7 @@ const struct export x_exports[] = {
   X(MoveFileW), X(MoveFileExW), X(ReplaceFileW), X(CopyFileW), X(CopyFileExA), X(CopyFileExW), X(MoveFileWithProgressA), X(MoveFileWithProgressW),
   X(GetLongPathNameA), X(GetLongPathNameW), X(RegisterWaitForSingleObject), X(UnregisterWait), X(UnregisterWaitEx),
   {"ntdll","NtReadFile",x_NtReadFile}, {"ntdll","NtWriteFile",x_NtWriteFile}, X(GetFileAttributesExW), X(GetFileAttributesExA), X(GetFileInformationByHandle), X(GetVolumeInformationW), X(GetLogicalDriveStringsA), X(GetLogicalDriveStringsW), X(GetVolumePathNameA), X(GetVolumePathNameW), X(RemoveDirectoryW), X(GetTempFileNameW), X(GetTempFileNameA),
-    X(SetDefaultDllDirectories), X(SetThreadAffinityMask), X(GetProcessAffinityMask), X(VerifyVersionInfoA), X(GetProductInfo), X(AttachConsole), X(FreeConsole), X(GetConsoleWindow),  X(SystemTimeToTzSpecificLocalTime), X(HeapQueryInformation), XD("ntdll",RtlInitUnicodeString), XD("ntdll",RtlNtStatusToDosError),
+    X(SetDefaultDllDirectories), X(SetThreadAffinityMask), X(GetProcessAffinityMask), X(SetProcessAffinityMask), X(GetLargePageMinimum), X(Thread32First), {"kernel32","Thread32Next",x_Thread32First}, {"ntdll","RtlGetLastNtStatus",x_RtlGetLastNtStatus}, X(VerifyVersionInfoA), X(GetProductInfo), X(AttachConsole), X(FreeConsole), X(GetConsoleWindow),  X(SystemTimeToTzSpecificLocalTime), X(HeapQueryInformation), XD("ntdll",RtlInitUnicodeString), XD("ntdll",RtlNtStatusToDosError),
   XD("user32",GetDesktopWindow), XD("user32",GetSysColor), XD("user32",MessageBeep), XD("user32",CharUpperBuffW), XD("user32",IsWindowVisible), XD("user32",EnableWindow), XD("user32",IsWindowEnabled),
   XD("user32",SetProcessDefaultLayout), XD("user32",ChangeWindowMessageFilterEx), XD("user32",InflateRect), XD("user32",OffsetRect), XD("user32",CopyRect), XD("user32",IntersectRect),
   X(IsValidCodePage), X(GetOEMCP), X(GetConsoleCP), X(SetConsoleCP), X(GetCPInfo), X(GetUserDefaultLCID), X(GetUserDefaultLangID), X(GetThreadLocale), X(IsValidLocale),

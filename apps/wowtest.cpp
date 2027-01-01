@@ -5,6 +5,10 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <tlhelp32.h>
+#include <mmsystem.h>
+#include <objbase.h>
+#include <io.h>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -20,7 +24,7 @@ static int cmp_calls;
 static int __cdecl cmp(const void *a, const void *b){ cmp_calls++; return *(const int *)a - *(const int *)b; }
 
 // ---- windows ----
-static bool got_create, got_param, got_pos, got_draw, got_copy, got_timer; static int subclassed; static WNDPROC old_proc;
+static bool hooked, got_create, got_param, got_pos, got_draw, got_copy, got_timer; static int subclassed; static WNDPROC old_proc;
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l){
   switch(m){
     case WM_CREATE: { auto c = (CREATESTRUCTA *)l; got_create = c->cx == 320 && c->cy == 200 && !std::strcmp(c->lpszName, "wow window"); got_param = c->lpCreateParams == (void *)0x1234567; return 0; }
@@ -47,7 +51,10 @@ static void windows_(){
   check("CreateWindowEx, WM_CREATE with its structure", h && got_create && got_param);
   { DWORD pid = 0, tid = GetWindowThreadProcessId(h, &pid); check("a window knows its thread and process", tid == GetCurrentThreadId() && pid == GetCurrentProcessId() && !GetWindowThreadProcessId((HWND)(ULONG_PTR)0x7777777, &pid)); }
   if(!h) return;
+  struct H { static LRESULT CALLBACK seen(int code, WPARAM w, LPARAM l){ auto c = (CWPSTRUCT *)l; if(code == HC_ACTION && c->message == WM_WINDOWPOSCHANGED){ auto p = (WINDOWPOS *)c->lParam; hooked = p->hwnd == c->hwnd && p->cx == 330 && p->cy == 210 && !(p->flags & SWP_NOSIZE) && !got_pos; } return CallNextHookEx(nullptr, code, w, l); } };
+  HHOOK hk = SetWindowsHookExA(WH_CALLWNDPROC, H::seen, nullptr, GetCurrentThreadId());
   SetWindowPos(h, nullptr, 70, 80, 330, 210, SWP_NOZORDER | SWP_SHOWWINDOW); check("WM_WINDOWPOSCHANGED", got_pos);
+  check("SetWindowsHookEx: the hook sees it first, with its structures", hk && hooked && UnhookWindowsHookEx(hk));
   char data[6] = "hello"; COPYDATASTRUCT cd = {77, 6, data}; check("WM_COPYDATA through SendMessage", SendMessageA(h, WM_COPYDATA, 0, (LPARAM)&cd) == 5 && got_copy);
   DRAWITEMSTRUCT d = {}; d.CtlType = ODT_BUTTON; d.CtlID = 9; d.itemData = 0xABCD; d.rcItem.right = 40; SendMessageA(h, WM_DRAWITEM, 9, (LPARAM)&d); check("WM_DRAWITEM", got_draw);
   MEASUREITEMSTRUCT ms = {}; SendMessageA(h, WM_MEASUREITEM, 0, (LPARAM)&ms); check("WM_MEASUREITEM: the answer comes back", ms.itemHeight == 33);
@@ -112,6 +119,8 @@ int main(int argc, char **argv){
   setvbuf(stdout, nullptr, _IONBF, 0); if(argc > 1 && !std::strcmp(argv[1], "child")){ std::printf("hello, %s %s\n", argv[2], argv[3]); return 0; }
   BOOL wow = FALSE; check("a 32-bit program, and it knows", sizeof(void *) == 4 && IsWow64Process(GetCurrentProcess(), &wow) && wow); check("argc and argv", argc >= 1 && argv[0] && !argv[argc]);
   char b[200]; std::snprintf(b, sizeof b, "%d %s %.2f %lld %c %5u %x %*d|%-4d| %S", -3, "str", 2.5, -5000000000LL, 'q', 7u, 0xBEEF, 4, 12, 9, L"wide"); check("printf: numbers of all sizes", !std::strcmp(b, "-3 str 2.50 -5000000000 q     7 beef   12|9   | wide"));
+  struct V { static int print(char *out, size_t n, const char *f, ...){ auto fn = (int(__cdecl *)(unsigned long long, char *, size_t, const char *, void *, va_list))GetProcAddress(LoadLibraryA("ucrtbase.dll"), "__stdio_common_vsprintf"); va_list l; va_start(l, f); int r = fn ? fn(0, out, n, f, nullptr, l) : -1; va_end(l); return r; } };
+  check("the C runtime's own printf with a va_list", V::print(b, sizeof b, "%s %d %lld %.2f %s", "one", -2, -5000000000LL, 2.5, "two") == 27 && !std::strcmp(b, "one -2 -5000000000 2.50 two"));     // (std::snprintf is MinGW's)
   wsprintfA(b, "%d %s %08X", 5, "x", 0x1F); check("wsprintf", !std::strcmp(b, "5 x 0000001F"));
   int i1 = 0; long long l1 = 0; double d1 = 0; float f1 = 0; char w1[8] = ""; check("sscanf", std::sscanf("12 34567890123 2.5 1.25 abc", "%d %lld %lf %f %7s", &i1, &l1, &d1, &f1, w1) == 5 && i1 == 12 && l1 == 34567890123LL && d1 == 2.5 && f1 == 1.25f && !std::strcmp(w1, "abc"));
   char *end; check("strtol, strtod", std::strtol("123abc", &end, 10) == 123 && *end == 'a' && std::strtod("2.75x", &end) == 2.75 && *end == 'x');
@@ -138,6 +147,15 @@ int main(int argc, char **argv){
   HMODULE dll = LoadLibraryA("wowdll.dll"); auto add = (int(__cdecl *)(int, int))GetProcAddress(dll, "add"); auto each = (int(WINAPI *)(int(WINAPI *)(int), int))GetProcAddress(dll, "each"); auto hits = (int *)GetProcAddress(dll, "attached");
   check("a 32-bit DLL: LoadLibrary, DllMain, its functions and variables", dll && add && add(3, 4) == 7 && hits && *hits == 1); struct S { static int WINAPI twice(int a){ return 2 * a; } }; check("the DLL calls back", each && each(S::twice, 4) == 20);
   if(dll) FreeLibrary(dll);
+  { static volatile LONG opened, played; struct W { static void CALLBACK cb(HWAVEOUT, UINT m, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR){ if(m == WOM_OPEN && inst == 0x1234) opened++; if(m == WOM_DONE && ((WAVEHDR *)p1)->dwUser == 0x77) played++; } };
+    static short quiet[2205]; WAVEFORMATEX wf = {WAVE_FORMAT_PCM, 1, 22050, 44100, 2, 16, 0}; WAVEHDR hd[2] = {}; HWAVEOUT wo = nullptr; bool good = !waveOutOpen(&wo, WAVE_MAPPER, &wf, (DWORD_PTR)W::cb, 0x1234, CALLBACK_FUNCTION);
+    for(auto &x : hd){ x.lpData = (char *)quiet; x.dwBufferLength = sizeof quiet; x.dwUser = 0x77; if(waveOutPrepareHeader(wo, &x, sizeof x) || waveOutWrite(wo, &x, sizeof x)) good = false; }
+    for(int i = 0; i < 300 && played < 2; i++) Sleep(10);
+    check("waveOut: the program's function is called, its headers come back", good && opened == 1 && played == 2 && (hd[0].dwFlags & WHDR_DONE) && !(hd[1].dwFlags & WHDR_INQUEUE)); waveOutClose(wo); }
+  { WIN32_FIND_DATAA a; struct _finddata_t f; HANDLE q = FindFirstFileA("C:\\System\\*.cfg", &a); intptr_t e = _findfirst("C:\\System\\*.cfg", &f); int n1 = q != INVALID_HANDLE_VALUE, n2 = e != -1; bool same = n1 && n2 && !std::strcmp(a.cFileName, f.name) && a.nFileSizeLow == f.size;
+    while(n1 && FindNextFileA(q, &a)) n1++; while(n2 && !_findnext(e, &f)) n2++; check("_findfirst, _findnext", same && n1 == n2 && !_findclose(e) && _findfirst("C:\\nothing*", &f) == -1 && errno == ENOENT); FindClose(q); }
+  { IUnknown *di = nullptr, *again = nullptr; static const GUID cls = {0x25E609E4, 0xB259, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0, 0}}, iid = {0xBF798031, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0}}; CoInitialize(nullptr);
+    bool made = !CoCreateInstance(cls, nullptr, CLSCTX_INPROC_SERVER, iid, (void **)&di) && di; check("DirectInput's object can be called", made && !di->QueryInterface(iid, (void **)&again) && again == di && di->AddRef() > 0); }
   windows_(); threads(); exceptions();
   std::printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
 }

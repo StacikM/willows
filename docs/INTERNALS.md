@@ -243,6 +243,13 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
   program as `vulkan-1.dll`. Tried with PhotoCraft (Rust, egui and wgpu). It shows its pictures with `BitBlt` to a DC it got at the start,
   so a window's DC follows the window's size. Most of the time goes into its generated code, which it spreads over all cores: on one core
   PhotoCraft falls behind the mouse and fast typing, on 8 it keeps up (in QEMU).
+- OpenGL (`src/opengl.inc`): the same way, with Mesa's `opengl32.dll` (llvmpipe, OpenGL 4.6 on the CPU; not part of Willows). It can lie next to
+  the program, or serve all of them from `C:\Windows\System32` (64-bit) and `C:\Windows\SysWOW64` (32-bit). As on Windows, gdi32's `ChoosePixelFormat`,
+  `SetPixelFormat`, `SwapBuffers` and so on only pass the call on to it. The window's format is remembered by Willows: Mesa asks for it itself while it
+  handles such a call. Mesa follows a window's size with `SetWindowsHookEx(WH_CALLWNDPROC)`, the only kind of hook there is. Checked with
+  `tools/dev/gltest.c`, as a 64-bit and a 32-bit program, and with the game Neverball 1.6 (32-bit, SDL 2).
+- What games need besides: `SetCursorPos` and `ClipCursor` work for the program in front; DirectInput 8 exists but knows no devices (`di_methods` in
+  `src/win32y.c`; its object is the only COM object that 32-bit programs can use, `di_object` in `src/wow.c`).
 - Dialogs (`src/dialog.inc`, `src/dialog2.inc`): dialog templates from `.rsrc`, the standard controls (buttons, check/radio, group
   boxes, labels, edits, list and combo boxes, a tree view), Tab/Enter/Esc, modal dialogs. `MessageBox` and the Open / Save As
   window (`src/boxes.inc`) are modal dialogs too: whatever waits for the user must run a message loop, because a program whose call
@@ -373,9 +380,9 @@ ES modules, Web Workers, canvas, media, iframes.
 - **System queries** (`src/nt.c`): `NtQuerySystemInformation`, `NtQueryInformationProcess/Token`, `NtQueryObject`, version queries.
 
 ## Test programs
-`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 57
+`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 59
 checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `shelltest` (MinGW-w64 too) checks shortcuts, icons, the
-tray, the taskbar and what installers, git and Firefox Portable need: 40 checks; `shelltest gui` shows the first ones, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 58 checks.
+tray, the taskbar and what installers, git and Firefox Portable need: 40 checks; `shelltest gui` shows the first ones, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 63 checks.
 `tlstest` (MinGW-w64) checks Windows' encryption, certificates, socket events and what git's helpers need, with github.com; `tlstest local` also with
 `tools/dev/tls_server.py` on the PC that runs the VM: 31 checks. `nettest` checks HTTP, `dlltest`
 the DLL loader, `jstest "1+2"` QuickJS.

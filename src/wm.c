@@ -70,6 +70,7 @@ struct wnd {
   u8 custom_frame;                                                /* the program draws its own title bar (WM_NCCALCSIZE gave it the whole window) */
   u8 alpha;                                                       /* frameless popup whose pixels carry alpha (Firefox menus): blended over what is behind */
   u8 ownpix;                                                      /* pix was allocated for this window (backing store): freed with it */
+  i32 pixfmt;                                                     /* SetPixelFormat (opengl.inc) */
   u64 icon_s, icon_b;                                             /* WM_SETICON (icons.inc) */
   i32 erase[4];                                                   /* what BeginPaint has to fill with the background first (WM_ERASEBKGND) */
   u64 menu; int menu_hot;                                        /* the menu bar (menu.inc), and which of its menus is open (1...) */
@@ -90,6 +91,7 @@ static struct wnd *get(u64 h){
   u64 i=(h-0x10000)>>2; return (i<MAXW && W[i].used)? &W[i] : 0;
 }
 static u64 hof(struct wnd *w){ return HW(w-W); }
+static void clip_check(void);                                          /* gdi.inc */
 static u64 top_visible(void){ for(int i=nz-1;i>=0;i--){ struct wnd *w=get(Z[i]); if(w&&w->visible&&!w->minimized) return Z[i]; } return 0; }
 static u64 g_menu_win;
 /* the window drawn as the active one: the front one, or the one whose menu is open in front of it */
@@ -172,7 +174,13 @@ static i64 call_proc(u64 proc, u64 h, u32 m, u64 wp, i64 lp){
   return PROG(proc,((wndproc_t)proc)(h,m,wp,lp));
 }
 static const char *narrowed_text;                                     /* WM_SETTEXT text Willows hands to a window procedure (always narrow; see DefWindowProcW) */
+static int nhooks; static void hook_sent(struct wnd *w, u64 h, u32 m, u64 wp, i64 lp); static void hooks_cleanup(int pid);      /* opengl.inc */
+static i64 send_now(u64 h, u32 m, u64 wp, i64 lp);
 static i64 send(u64 h, u32 m, u64 wp, i64 lp){
+  if(nhooks){ struct wnd *w=get(h); if(w) hook_sent(w,h,m,wp,lp); }
+  return send_now(h,m,wp,lp);
+}
+static i64 send_now(u64 h, u32 m, u64 wp, i64 lp){
   struct wnd *w=get(h); if(!w) return 0;
   if(m!=0x000C) return call_proc(w->proc,h,m,wp,lp);                   /* WM_SETTEXT */
   const char *o=narrowed_text; narrowed_text=(const char*)lp; i64 r=call_proc(w->proc,h,m,wp,lp); narrowed_text=o; return r;
@@ -354,7 +362,7 @@ static void kill_window(int i){                         /* silent removal (owner
 }
 static void gdi_cleanup(int pid); static i32 WINAPI w_DestroyMenu(u64 h);
 void wm_cleanup(int pid){
-  extern void shellapi_cleanup(int pid); gdi_cleanup(pid); icon_cleanup(pid); menus_cleanup(pid); shellapi_cleanup(pid);
+  extern void shellapi_cleanup(int pid); hooks_cleanup(pid); gdi_cleanup(pid); icon_cleanup(pid); menus_cleanup(pid); shellapi_cleanup(pid);
   for(int i=0;i<MAXW;i++) if(W[i].used && W[i].owner==pid) kill_window(i);
   for(int i=0;i<MAXCLS;i++) if(classes[i].used && classes[i].owner==pid) classes[i].used=0;   /* its window classes go with it */
   if(!get(g_track_leave)) g_track_leave=0;
@@ -1337,7 +1345,7 @@ static void pump_input(void){
     { u32 sc=w_MapVirtualKeyExW((u32)vk,4,0); int sys= vk==0x12 || (kb_event_mods&6)==4;      /* Alt (not AltGr = Ctrl+Alt): WM_SYSKEYDOWN */
       post(t,sys? 0x104 : WM_KEYDOWN,vk,(i64)(1|((sc&0xFF)<<16)|((sc&0xE000)? 1u<<24 : 0))|((i64)(u16)ch<<32)); }   /* the character rides along; TranslateMessage turns it into WM_CHAR like on Windows */
   }
-  int mx=mouse_x, my=mouse_y, b=mouse_buttons&1;
+  clip_check(); int mx=mouse_x, my=mouse_y, b=mouse_buttons&1;
   static int lb; int ti_clicked=ti_over(mx,my); ti_mouse(mx,my);
   if(start_open){ menu_build(); int it=start_item_at(mx,my); if(it!=start_hover){ start_hover=it; dirty=1; } }
   int over_tray= tray_open? tray_ui(0,mx,my) : T_NONE;                    /* the tray's panel lies over everything */
@@ -1513,7 +1521,8 @@ static i32 WINAPI w_TranslateMessage(const u8 *msg){
   return 1;
 }
 static i64 WINAPI w_DispatchMessageA(const u8 *msg){
-  u64 h=*(u64*)msg; return send(h,*(u32*)(msg+8),*(u64*)(msg+16),*(i64*)(msg+24));
+  u64 h=*(u64*)msg; u32 m=*(u32*)(msg+8);                            /* hooks see sent messages only; Windows sends WM_SIZE, Willows posts some */
+  return (m==WM_SIZE? send : send_now)(h,m,*(u64*)(msg+16),*(i64*)(msg+24));
 }
 
 #define U(n) {"user32", #n, w_##n}
@@ -1521,6 +1530,7 @@ static i64 WINAPI w_DispatchMessageA(const u8 *msg){
 #include "boxes.inc"
 #include "gdi.inc"
 #include "gdi2.inc"
+#include "opengl.inc"
 #include "icons.inc"
 #include "menu.inc"
 #include "notify.inc"
@@ -1530,6 +1540,7 @@ const struct export wm_exports[]={
   MENU_EXPORTS
   GDI_EXPORTS
   GDI2_EXPORTS
+  OPENGL_EXPORTS
   DLG_EXPORTS
   {"gdi32","StretchDIBits",w_StretchDIBits},
   U(RegisterClassA), {"user32","RegisterClassExA",w_RegisterClassA}, U(CreateWindowExA), U(DefWindowProcA), U(DestroyWindow),

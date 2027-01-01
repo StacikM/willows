@@ -381,6 +381,16 @@ static i32 WINAPI o_GetObjectA(u64 h, i32 n, u8 *o){ return get_object("GetObjec
 static i32 WINAPI o_GetObjectW(u64 h, i32 n, u8 *o){ return get_object("GetObjectW",h,n,o); }
 /* COM objects are tables of 64-bit functions: until those can be converted, 32-bit programs are told that nothing is there */
 static u32 WINAPI o_no_class(void){ return 0x80040154; }                       /* REGDB_E_CLASSNOTREG */
+/* ... except DirectInput, whose object is simple: its functions with 32-bit entries. The two that give back a pointer are written again here */
+static const u8 *sig_from(const char *t);
+static u32 WINAPI o_di_query(u32 o, const u8 *iid, u32 *out){ void *x=0; if(!out) return 0x80004003; u32 r=(u32)((long (WINAPI*)(void*,const u8*,void**))di_methods[0].fn)(&x,iid,&x); *out= r? 0 : o; return r; }
+static u32 WINAPI o_di_device(u32 o, u32 guid, u32 *out){ (void)o;(void)guid; if(out) *out=0; return 0x80040154; }
+static u32 di_object(const u8 *iid, u32 *out){
+  static u32 vt[11], obj; if(!obj){ for(int i=0;i<11;i++) vt[i]=new_stub((u64)(i==0? (void*)o_di_query : i==3? (void*)o_di_device : di_methods[i].fn),sig_from(di_methods[i].sig),di_methods[i].name); obj=P32(vt); }
+  return o_di_query(P32(&obj),iid,out);
+}
+static u32 WINAPI o_CoCreateInstance(const u8 *clsid, u32 outer, u32 ctx, const u8 *iid, u32 *out){ (void)outer;(void)ctx; if(!out) return 0x80004003; *out=0; return di_is_class(clsid)? di_object(iid,out) : 0x80040154; }
+static u32 WINAPI o_DirectInput8Create(u32 inst, u32 ver, const u8 *iid, u32 *out, u32 outer){ (void)inst;(void)ver;(void)outer; return di_object(iid,out); }
 static u32 WINAPI o_no_interface(void){ return 0x80004001; }                   /* E_NOTIMPL */
 static u32 WINAPI o_no_support(void){ win32_set_last_error(50); return 50; }   /* ERROR_NOT_SUPPORTED, as a result */
 static u32 WINAPI o_no_support0(void){ win32_set_last_error(50); return 0; }
@@ -453,7 +463,7 @@ static const struct { const char *name, *sig; void *fn; } own[]={
   O(GetTokenInformation,"sINININ"), O(NtQueryInformationProcess,"sINININ"), {"ZwQueryInformationProcess","sINININ",(void*)o_NtQueryInformationProcess},
   O(GetWindowLongA,"sINI"), {"GetWindowLongW","sINI",(void*)o_GetWindowLongA}, O(SetWindowLongA,"sINII"), {"SetWindowLongW","sINII",(void*)o_SetWindowLongA},
   O(GetClassLongA,"sINI"), {"GetClassLongW","sINI",(void*)o_GetClassLongA}, O(SetClassLongA,"sINII"), {"SetClassLongW","sINII",(void*)o_SetClassLongA}, O(GetObjectA,"sININ"), O(GetObjectW,"sININ"),
-  {"CoCreateInstance","sINNINN",(void*)o_no_class}, {"CoCreateInstanceEx","sINNININ",(void*)o_no_class}, {"CoGetClassObject","sINNINN",(void*)o_no_class}, {"DWriteCreateFactory","sIINN",(void*)o_no_interface}, {"SHGetDesktopFolder","sIN",(void*)o_no_interface},
+  O(CoCreateInstance,"sINNINN"), O(DirectInput8Create,"sINNNNN"),{"CoCreateInstanceEx","sINNININ",(void*)o_no_class}, {"CoGetClassObject","sINNINN",(void*)o_no_class}, {"DWriteCreateFactory","sIINN",(void*)o_no_interface}, {"SHGetDesktopFolder","sIN",(void*)o_no_interface},
   {"SHCreateItemFromParsingName","sINNNN",(void*)o_no_interface}, {"RoGetActivationFactory","sINNN",(void*)o_no_class}, {"RoActivateInstance","sINN",(void*)o_no_class}, {"SHGetMalloc","sIN",(void*)o_no_interface}, {"SHGetPropertyStoreForWindow","sINNN",(void*)o_no_interface},
   {"GetAdaptersAddresses","sIIINNN",(void*)o_no_support}, {"GetLogicalProcessorInformation","sINN",(void*)o_no_support0}, {"GetLogicalProcessorInformationEx","sIINN",(void*)o_no_support0},
   O(AddVectoredExceptionHandler,"sIII"), O(RemoveVectoredExceptionHandler,"sII"), O(SetUnhandledExceptionFilter,"sII"), {"UnhandledExceptionFilter","sIN",(void*)o_zero}, {"RtlUnhandled32","sINN",(void*)o_unhandled}, {"RtlFilters32","sINI",(void*)o_filters},

@@ -109,7 +109,7 @@ apps/shelltest.exe: apps/shelltest.cpp apps/shelltest.rc apps/shelltest.ico
 
 # 32-bit (PE32) programs, run by Willows in compatibility mode
 apps/wowtest.exe: apps/wowtest.cpp
-	i686-w64-mingw32-g++ -O2 -static -s -o $@ $< -lws2_32 -lgdi32
+	i686-w64-mingw32-g++ -O2 -static -s -o $@ $< -lws2_32 -lgdi32 -lwinmm -lole32
 apps/wowdll.dll: apps/wowdll.c
 	i686-w64-mingw32-gcc -O2 -static -shared -s -Wl,--kill-at -o $@ $<
 apps/hello32.exe: apps/hello32.c tools/build32.sh tools/mkpe32.py
