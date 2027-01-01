@@ -364,7 +364,7 @@ ES modules, Web Workers, canvas, media, iframes.
 - **System queries** (`src/nt.c`): `NtQuerySystemInformation`, `NtQueryInformationProcess/Token`, `NtQueryObject`, version queries.
 
 ## Test programs
-`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 48
+`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 50
 checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `shelltest` (MinGW-w64 too) checks shortcuts, icons, the
 tray, the taskbar and what installers, git and Firefox Portable need: 40 checks; `shelltest gui` shows the first ones, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 58 checks.
 `tlstest` (MinGW-w64) checks Windows' encryption, certificates, socket events and what git's helpers need, with github.com; `tlstest local` also with

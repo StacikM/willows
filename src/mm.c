@@ -311,7 +311,7 @@ void mm_report(void){
          pid,(u32)(tot>>20),n,(u32)(big>>20),nbig,hist[0],hist[1],hist[2],hist[3],hist[4],hist[5],hist[6],hist[7]);
   }
   for(int i=0;i<32;i++) if(kwho[i].n && kwho[i].bytes>=(4<<20)) kdbg("  big blocks from k%x: %u MB in %u blocks\n",(u32)(u64)kwho[i].who,(u32)(kwho[i].bytes>>20),kwho[i].n);
-  { extern void ipc_report(void); ipc_report(); }
+  { extern void ipc_report(void); ipc_report(); extern void pe_patch_report(void); pe_patch_report(); }
   { u64 t=0, tc=0, tmp=0; int n=0; struct ramfile *top[3]={0};                 /* the RAM file system: file contents live in the heap too */
     for(int i=0;i<fs_count();i++){ struct ramfile *f=fs_get(i); if(!f || !f->used || f->isdir || !f->data) continue; n++; t+=f->size; if(f->heapd) tc+=f->cap;
       if(!memcmp(f->name,"Temp/",5)) tmp+=f->size;

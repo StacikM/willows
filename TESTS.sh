@@ -327,8 +327,8 @@ tlsvm=; if [ -f apps/tlstest.exe ] && command -v openssl >/dev/null && mk "sleep
 # PCs from before USB 3 (usb2.inc): started from a stick on an EHCI controller, keyboard and mouse on UHCI; the keyboard is swapped for a
 # high-speed one and back. Then the same with a hub, and with a second stick, on which every file is read
 oldvms=
-if mk "fstest > /Documents/fstest.txt"; then oldvms=old
-  loadvm old old 'until:< fstest.exe exited:60' 'until:port 2. silent since boot:20' wait3 'typeecho typed on old usb > /Documents/u1.txt' ret wait2 mon:device_del\ ukbd wait2 'mon:device_add usb-kbd,bus=ehci.0,port=5,id=k2' wait3 'typeecho high speed > /Documents/u2.txt' ret wait2 \
+if mk "fstest > /Documents/fstest.txt" "apitest3 > /Documents/t3.txt"; then oldvms=old                 # (apitest3: this PC's CPU has no RDRAND)
+  loadvm old old 'until:< fstest.exe exited:60''until:port 2. silent since boot:20' wait3 'typeecho typed on old usb > /Documents/u1.txt' ret wait2 mon:device_del\ ukbd wait2 'mon:device_add usb-kbd,bus=ehci.0,port=5,id=k2' wait3 'typeecho high speed > /Documents/u2.txt' ret wait2 \
     mon:device_del\ k2 wait2 'mon:device_add usb-kbd,bus=ehci.0,port=3,id=k3,usb_version=1' wait3 'typeecho back again > /Documents/u3.txt' ret wait2 typeshutdown ret off:30; fi
 if [ -s $FAT/fat32.txt ] && mk "usbtest wait D: 1 60 > /Documents/wait.txt" "usbtest check D: > /Documents/check.txt" "usbtest list D: C:\\Documents\\list.txt > /Documents/wait.txt"; then oldvms="$oldvms oldhub"
   export QEMU_EXTRA="-blockdev driver=raw,node-name=s1,read-only=on,file.driver=file,file.filename=$PWD/$FAT/fat32.img"
@@ -346,7 +346,7 @@ then loadvm gates "" off:120; else fail "making the disk for the gates" "see $OU
 for v in load save msgbox look gates $shellvm $tlsvm $oldvms $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
 for v in $oldvms; do s="$OUT/serial-$v.txt" c="$OUT/disk-$v/Documents"; ok=1
   case $v in old) what="USB 2 and older controllers: start from a stick, save on it, swap keyboards"
-      grep -q 'ALL TESTS PASSED' "$c/fstest.txt" 2>/dev/null && grep -q 'typed on old usb' "$c/u1.txt" 2>/dev/null && grep -q 'high speed' "$c/u2.txt" 2>/dev/null && grep -q 'back again' "$c/u3.txt" 2>/dev/null || ok=0 ;;
+      grep -q 'ALL TESTS PASSED' "$c/fstest.txt" 2>/dev/null && grep -q 'ALL TESTS PASSED' "$c/t3.txt" 2>/dev/null && grep -q 'typed on old usb' "$c/u1.txt" 2>/dev/null && grep -q 'high speed' "$c/u2.txt" 2>/dev/null && grep -q 'back again' "$c/u3.txt" 2>/dev/null || ok=0 ;;
     *) what="USB 2 and older controllers: a hub, and every file on a second stick"
       sort "$FAT/fat32.txt" >"$OUT/old-want.txt"; sort "$c/list.txt" 2>/dev/null >"$OUT/old-got.txt"
       grep -q 'ALL TESTS PASSED' "$c/check.txt" 2>/dev/null && cmp -s "$OUT/old-want.txt" "$OUT/old-got.txt" && grep -q 'behind a hub' "$c/u1.txt" 2>/dev/null || ok=0 ;; esac
@@ -446,13 +446,15 @@ if [ $LIBREWOLF = 1 ]; then
   if [ -z "$lw" ]; then skip "LibreWolf (put a LibreWolf portable folder in build/dev/testdata, e.g. run getlibrewolf in a test system)"
   else
     TD=default mk "$lw about:license https://example.com/"
-    MEM=6144 boot wait82 at640,400 wait1 shot1 wheel-1 wait0.2 wheel-1 wait0.2 wheel-1 wait6 shot2; cp build/dev/serial.txt "$OUT/serial-librewolf.txt"
+    MEM=6144 boot wait82 at640,400 wait1 shot1 wheel-1 wait0.2 wheel-1 wait0.2 wheel-1 wait6 shot2 ctrl-f12 wait2; cp build/dev/serial.txt "$OUT/serial-librewolf.txt"
     cp build/dev/1.png "$OUT/librewolf.png" 2>/dev/null; cp build/dev/2.png "$OUT/librewolf-scrolled.png" 2>/dev/null
     L="$OUT/serial-librewolf.txt"
     if grep -q -- '-contentproc' "$L"; then pass "LibreWolf started its content processes"; else fail "LibreWolf start" "no content process in $L"; fi
     page(){ ffmpeg -v error -i "$1" -vf crop=560:440:40:180 -f rawvideo - 2>/dev/null | md5sum; }    # the page without tabs, scroll bar and clock
     if [ -f "$OUT/librewolf-scrolled.png" ] && [ "$(page "$OUT/librewolf.png")" != "$(page "$OUT/librewolf-scrolled.png")" ]; then pass "the mouse wheel scrolls a page in LibreWolf"
     else fail "LibreWolf scrolling" "compare $OUT/librewolf.png and librewolf-scrolled.png"; fi
+    # what LibreWolf patches in Windows' functions is for itself: programs started beside it crashed in its code (own_stub in pe.c)
+    if grep -q 'shared code patched: 0' "$L" && grep -q 'functions, [1-9][0-9]* patched by the program' "$L"; then pass "LibreWolf's patches to Windows functions stay its own"; else fail "LibreWolf's patches" "$(grep '\[patch' "$L" | head -3 | tr '\n' ';')"; fi
     c=$(grep -c 'CPU exception\|Unhandled exception\|\*\*\* PANIC' "$L"); ce=$(grep -c 'channel error' "$L")
     if [ "$c" -eq 0 ] && [ "$ce" -eq 0 ]; then pass "LibreWolf ran 90 s without a crash ($OUT/librewolf.png)"; else fail "LibreWolf stability" "$c crash(es), $ce channel error(s) in $L"; fi
   fi

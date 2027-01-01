@@ -49,7 +49,7 @@ static u32 utf8_dec(const u8 **pp){                                /* invalid by
 }
 static wc *a2w_dup(const char *s){                                 /* heap copy, UTF-8 -> UTF-16 */
   if(!s) return 0; u64 n=0; for(const u8 *p=(const u8*)s;*p;){ u32 c=utf8_dec(&p); n+= c>=0x10000? 2 : 1; }
-  wc *w=heap_alloc((n+1)*2); if(!w) return 0; u64 k=0;
+  wc *w=heap_alloc_prog((n+1)*2); if(!w) return 0; u64 k=0;            /* (the program's: it goes when the program ends) */
   for(const u8 *p=(const u8*)s;*p;){ u32 c=utf8_dec(&p); if(c>=0x10000){ c-=0x10000; w[k++]=(wc)(0xD800|(c>>10)); w[k++]=(wc)(0xDC00|(c&0x3FF)); } else w[k++]=(wc)c; }
   w[k]=0; return w;
 }
@@ -308,7 +308,7 @@ static void W_ u_qsort_s(void *base, u64 n, u64 sz, int (*cmp)(void*,const void*
   int (W_ *c)(void*,const void*,const void*)=(void*)cmp; u8 *b=base; u8 tmp[256]; if(sz>sizeof tmp) return;
   for(u64 i=1;i<n;i++) for(u64 j=i;j>0 && PROG(c,c(ctx,b+(j-1)*sz,b+j*sz))>0;j--){ memcpy(tmp,b+j*sz,sz); memcpy(b+j*sz,b+(j-1)*sz,sz); memcpy(b+(j-1)*sz,tmp,sz); }
 }
-static int W_ u_rand_s(u32 *r){ u32 v; if(rdrand32(&v)) *r=v; else *r=(u32)(ticks*2654435761u ^ (u32)(u64)r); return 0; }
+static int W_ u_rand_s(u32 *r){ u32 v; if(rdrand32(&v)) *r=v; else random_bytes(r,4); return 0; }
 
 /* ================= printf engine ================= */
 struct sink { int wide; char *nb; wc *wb; u64 cap, len; void *file; };
@@ -854,7 +854,7 @@ static int W_ u__wputenv_s(const wc *k, const wc *v){ char a[128], b[512]; w2a_b
 static wc **wargv_[MAXPROC]; static int wargc_[MAXPROC]; static wc *wcmd_[MAXPROC];
 static void build_wargv(void){
   int p=cur->pid; if(wargv_[p] && wargc_[p]==cur->argc) return;
-  wc **v=heap_alloc((u64)(cur->argc+1)*8); if(!v) return; for(int i=0;i<cur->argc;i++) v[i]=a2w_dup(cur->argvp[i]); v[cur->argc]=0; wargv_[p]=v; wargc_[p]=cur->argc;
+  wc **v=heap_alloc_prog((u64)(cur->argc+1)*8); if(!v) return; for(int i=0;i<cur->argc;i++) v[i]=a2w_dup(cur->argvp[i]); v[cur->argc]=0; wargv_[p]=v; wargc_[p]=cur->argc;
 }
 static int W_ u__configure_wide_argv(int m){ (void)m; build_wargv(); return 0; }
 static int W_ u__initialize_wide_environment(void){ env_list(1,0); return 0; }
@@ -901,8 +901,9 @@ static void W_ u__wassert(const wc *msg, const wc *file, u32 line){ char a[200],
 static void W_ u__assert(const char *msg, const char *file, u32 line){ kprintf("\n*** Assertion failed: %s, file %s, line %u\n",msg,file,line); proc_exit(3); }
 static u64 sig_handlers[MAXPROC][23];
 static void ucrt_proc_reset_startup(int p){                            /* start-up data cached per process slot must not leak into the next program in that slot */
-  if(wargv_[p]){ for(int i=0;i<wargc_[p];i++) heap_free(wargv_[p][i]); heap_free(wargv_[p]); } wargv_[p]=0; wargc_[p]=0;
-  if(wcmd_[p]) heap_free(wcmd_[p]); wcmd_[p]=0; if(wpgm[p]) heap_free(wpgm[p]); wpgm[p]=0;
+  /* Nothing to free: it was the old program's memory. Freeing wargv_ here crashed whoever started the next program in the slot, because Firefox
+     puts a pointer of its own into argv[0] (its full path), to memory that is gone by now. */
+  wargv_[p]=0; wargc_[p]=0; wcmd_[p]=0; wpgm[p]=0;
   memset(sig_handlers[p],0,sizeof sig_handlers[p]);
 }
 static u64 W_ u_signal(int s, u64 h){ if(s<0||s>=23) return (u64)-1; u64 o=sig_handlers[cur->pid][s]; sig_handlers[cur->pid][s]=h; return o; }

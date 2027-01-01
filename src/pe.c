@@ -44,8 +44,8 @@ static u64 WINAPI soft_unimpl(const char *what){
   return 0;
 }
 u64 pe_soft_unimpl(const char *what){ return soft_unimpl(what); }
-void *pe_make_soft_stub(const char *name){               /* one stub per name, kept for good (GetProcAddress may ask again and again) */
-  static struct { const char *name; void *stub; } made[2048]; static int nmade;
+static struct { const char *name; void *stub; } made[2048]; static int nmade;
+void *pe_make_soft_stub(const char *name){              /* one stub per name, kept for good (GetProcAddress may ask again and again) */
   for(int i = 0; i < nmade; i++) if(!strcmp(made[i].name, name)) return made[i].stub;
   u32 n = strlen(name) + 1; u8 *p = kmalloc(32, 16); char *s = kmalloc(n, 1); if(!p || !s) return NULL; memcpy(s, name, n);
   p[0] = 0x48; p[1] = 0xB9; *(u64*)(p + 2) = (u64)s; p[10] = 0x48; p[11] = 0xB8; *(u64*)(p + 12) = (u64)gate_for(soft_unimpl,0); p[20] = 0xFF; p[21] = 0xE0;
@@ -122,9 +122,12 @@ static void *trace_stub(const char *dll, const char *fn, void *target){
 }
 /* ---- a process's own way into the kernel's functions ----
    Programs patch the start of Windows functions for themselves (Firefox's DLL interceptor: a jump to its own version). On Windows each
-   process has its own copy of the DLLs, so nobody else notices. Here every process gets its own "jmp [rip]; address" for each function it
-   uses. When they shared the function itself, a patch stayed behind after its process had ended, and the next caller jumped into memory
-   that was gone (LibreWolf crashed on opening a downloaded program: VariantClear). They lie in the process's heap and go with it. */
+   process has its own copy of the DLLs, so nobody else notices. Here every process gets its own stub for each function it uses. When they
+   shared the function itself, a patch stayed behind after its process had ended, and the next caller jumped into memory that was gone
+   (LibreWolf crashed on opening a downloaded program: VariantClear). They lie in the process's heap and go with it.
+   A stub must not start with its jump: Firefox's interceptor follows a jump at the start of a function and patches what it leads to, which
+   is shared (fastfetch ran LibreWolf's LdrLoadDll and crashed). So six times "mov rax, rax" come first, 18 bytes it can move and replace. */
+#define STUB 32
 int pe_owner;
 static struct own { void **fn; u8 **stub; u32 cap, n; u8 *room; u32 left; } own[MAXPROC];
 void pe_proc_exit(int pid){ if(pid>0 && pid<MAXPROC) memset(&own[pid],0,sizeof own[pid]); }        /* (after heap_free_process) */
@@ -136,10 +139,21 @@ static void *own_stub(void *fn){
     memset(b.fn,0,(u64)b.cap*8); for(u32 i=0;i<o->cap;i++) if(o->fn[i]){ u32 h=own_slot(&b,o->fn[i]); b.fn[h]=o->fn[i]; b.stub[h]=o->stub[i]; }
     heap_free(o->fn); heap_free(o->stub); *o=b; }
   u32 h=own_slot(o,fn); if(o->fn[h]) return o->stub[h];
-  if(!o->left){ o->room=heap_alloc_for64(pid,8192); if(!o->room) return fn; o->left=8192/16; }
-  u8 *s=o->room; o->room+=16; o->left--; o->n++;
-  s[0]=0xFF; s[1]=0x25; *(u32*)(s+2)=0; *(u64*)(s+6)=(u64)fn; s[14]=s[15]=0xCC;
+  if(!o->left){ o->room=heap_alloc_for64(pid,8192); if(!o->room) return fn; o->left=8192/STUB; }
+  u8 *s=o->room; o->room+=STUB; o->left--; o->n++;
+  for(int i=0;i<18;i+=3){ s[i]=0x48; s[i+1]=0x8B; s[i+2]=0xC0; }
+  s[18]=0xFF; s[19]=0x25; *(u32*)(s+20)=0; *(u64*)(s+24)=(u64)fn;      /* jmp [rip+0]; address */
   o->fn[h]=fn; o->stub[h]=s; return s;
+}
+/* Ctrl+F12: what programs have patched. Their own stubs are theirs to patch; "shared" must say 0, or one program's patch reaches the others */
+void pe_patch_report(void){
+  int shared=0;
+  for(int i=0;i<nmade;i++){ const u8 *p=made[i].stub; if(p[0]!=0x48 || p[1]!=0xB9 || p[10]!=0x48 || p[11]!=0xB8 || p[20]!=0xFF){ shared++; kdbg("  [patch!] the shared stub of %s was patched\n",made[i].name); } }
+  for(int pid=1;pid<MAXPROC;pid++){ const struct own *o=&own[pid]; int n=0;
+    for(u32 i=0;i<o->cap;i++) if(o->fn[i]){ const u8 *s=o->stub[i], *f=o->fn[i]; if(s[0]!=0x48 || s[1]!=0x8B || s[2]!=0xC0) n++;
+      if((f[0]==0x49 && f[1]==0xBB && f[10]==0x41) || (f[0]==0xE9 && !IN_KERNEL(f+5+*(const i32*)(f+1)))){ shared++; kdbg("  [patch!] the shared code at %p was patched (pid %d)\n",f,pid); } }
+    if(o->n) kdbg("  [patch] pid %d: %u functions, %d patched by the program\n",pid,o->n,n); }
+  kdbg("  [patch] shared code patched: %d\n",shared);
 }
 /* what a program gets for an import or from GetProcAddress. soft: a stand-in for a function Willows lacks */
 void *pe_for_prog(const char *fn, void *target, int soft){ void *g=gate_for(target,fn); return soft || IN_KERNEL(target)? own_stub(g) : g; }      /* (others are variables, or functions of the program's DLLs) */

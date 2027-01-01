@@ -197,6 +197,10 @@ IMP(iphlpapi, U32, GetIpForwardTable2, (U64, void**))
 IMP(iphlpapi, void, FreeMibTable, (void*))
 IMP(kernel32, BOOL, GetConsoleScreenBufferInfo, (HANDLE, void*))
 IMP(msvcrt, char***, __p__environ, (void))
+IMP(msvcrt, unsigned short***, __p___wargv, (void))
+IMP(kernel32, void*, VirtualAlloc, (void*, U64, DWORD, DWORD))
+IMP(kernel32, BOOL, GetExitCodeProcess, (HANDLE, DWORD*))
+IMP(bcrypt, int, BCryptGenRandom,(void*, void*, DWORD, DWORD))
 static void system_checks(void){
   short ci[11] = {0}; int ok = API(kernel32, GetConsoleScreenBufferInfo)((HANDLE)7, ci);
   check("the console's size and window agree", ok && ci[0] >= 20 && ci[1] >= 4 && ci[5] == 0 && ci[6] == 0 && ci[7] - ci[5] + 1 == ci[0] && ci[8] - ci[6] + 1 == ci[1]);
@@ -211,17 +215,29 @@ static void system_checks(void){
   void *a = 0, *b = 0; U64 junk = 0x140210002ull; U32 e1 = API(iphlpapi, GetUnicastIpAddressTable)(junk, &a), e2 = API(iphlpapi, GetIpForwardTable2)(junk, &b);      /* AF_INET in 16 bits, the rest of the register is junk */
   check("the address family is 16 bits", e1 == e2 && (e1 == 0 ? *(U32*)a == 1 && *(U32*)b == 1 : e1 == 1168 && !a && !b)); if(a) API(iphlpapi, FreeMibTable)(a); if(b) API(iphlpapi, FreeMibTable)(b);
   HANDLE h = API(kernel32, CreateFileA)("C:\\", 0, 3, 0, 3, 0x02000000, 0); check("C:\\ itself can be opened", h != (HANDLE)-1ll); if(h != (HANDLE)-1ll) API(kernel32, CloseHandle)(h);
+  unsigned char r[3][16]; API(bcrypt, BCryptGenRandom)(0, r[0], 16, 2); U64 t0 = API(kernel32, GetTickCount64)(); for(int i = 0; i < 20; i++) API(bcrypt, BCryptGenRandom)(0, r[1 + (i & 1)], 16, 2);      /* (the first one seeds the generator) */
+  check("random numbers are quick, also without RDRAND", API(kernel32, GetTickCount64)() - t0 < 300 && memcmp(r[0], r[1], 16) && memcmp(r[1], r[2], 16));
 }
+/* Firefox puts a pointer of its own into argv[0]. It is gone after the program's end, and freeing it killed whoever started the next program
+   with the same process id: `apitest3 argv` does as Firefox does, and is started three times */
+static int start_argv(U32 *pid){
+  char si[104] = {0}; *(U32*)si = 104; struct { HANDLE p, t; U32 pid, tid; } pi = {0}; char cmd[] = "apitest3.exe argv"; DWORD code = 99;
+  if(!API(kernel32, CreateProcessA)(0, cmd, 0, 0, 0, 0, 0, 0, si, (PROCESS_INFORMATION*)&pi)) return 0;
+  API(kernel32, WaitForSingleObject)(pi.p, 10000); API(kernel32, GetExitCodeProcess)(pi.p, &code); API(kernel32, CloseHandle)(pi.p); API(kernel32, CloseHandle)(pi.t); *pid = pi.pid; return code == 7;
+}
+static void argv_checks(void){ U32 a = 0, b = 0, c = 0; int ok = start_argv(&a) && start_argv(&b) && start_argv(&c); check("a program's own argv[0] does not trouble the next program", ok); if(verbose) printf("  (process ids %u, %u, %u)\n", a, b, c); }
+static void own_argv(void){ unsigned short **v = *API(msvcrt, __p___wargv)(); void *p = API(kernel32, VirtualAlloc)(0, 65536, 0x3000, 4); if(v && p) v[0] = (unsigned short*)((char*)p + 256); }
 static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
   if(m == WM_PAINT){ PAINTSTRUCT ps; HANDLE dc = API(user32, BeginPaint)(h, &ps); if(dc) showcase(dc); API(user32, EndPaint)(h, &ps); return 0; }
   if(m == WM_DESTROY){ API(user32, PostQuitMessage)(0); return 0; }
   return API(user32, DefWindowProcA)(h, m, wp, lp);
 }
 int main(int argc, char **argv){
+  if(argc > 1 && !strcmp(argv[1], "argv")){ own_argv(); return 7; }
   if(argc > 1 && !strcmp(argv[1], "gdi")){
     HANDLE hi = API(kernel32, GetModuleHandleA)(0); WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = wndproc; wc.hInstance = hi; wc.lpszClassName = "WGDITEST"; wc.hCursor = API(user32, LoadCursorA)(0, (const char*)32512ull); API(user32, RegisterClassA)(&wc);
     wnd = API(user32, CreateWindowExA)(0, "WGDITEST", "GDI showcase", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 660, 470, 0, 0, hi, 0);
     MSG msg; while(API(user32, GetMessageA)(&msg, 0, 0, 0)){ API(user32, TranslateMessage)(&msg); API(user32, DispatchMessageA)(&msg); } return 0;
   }
-  verbose = argc > 1; run_checks(); exception_checks(); path_checks(); stack_checks(); system_checks(); printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
+  verbose = argc > 1; run_checks(); exception_checks(); path_checks(); stack_checks(); system_checks(); argv_checks(); printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
 }

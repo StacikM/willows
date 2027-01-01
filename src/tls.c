@@ -7,28 +7,29 @@ static u64 rdtsc(void){ u32 lo,hi; __asm__ volatile("rdtsc":"=a"(lo),"=d"(hi)); 
 static int has_rdrand(void){ u32 a=1,b,c=0,d; __asm__ volatile("cpuid":"+a"(a),"=b"(b),"+c"(c),"=d"(d)); return (c>>30)&1; }
 static int rdrand64(u64 *v){ u8 ok; for(int i=0;i<10;i++){ u64 x; __asm__ volatile("rdrand %0; setc %1":"=r"(x),"=qm"(ok)::"cc"); if(ok){ *v=x; return 1; } } return 0; }
 static u64 mix(u64 h, u64 v){ h^=v+0x9E3779B97F4A7C15ull+(h<<6)+(h>>2); h*=0xFF51AFD7ED558CCDull; return h^(h>>33); }
-static void entropy_fill(u8 *out, u32 n){
+/* Without RDRAND (CPUs from before 2012) 48 bytes of jitter take 384 timer interrupts, 384 ms in which nothing else runs. That is for the first
+   seed only: LibreWolf asks for random numbers all the time, and when each request waited like this it took minutes to start. */
+static void entropy_fill(u8 *out, u32 n, int first){
   static int warned; int hw=has_rdrand();
   if(!hw && !warned){ warned=1; con_quiet++; kputs("tls: this CPU has no RDRAND; using timer jitter for randomness (weaker)\n"); con_quiet--; }
   u64 h=mix(rtc_unix(),rdtsc());
   for(u32 i=0;i<n;i+=8){
     u64 v=0;
     if(hw) rdrand64(&v);
-    if(!hw){ for(int k=0;k<64;k++){ u64 a=rdtsc(); __asm__ volatile("hlt"); h=mix(h,rdtsc()-a); } }   /* jitter between timer interrupts */
+    if(!hw && first){ for(int k=0;k<64;k++){ u64 a=rdtsc(); __asm__ volatile("hlt"); h=mix(h,rdtsc()-a); } }   /* jitter between timer interrupts */
     h=mix(h,v^rdtsc()^ticks^((u64)mouse_x<<20)^((u64)mouse_y<<40));
     u64 w=hw? (v^h) : h;
     for(u32 j=0;j<8 && i+j<n;j++) out[i+j]=(u8)(w>>(8*j));
   }
 }
-static int seeder(const br_prng_class **ctx){ u8 b[48]; entropy_fill(b,sizeof b); (*ctx)->update(ctx,b,sizeof b); return 1; }
-br_prng_seeder br_prng_seeder_system(const char **name){ if(name) *name="willows"; return seeder; }
-
 static br_hmac_drbg_context rng; static int rng_ok;
-void random_bytes(void *buf, u32 n){
-  u8 s[48]; entropy_fill(s,sizeof s);
+void random_bytes(void *buf, u32 n){                                /* a generator seeded once; every request stirs in what is at hand (RDRAND, clocks, the mouse) */
+  u8 s[48]; entropy_fill(s,sizeof s,!rng_ok);
   if(!rng_ok){ br_hmac_drbg_init(&rng,&br_sha256_vtable,s,sizeof s); rng_ok=1; } else br_hmac_drbg_update(&rng,s,sizeof s);
   br_hmac_drbg_generate(&rng,buf,n);
 }
+static int seeder(const br_prng_class **ctx){ u8 b[48]; random_bytes(b,sizeof b); (*ctx)->update(ctx,b,sizeof b); return 1; }      /* (each connection's own generator) */
+br_prng_seeder br_prng_seeder_system(const char **name){ if(name) *name="willows"; return seeder; }
 
 /* ---- connections ---- */
 #define MAXTLS 3

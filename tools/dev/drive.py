@@ -57,7 +57,9 @@ accel = ["-enable-kvm", "-cpu", "host"] if os.access("/dev/kvm", os.W_OK) else [
 # PC=modern-hub: the same with the keyboard and mouse behind a USB hub. PC=bios-usb: BIOS boot from the USB stick, no PS/2.
 # PC=old: a PC from about 2009, BIOS, no PS/2 - USB 2 (EHCI) with the stick on it, and UHCI beside it for the keyboard and mouse.
 # PC=old-hub: the same with the keyboard and mouse behind a (USB 1) hub. New devices: mon:device_add usb-kbd,bus=ehci.0
+# Their CPU is from then too (a first Core i7: no RDRAND, no AVX).
 PC = os.environ.get("PC", "")
+if PC.startswith("old"): accel = [*accel[:-1], "Nehalem"]
 assert PC in ("", "uefi", "modern", "modern-hub", "bios-usb", "old", "old-hub", "sata", "sata-uefi"), "PC= uefi, modern, modern-hub, bios-usb, old, old-hub, sata or sata-uefi"
 fw, disk = [], ["-drive", f"file={IMG},format=raw"]
 if PC in ("uefi", "modern", "modern-hub", "sata-uefi"):
