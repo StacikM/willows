@@ -71,6 +71,7 @@ $(UAOBJ): %.o: %.c
 src/acpi.o: src/acpi.c src/kernel.h
 	$(CC) $(CFLAGS) $(UAFLAGS) -c $< -o $@
 src/usb.o src/hid.o: src/hid.h
+src/usb.o: src/usb2.inc
 # the TLS/HTTP glue and the Wi-Fi password code talk to BearSSL, so they need its headers
 src/tls.o src/schannel.o src/crypt32.o: src/tls.h
 src/tls.o src/schannel.o src/crypt32.o src/inet.o src/wpa.o: src/%.o: src/%.c src/kernel.h

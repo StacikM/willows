@@ -324,6 +324,15 @@ shellvm=; if [ -f apps/shelltest.exe ] && mk "shelltest gui"; then shellvm=shell
 # Windows' encryption (Schannel, crypt32) and what git's helpers need, against github.com and a server of our own on this PC
 tlsvm=; if [ -f apps/tlstest.exe ] && command -v openssl >/dev/null && mk "sleep 4" "tlstest local > /Documents/tls.txt" "shutdown"; then tlsvm=tls
   python3 tools/dev/tls_server.py 200 >"$OUT/tls_server.txt" 2>&1 & tlsserver=$!; loadvm tls "" off:90; fi
+# PCs from before USB 3 (usb2.inc): started from a stick on an EHCI controller, keyboard and mouse on UHCI; the keyboard is swapped for a
+# high-speed one and back. Then the same with a hub, and with a second stick, on which every file is read
+oldvms=
+if mk "fstest > /Documents/fstest.txt"; then oldvms=old
+  loadvm old old 'until:< fstest.exe exited:60' 'until:port 2. silent since boot:20' wait3 'typeecho typed on old usb > /Documents/u1.txt' ret wait2 mon:device_del\ ukbd wait2 'mon:device_add usb-kbd,bus=ehci.0,port=5,id=k2' wait3 'typeecho high speed > /Documents/u2.txt' ret wait2 \
+    mon:device_del\ k2 wait2 'mon:device_add usb-kbd,bus=ehci.0,port=3,id=k3,usb_version=1' wait3 'typeecho back again > /Documents/u3.txt' ret wait2 typeshutdown ret off:30; fi
+if [ -s $FAT/fat32.txt ] && mk "usbtest wait D: 1 60 > /Documents/wait.txt" "usbtest check D: > /Documents/check.txt" "usbtest list D: C:\\Documents\\list.txt > /Documents/wait.txt"; then oldvms="$oldvms oldhub"
+  export QEMU_EXTRA="-blockdev driver=raw,node-name=s1,read-only=on,file.driver=file,file.filename=$PWD/$FAT/fat32.img"
+  loadvm oldhub old-hub 'until:desktop after:60' wait2 'mon:device_add usb-storage,bus=ehci.0,port=5,drive=s1,id=u1' 'until:usbtest.exe exited[^!]*usbtest.exe exited[^!]*usbtest.exe exited:60' wait2 'typeecho behind a hub > /Documents/u1.txt' ret wait2 typeshutdown ret off:30; unset QEMU_EXTRA; fi
 # more CPU cores (smp.c): all of them start and run programs, on a BIOS PC and on a UEFI one, and everything else works as before
 CORES=build/dev/testdata-cores; rm -rf "$CORES"; mkdir -p "$CORES/System"; echo all >"$CORES/System/cores.cfg"
 cores(){ rm -f build/dev/test.img; TESTDATA=$CORES tools/dev/mktest.sh "sleep 2" "smptest > /Documents/c0.txt" "apitest > /Documents/c1.txt" "apitest2 > /Documents/c2.txt" "apitest3 > /Documents/c3.txt" "cxxtest > /Documents/c4.txt" "shelltest > /Documents/c5.txt" "wowtest > /Documents/c6.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1; }
@@ -334,7 +343,14 @@ for v in $corevms; do case $v in cores4) pc= ;; *) pc=modern ;; esac
 GATES=build/dev/testdata-gates; rm -rf "$GATES"; mkdir -p "$GATES/System"; echo gates >"$GATES/System/cores.cfg"; rm -f build/dev/test.img
 if TESTDATA=$GATES tools/dev/mktest.sh "sleep 2" "apitest > /Documents/g1.txt" "apitest2 > /Documents/g2.txt" "apitest3 > /Documents/g3.txt" "cxxtest > /Documents/g4.txt" "shelltest > /Documents/g5.txt" "wowtest > /Documents/g6.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1
 then loadvm gates "" off:120; else fail "making the disk for the gates" "see $OUT/mktest.log"; fi
-for v in load save msgbox look gates $shellvm $tlsvm $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+for v in load save msgbox look gates $shellvm $tlsvm $oldvms $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+for v in $oldvms; do s="$OUT/serial-$v.txt" c="$OUT/disk-$v/Documents"; ok=1
+  case $v in old) what="USB 2 and older controllers: start from a stick, save on it, swap keyboards"
+      grep -q 'ALL TESTS PASSED' "$c/fstest.txt" 2>/dev/null && grep -q 'typed on old usb' "$c/u1.txt" 2>/dev/null && grep -q 'high speed' "$c/u2.txt" 2>/dev/null && grep -q 'back again' "$c/u3.txt" 2>/dev/null || ok=0 ;;
+    *) what="USB 2 and older controllers: a hub, and every file on a second stick"
+      sort "$FAT/fat32.txt" >"$OUT/old-want.txt"; sort "$c/list.txt" 2>/dev/null >"$OUT/old-got.txt"
+      grep -q 'ALL TESTS PASSED' "$c/check.txt" 2>/dev/null && cmp -s "$OUT/old-want.txt" "$OUT/old-got.txt" && grep -q 'behind a hub' "$c/u1.txt" 2>/dev/null || ok=0 ;; esac
+  if [ $ok = 1 ] && grep -q '1 EHCI, 3 UHCI' "$s" && grep -q 'saved files on the USB drive' "$s" && [ "$(cat "$OUT/off-$v")" = 0 ] && ! grep -q 'CPU exception\|\*\*\* PANIC' "$s"; then pass "$what"; else fail "$what" "see $s and $c"; fi; done
 if [ -n "$tlsvm" ]; then kill $tlsserver 2>/dev/null; c="$OUT/disk-tls/Documents/tls.txt"
   if grep -q 'ALL TESTS PASSED' "$c" 2>/dev/null && [ "$(cat "$OUT/off-tls")" = 0 ] && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-tls.txt"; then pass "Windows' encryption: every cipher, and bad certificates refused ($(sed -n 's/.*: \([0-9]* of [0-9]* checks\).*/\1/p' "$c"))"
   else fail "tlstest" "see $c, $OUT/serial-tls.txt and $OUT/tls_server.txt"; fi

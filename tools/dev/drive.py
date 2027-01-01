@@ -55,8 +55,10 @@ accel = ["-enable-kvm", "-cpu", "host"] if os.access("/dev/kvm", os.W_OK) else [
 # PC=uefi: boot with UEFI firmware (OVMF) instead of the BIOS. PC=modern: a PC like current ones - UEFI, no PS/2 controller, the
 # keyboard and mouse on USB and the disk a USB stick (xHCI); keys and the mouse then reach Willows through its USB driver.
 # PC=modern-hub: the same with the keyboard and mouse behind a USB hub. PC=bios-usb: BIOS boot from the USB stick, no PS/2.
+# PC=old: a PC from about 2009, BIOS, no PS/2 - USB 2 (EHCI) with the stick on it, and UHCI beside it for the keyboard and mouse.
+# PC=old-hub: the same with the keyboard and mouse behind a (USB 1) hub. New devices: mon:device_add usb-kbd,bus=ehci.0
 PC = os.environ.get("PC", "")
-assert PC in ("", "uefi", "modern", "modern-hub", "bios-usb", "sata", "sata-uefi"), "PC= uefi, modern, modern-hub, bios-usb, sata or sata-uefi"
+assert PC in ("", "uefi", "modern", "modern-hub", "bios-usb", "old", "old-hub", "sata", "sata-uefi"), "PC= uefi, modern, modern-hub, bios-usb, old, old-hub, sata or sata-uefi"
 fw, disk = [], ["-drive", f"file={IMG},format=raw"]
 if PC in ("uefi", "modern", "modern-hub", "sata-uefi"):
     code = next((p for p in ["/usr/share/edk2/x64/OVMF_CODE.4m.fd", "/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/ovmf/x64/OVMF_CODE.fd"] if os.path.exists(p)), None)
@@ -69,6 +71,12 @@ if PC in ("modern", "modern-hub", "bios-usb"):
             "-drive", f"if=none,id=stick,file={IMG},format=raw", "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0,id=ustick"]
     if PC == "modern-hub": disk += ["-device", "usb-hub,bus=xhci.0,port=4", "-device", "usb-kbd,bus=xhci.0,port=4.1", "-device", "usb-mouse,bus=xhci.0,port=4.2"]
     else: disk += ["-device", "usb-kbd,bus=xhci.0,id=ukbd", "-device", "usb-mouse,bus=xhci.0,id=umouse"]
+if PC in ("old", "old-hub"):
+    disk = ["-machine", "pc,i8042=off", "-device", "ich9-usb-ehci1,id=ehci,addr=1d.7,multifunction=on"]
+    for i in range(3): disk += ["-device", f"ich9-usb-uhci{i + 1},masterbus=ehci.0,firstport={2 * i},addr=1d.{i},multifunction=on"]
+    disk += ["-drive", f"if=none,id=stick,file={IMG},format=raw", "-device", "usb-storage,bus=ehci.0,port=1,drive=stick,bootindex=0,id=ustick"]
+    if PC == "old-hub": disk += ["-device", "usb-hub,bus=ehci.0,port=3", "-device", "usb-kbd,bus=ehci.0,port=3.1", "-device", "usb-mouse,bus=ehci.0,port=3.2"]
+    else: disk += ["-device", "usb-kbd,bus=ehci.0,port=3,id=ukbd,usb_version=1", "-device", "usb-mouse,bus=ehci.0,port=4,id=umouse,usb_version=1"]
 # PC=sata / sata-uefi: the disk is a SATA drive (AHCI) instead of an old IDE one. SATA=file.img: one more SATA drive with that image,
 # next to whatever PC= gives, e.g. a pretend internal drive to install Willows on from a USB stick (it is written to!)
 # BADDISK=rules.conf: PC=sata's drive fails as QEMU's blkdebug rules say (docs: qemu blkdebug), e.g. one write to a certain sector

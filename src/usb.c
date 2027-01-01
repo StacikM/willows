@@ -1,6 +1,6 @@
 #include "kernel.h"
 #include "hid.h"
-/* USB through xHCI controllers (every PC since about 2012): keyboards, mice and touchpads (HID, hid.c), hubs, and USB storage (bulk-only
+/* USB through xHCI controllers (every PC since about 2012) and the older EHCI and UHCI ones (usb2.inc): keyboards, mice and touchpads (HID, hid.c), hubs, and USB storage (bulk-only
    SCSI: sticks, card readers, USB disks), which fs.c can use as the saved-files disk when Willows booted from a USB stick.
 
    The driver polls: the timer interrupt (1 kHz) calls usb_poll, which reads each controller's event ring; keyboard and mouse reports
@@ -46,7 +46,7 @@ enum { EK_NONE, EK_HID, EK_HUB, EK_BULK };
 struct ep { struct ring r; volatile int done; volatile u32 cc, resid; int kind, mps, addr, live, iv, len, burst; u8 *buf; struct hidif *hid; volatile int bad; };   /* len: bytes asked for per transfer; bad: a report failed, usb_service recovers */
 struct hc;
 struct dev {
-  int used; struct hc *h; int slot, speed, rport, depth; u32 route;
+  int used; struct hc *h; int slot, addr, speed, rport, depth; u32 route;   /* slot: xHCI's number for it; EHCI and UHCI: its address (addr is 0 until it has been told) */
   struct dev *parent; int pport, tt_slot, tt_port;
   u8 *in, *out, *ctl;                                                    /* input and output contexts; a page for requests and reports */
   struct ep ep[32];                                                      /* by device context index (1 = the control endpoint) */
@@ -61,8 +61,9 @@ struct hc {
   u8 fails[256];                                                         /* per root port: rounds of attempts that failed since something was plugged in */
   u8 redone[256];                                                        /* per root port: times the device was set up again because its reports kept failing */
   struct dev *slots[256];
+  int kind, io, ncc; u8 *skel; u32 *frames, looked; struct lep *all, *sk[9];   /* EHCI, UHCI: usb2.inc */
 };
-#define MAXHC 8
+#define MAXHC 16
 #define MAXDEV 64
 static struct hc hcs[MAXHC]; static int nhc;
 static struct dev devs[MAXDEV];
@@ -118,12 +119,22 @@ static void hid_report(struct hidif *k, const u8 *r, u32 n){
 }
 
 /* ---- events ---- */
+static void l_start(struct dev *d, int dci, void *buf, u32 len); static void l_hc_poll(struct hc *h); static void l_recover(struct dev *d, int dci);      /* usb2.inc */
+static u32 l_port(struct hc *h, int p);
 static void queue_in(struct dev *d, int dci){
-  struct ep *p=&d->ep[dci]; p->done=0;
+  struct ep *p=&d->ep[dci]; p->done=0; if(d->h->kind){ l_start(d,dci,p->buf,(u32)p->len); return; }
   ring_push(&p->r,phys(p->buf),(u32)p->len,(1u<<10)|(1u<<5)|(1u<<2));      /* Normal, IOC, ISP */
   mb(); d->h->db[d->slot]=dci;
 }
+static void ep_event(struct dev *d, int dci, u32 cc, u32 resid){             /* a transfer ended */
+  struct ep *p=&d->ep[dci]; p->cc=cc; p->resid=resid; p->done=1;
+  if(p->kind==EK_HID){
+    if(p->live && (p->cc==1 || p->cc==13)){ u32 left=p->resid<(u32)p->len? p->resid : (u32)p->len; p->hid->tries=0; if(!p->hid->seen) p->hid->seen=1; hid_report(p->hid,p->buf,(u32)p->len-left); queue_in(d,dci); }
+    else if(p->live) p->bad=1;
+  } else if(p->kind==EK_HUB) d->hub_changed=1;
+}
 static void hc_poll(struct hc *h){
+  if(h->kind){ l_hc_poll(h); return; }
   int n=0;
   for(;;){
     struct trb *e=&h->evt[h->edq]; u32 c=e->ctl; if((c&1)!=h->ecyc) break;
@@ -132,12 +143,7 @@ static void hc_poll(struct hc *h){
     if(type==33){ h->cmd_cc=e->st>>24; h->cmd_slot=c>>24; h->cmd_done=1; }
     else if(type==32){
       u32 slot=c>>24, dci=(c>>16)&31; struct dev *d=h->slots[slot&255];
-      if(d && dci){ struct ep *p=&d->ep[dci]; p->cc=e->st>>24; p->resid=e->st&0xFFFFFF; p->done=1;
-        if(p->kind==EK_HID){
-          if(p->live && (p->cc==1 || p->cc==13)){ u32 left=p->resid<(u32)p->len? p->resid : (u32)p->len; p->hid->tries=0; if(!p->hid->seen) p->hid->seen=1; hid_report(p->hid,p->buf,(u32)p->len-left); queue_in(d,dci); }
-          else if(p->live) p->bad=1;
-        } else if(p->kind==EK_HUB) d->hub_changed=1;
-      }
+      if(d && dci) ep_event(d,(int)dci,e->st>>24,e->st&0xFFFFFF);
     }
     else if(type==34) h->port_change=1;
     if(++h->edq==NTRB){ h->edq=0; h->ecyc^=1; }
@@ -178,19 +184,22 @@ static void ep_ctx(struct dev *d, u32 *e, int type, int mps, int interval, struc
 }
 /* an endpoint that stalled or failed: reset it in the controller and continue after what was queued */
 static void ep_recover(struct dev *d, int dci){
-  struct hc *h=d->h; struct ep *p=&d->ep[dci];
+  struct hc *h=d->h; struct ep *p=&d->ep[dci]; if(h->kind){ l_recover(d,dci); return; }
   command(h,0,0,(14u<<10)|((u32)d->slot<<24)|((u32)dci<<16));
   command(h,phys(&p->r.t[p->r.enq])|p->r.cyc,0,(16u<<10)|((u32)d->slot<<24)|((u32)dci<<16));
 }
 
 /* Pulled out? Then no answer will come, and waiting for one (10 s, three times, with resets in between) only freezes everything */
-static int unplugged(struct dev *d){ return !(rd(d->h->op+0x400+0x10*(d->rport-1),0)&1); }
+static int unplugged(struct dev *d){ if(d->h->kind) return !(l_port(d->h,d->rport)&1); return !(rd(d->h->op+0x400+0x10*(d->rport-1),0)&1); }
 static int wait_answer(struct dev *d, volatile int *f, u32 ms){
   for(u32 t=ticks;;){ if(wait_flag(f,20)) return 1; if((u32)(ticks-t)>=ms || unplugged(d)) return 0; }
 }
 
 /* ---- control transfers (endpoint 0): data goes through d->ctl (at most 1 KB) ---- */
+static int ctrl(struct dev *d, u8 rt, u8 req, u16 val, u16 idx, u16 len);
+#include "usb2.inc"
 static int ctrl(struct dev *d, u8 rt, u8 req, u16 val, u16 idx, u16 len){
+  if(d->h->kind) return l_ctrl(d,rt,req,val,idx,len);
   struct ep *p=&d->ep[1]; int in=rt&0x80; u32 trt= len? (in? 3 : 2) : 0;
   p->done=0;
   ring_push(&p->r,(u64)rt|((u64)req<<8)|((u64)val<<16)|((u64)idx<<32)|((u64)len<<48),8,(2u<<10)|(1u<<6)|(trt<<16));
@@ -205,7 +214,7 @@ static int ctrl(struct dev *d, u8 rt, u8 req, u16 val, u16 idx, u16 len){
 /* ---- bulk transfers (storage): split at 64 KB boundaries, chained, one completion ---- */
 static void bulk_start(struct dev *d, int dci, void *buf, u32 len){
   struct ep *p=&d->ep[dci]; u64 a=phys(buf); u32 left=len;
-  p->done=0;
+  p->done=0; if(d->h->kind){ l_start(d,dci,buf,len); return; }
   while(left){
     u32 n=0x10000-(u32)(a&0xFFFF); if(n>left) n=left; left-=n;
     ring_push(&p->r,a,n,(1u<<10)|(1u<<2)|(left? 1u<<4 : 1u<<5));          /* Normal, ISP, chain or IOC */
@@ -215,6 +224,7 @@ static void bulk_start(struct dev *d, int dci, void *buf, u32 len){
 }
 static void bulk_abort(struct dev *d, int dci){
   struct ep *p=&d->ep[dci]; kdbg("  [usb!] %s: transfer timed out\n",d->name);
+  if(d->h->kind){ l_stop(lep_of(d,dci)); return; }
   command(d->h,0,0,(15u<<10)|((u32)d->slot<<24)|((u32)dci<<16));         /* stop the endpoint, then skip what was queued */
   command(d->h,phys(&p->r.t[p->r.enq])|p->r.cyc,0,(16u<<10)|((u32)d->slot<<24)|((u32)dci<<16));
 }
@@ -233,8 +243,10 @@ static void dev_free(struct dev *d){
   for(int i=0;i<ndisks;i++) if(disks[i]==d){ disks[i]=0; note("USB: %s removed\n",d->name); }
   for(int i=1;i<32;i++) if(d->ep[i].hid){ d->ep[i].live=0;                 /* keys held while it was unplugged are released */
     u8 none[32]; memset(none,0,32); u64 fl; __asm__ volatile("pushf; pop %0; cli":"=r"(fl)); hid_keys(d->ep[i].hid,none); if(fl&0x200) __asm__ volatile("sti"); }
-  for(int i=1;i<32;i++) if(d->ep[i].r.t){ d->ep[i].live=0; page_put(d->ep[i].r.t); }
-  if(d->slot){ command(h,0,0,(10u<<10)|((u32)d->slot<<24)); h->dcbaa[d->slot]=0; h->slots[d->slot]=0; }
+  for(int i=1;i<32;i++) d->ep[i].live=0;
+  if(h->kind) l_close(d);
+  for(int i=1;i<32;i++) if(d->ep[i].r.t) page_put(d->ep[i].r.t);
+  if(d->slot){ if(!h->kind){ command(h,0,0,(10u<<10)|((u32)d->slot<<24)); h->dcbaa[d->slot]=0; } h->slots[d->slot]=0; }
   for(int i=1;i<32;i++) page_put(d->ep[i].hid);
   page_put(d->in); page_put(d->out); page_put(d->ctl);
   memset(d,0,sizeof *d);
@@ -244,7 +256,8 @@ static void detach(struct dev *d){                                         /* th
   dev_free(d);
 }
 static int configure(struct dev *d, int last_dci){                         /* Configure Endpoint with the endpoints set up in d->ep */
-  struct hc *h=d->h; memset(d->in,0,4096);
+  struct hc *h=d->h; if(h->kind){ for(int i=2;i<=last_dci;i++) if(d->ep[i].kind) l_open(d,i); return 0; }
+  memset(d->in,0,4096);
   u32 *ic=ctx(h,d->in,0); ic[1]=1;
   for(int i=2;i<=last_dci;i++) if(d->ep[i].kind){ struct ep *p=&d->ep[i];
     int type= p->kind==EK_BULK? ((i&1)? 6 : 2) : 7;
@@ -285,7 +298,8 @@ static int setup_device(struct dev *d){
   struct hc *h=d->h; u8 *c=d->ctl;
   if(ctrl(d,0x80,6,0x0100,0,8)) return -1;
   int mps0= d->speed>=4? (1<<c[7]) : c[7];
-  if(mps0 && mps0!=(int)((ctx(h,d->out,1)[1])>>16)){                         /* (out: slot = 0, endpoint 0 = 1) */
+  if(h->kind){ if(mps0 && mps0!=d->ep[1].mps){ d->ep[1].mps=mps0; l_open(d,1); } }
+  else if(mps0 && mps0!=(int)((ctx(h,d->out,1)[1])>>16)){                         /* (out: slot = 0, endpoint 0 = 1) */
     memset(d->in,0,4096); u32 *ic=ctx(h,d->in,0); ic[1]=2;
     ep_ctx(d,ctx(h,d->in,2),4,mps0,0,&d->ep[1].r); u32 *e=ctx(h,d->in,2); e[2]=ctx(h,d->out,1)[2]; e[3]=ctx(h,d->out,1)[3];
     command(h,phys(d->in),0,(13u<<10)|((u32)d->slot<<24));                 /* Evaluate Context */
@@ -343,13 +357,17 @@ static int setup_device(struct dev *d){
 static struct dev *attach(struct hc *h, struct dev *parent, int rport, int pport, int speed){
   struct dev *d=0; for(int i=0;i<MAXDEV;i++) if(!devs[i].used){ d=&devs[i]; break; }
   if(!d){ kdbg("  [usb!] too many devices\n"); return 0; }
-  int cc=command(h,0,0,9u<<10); if(cc!=1){ kdbg("  [usb!] no device slot (%d)\n",cc); return 0; }
-  memset(d,0,sizeof *d); d->used=1; d->h=h; d->slot=(int)h->cmd_slot; d->speed=speed; d->rport=rport; d->parent=parent; d->pport=pport;
+  int cc=1, slot=0;
+  if(h->kind){ for(slot=1;slot<127 && h->slots[slot];) slot++; } else { cc=command(h,0,0,9u<<10); slot=(int)h->cmd_slot; }
+  if(cc!=1){ kdbg("  [usb!] no device slot (%d)\n",cc); return 0; }
+  memset(d,0,sizeof *d); d->used=1; d->h=h; d->slot=slot; d->speed=speed; d->rport=rport; d->parent=parent; d->pport=pport;
   if(parent){ d->depth=parent->depth+1; d->route=parent->route|((u32)(pport>15? 15 : pport)<<(4*parent->depth));
     if(speed<=2 && parent->speed==3){ d->tt_slot=parent->slot; d->tt_port=pport; } else { d->tt_slot=parent->tt_slot; d->tt_port=parent->tt_port; } }
   d->in=page(); d->out=page(); d->ctl=page();
   if(!d->in || !d->out || !d->ctl || ring_init(&d->ep[1].r)){ dev_free(d); return 0; }
-  d->ep[1].kind=EK_NONE; h->slots[d->slot]=d; h->dcbaa[d->slot]=phys(d->out);
+  d->ep[1].kind=EK_NONE; h->slots[d->slot]=d;
+  if(h->kind){ if(!l_attach(d) && !setup_device(d)) return d; kdbg("  [usb!] port %d: device setup failed\n",rport); dev_free(d); return 0; }
+  h->dcbaa[d->slot]=phys(d->out);
   u32 *ic=ctx(h,d->in,0); ic[1]=3;
   slot_ctx(d,ctx(h,d->in,1),1);
   ep_ctx(d,ctx(h,d->in,2),4,speed>=4? 512 : speed==3? 64 : 8,0,&d->ep[1].r);
@@ -364,7 +382,10 @@ static struct dev *attach(struct hc *h, struct dev *parent, int rport, int pport
 #define PS_KEEP ((1u<<9)|(3u<<14)|(7u<<25))                                  /* PORTSC bits written back as they are: power, indicator, wake */
 #define PS_CHG (0x7Fu<<17)
 static volatile u8 *portsc(struct hc *h, int p){ return h->op+0x400+0x10*(p-1); }
+static u32 port_raw(struct hc *h, int p){ return h->kind==HC_UHCI? u_rd(h,U_PORT(p)) : h->kind? rd(h->op,E_PORT(p)) : rd(portsc(h,p),0); }
+static u32 port_state(struct hc *h, int p){ return h->kind? l_port(h,p) : rd(portsc(h,p),0)&3; }      /* bit 0 connected, bit 1 enabled */
 static int root_reset(struct hc *h, int p){                                /* the port's speed once enabled, 0 if it did not come up */
+  if(h->kind) return l_port_reset(h,p);
   volatile u8 *r=portsc(h,p); u32 v=rd(r,0);
   if(!(v&1)) return 0;
   if(!(v&2) || h->proto[p]!=3){
@@ -382,15 +403,15 @@ static struct dev *child_at(struct hc *h, struct dev *parent, int port){
 }
 static void root_scan(struct hc *h){
   for(u32 p=1;p<=h->nports;p++){
-    volatile u8 *r=portsc(h,p); u32 v=rd(r,0);
-    wr(r,0,(v&PS_KEEP)|(v&PS_CHG));
+    u32 raw=port_raw(h,(int)p), v=port_state(h,(int)p);
+    if(h->kind) l_port_clear(h,(int)p); else wr(portsc(h,(int)p),0,(raw&PS_KEEP)|(raw&PS_CHG));
     struct dev *d=child_at(h,0,p);
     if(d && (!(v&1) || !(v&2))){                                             /* unplugged (or replugged: the port is disabled again) */
-      kdbg("  [usb] port %u: %s after %u s (%08x)\n",p,(v&1)? "connection interrupted" : "disconnected",ticks/1000,v); klog_save=1; detach(d); d=0; }
+      kdbg("  [usb] port %u: %s after %u s (%08x)\n",p,(v&1)? "connection interrupted" : "disconnected",ticks/1000,raw); klog_save=1; detach(d); d=0; }
     if(!(v&1)) h->fails[p]=h->redone[p]=0;
     if((v&1) && !d && h->fails[p]<3){                                        /* (each reset is itself a port change, which leads back here: without a limit a broken device would hold up the desktop forever) */
       if(booted) mdelay(100);                                               /* just plugged in: let the contacts settle (USB 2.0, 7.1.7.3) */
-      for(int i=0;i<3 && !d && (rd(r,0)&1);i++){                            /* some devices, keyboards above all, are not ready the first time */
+      for(int i=0;i<3 && !d && (port_state(h,(int)p)&1);i++){                           /* some devices, keyboards above all, are not ready the first time */
         if(i){ kdbg("  [usb] port %u: trying again\n",p); mdelay(200); }
         int sp=root_reset(h,p); if(sp) d=attach(h,0,(int)p,0,sp); }
       if(d) h->fails[p]=0; else if(++h->fails[p]==3) kdbg("  [usb!] port %u: gave up on this device until it is plugged in again\n",p);
@@ -466,13 +487,25 @@ static int hc_start(struct hc *h){
   if(hcc&8) for(u32 p=1;p<=h->nports;p++){ volatile u8 *r=portsc(h,p); u32 v=rd(r,0); if(!(v&(1u<<9))) wr(r,0,(v&PS_KEEP)|(1u<<9)); }
   return 0;
 }
+static void legacy_init(u8 b, u8 dv, u8 f, int ehci, u32 id){
+  struct hc *h=&hcs[nhc]; memset(h,0,sizeof *h); h->kind= ehci? HC_EHCI : HC_UHCI;
+  u32 bar=pci_rd(b,dv,f,ehci? 0x10 : 0x20); pci_wr(b,dv,f,4,(pci_rd(b,dv,f,4)&0xFFFF)|(ehci? 6u : 5u)|(1u<<10));
+  if(ehci){ if(!(bar&~0xFu) || (bar&1) || !(h->cap=mm_map_dev(bar&~0xFu,0x1000,0))) return; h->op=h->cap+(rd(h->cap,0)&0xFF); }
+  else if(!(bar&1) || !(h->io=(int)(bar&0xFFE0))) return;
+  if(ehci? ehci_start(h,b,dv,f) : uhci_start(h,b,dv,f)){ kdbg("  [usb!] controller %02x:%02x.%d not started\n",b,dv,f); return; }
+  kdbg("  [usb] %s %04x:%04x at %02x:%02x.%d: %u ports\n",ehci? "EHCI" : "UHCI",id&0xFFFF,id>>16,b,dv,f,h->nports);
+  nhc++;
+}
 void usb_init(void){
   for(int b=0;b<256;b++) for(int dv=0;dv<32;dv++){
     if((pci_rd((u8)b,(u8)dv,0,0)&0xFFFF)==0xFFFF) continue;
     int nf=(pci_rd((u8)b,(u8)dv,0,0x0C)>>16)&0x80? 8 : 1;
     for(int f=0;f<nf && nhc<MAXHC;f++){
       u32 id=pci_rd((u8)b,(u8)dv,(u8)f,0); if((id&0xFFFF)==0xFFFF) continue;
-      if((pci_rd((u8)b,(u8)dv,(u8)f,8)>>8)!=0x0C0330) continue;            /* serial bus, USB, xHCI */
+      u32 cls=pci_rd((u8)b,(u8)dv,(u8)f,8)>>8;                             /* serial bus, USB, xHCI (or one of its predecessors) */
+      if(cls==0x0C0300 || cls==0x0C0320){ legacy_init((u8)b,(u8)dv,(u8)f,cls==0x0C0320,id); continue; }
+      if(cls==0x0C0310) kdbg("  [usb] OHCI controller at %02x:%02x.%d: not supported\n",b,dv,f);
+      if(cls!=0x0C0330) continue;
       u32 cmdr=pci_rd((u8)b,(u8)dv,(u8)f,4);
       pci_wr((u8)b,(u8)dv,(u8)f,4,cmdr&~6u);                               /* size BAR0 with decoding off */
       u32 b0=pci_rd((u8)b,(u8)dv,(u8)f,0x10), b1= (b0&6)==4? pci_rd((u8)b,(u8)dv,(u8)f,0x14) : 0;
@@ -491,9 +524,9 @@ void usb_init(void){
     }
   }
   if(!nhc) return;
-  kprintf("USB: %d xHCI controller(s)\n",nhc);
+  { int n[3]={0,0,0}; for(int i=0;i<nhc;i++) n[hcs[i].kind]++; kprintf("USB: %d xHCI, %d EHCI, %d UHCI controller(s)\n",n[HC_XHCI],n[HC_EHCI],n[HC_UHCI]); }
   mdelay(200);                                                              /* devices announce themselves (USB 3 link training, USB 2 debounce) */
-  for(int i=0;i<nhc;i++){ hcs[i].port_change=0; root_scan(&hcs[i]); }
+  for(int k=HC_XHCI;k<=HC_UHCI;k++) for(int i=0;i<nhc;i++) if(hcs[i].kind==k){ hcs[i].port_change=0; root_scan(&hcs[i]); }      /* (EHCI hands slow devices over to UHCI) */
   u32 t=ticks, quiet=ticks;                                                 /* then until nothing changes for half a second (at most 3 s): the boot stick must be there before fs.c looks */
   while((u32)(ticks-t)<3000 && (u32)(ticks-quiet)<500){
     int ch=0; for(int i=0;i<nhc;i++) if(hcs[i].port_change) ch=1;
@@ -542,7 +575,7 @@ void usb_log_state(void){
     kdbg("  [pci] %02x:%02x.%d %04x:%04x class %06x\n",b,dv,f,id&0xFFFF,id>>16,pci_rd((u8)b,(u8)dv,(u8)f,8)>>8);
     if(!f && !((pci_rd((u8)b,(u8)dv,0,0x0C)>>16)&0x80)) break; }
   for(int i=0;i<nhc;i++) for(u32 p=1;p<=hcs[i].nports;p++){ struct dev *d=child_at(&hcs[i],0,(int)p);
-    kdbg("  [usb] controller %d port %u (USB %d): %08x%s\n",i,p,hcs[i].proto[p],rd(portsc(&hcs[i],(int)p),0),d? " in use" : ""); }
+    kdbg("  [usb] controller %d port %u (USB %d): %08x%s\n",i,p,hcs[i].kind==HC_EHCI? 2 : hcs[i].kind? 1 : hcs[i].proto[p],port_raw(&hcs[i],(int)p),d? " in use" : ""); }
 }
 
 /* ---- USB storage: bulk-only transport, SCSI commands ---- */

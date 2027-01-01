@@ -80,6 +80,10 @@ without the file it uses one core and leaves the others asleep.
   a device that fails to set up is reset and tried again, and a failed report transfer is recovered; if reports keep failing, the
   device is set up again. Keyboards and mice on the PC's own ports that are still silent 3 s after the desktop appeared are set up
   again once (`wake_silent`: a Surface Go's Type Cover did not work from boot, only when attached later).
+- PCs from before about 2012 have EHCI controllers (USB 2.0) with UHCI ones beside them for slow devices: `src/usb2.inc`, a second layer
+  under the same `usb.c`. Each endpoint has a page with its queue head and transfer descriptors; results are reported as if they came
+  from xHCI. Slow devices behind a high-speed hub are reached with split transactions, which QEMU cannot test. OHCI (older AMD and NVIDIA
+  chipsets) is not supported.
 - HID: `src/hid.c` parses each interface's report descriptor into the fields Willows uses (keys as bits or as a list, movement,
   positions, wheel, buttons, with report IDs), so touchpads in mouse mode, tablets and second keyboard interfaces work, not only
   boot-protocol devices; a boot device with an unusable descriptor gets the boot protocol. Keys become PS/2 scancodes for
