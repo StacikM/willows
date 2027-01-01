@@ -156,7 +156,7 @@ static int edt_hit(struct wnd *w, struct edt *e, int x){
   return best;
 }
 static void edt_key(struct wnd *w, struct edt *e, int vk){
-  int shift = kb_vk(0x10), ctrl = kb_vk(0x11); int c = e->sel1; int changed = 0;
+  int shift = wm_key_state(0x10), ctrl = wm_key_state(0x11); int c = e->sel1; int changed = 0;
   if(!w->text) return;
   switch(vk){
     case 0x25: if(c > 0) c--; if(ctrl) while(c > 0 && w->text[c - 1] != ' ') c--; goto move;

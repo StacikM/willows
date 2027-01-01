@@ -117,7 +117,7 @@ extern char gate_enter[], gate_enter_va[]; static char *const gate_to[2]={gate_e
 static int has(const char *s, const char *w){ for(;*s;s++){ const char *a=s, *b=w; while(*b && *a==*b){ a++; b++; } if(!*b) return 1; } return 0; }
 static int ungated(const char *name){
   /* these look at their caller's frame, and take the lock themselves (seh.c); or they only touch the memory they are given: quicker without */
-  static const char *const no[]={"RtlCaptureContext","RaiseException","RtlRaiseException","RtlUnwind","RtlUnwindEx",
+  static const char *const no[]={"RtlCaptureContext","RaiseException","RtlRaiseException","RtlUnwind","RtlUnwindEx","SwitchToFiber",
     "memcpy","memmove","memset","memcmp","memchr","strlen","strcmp","strncmp","strcpy","strncpy","strcat","strchr","strrchr","strstr","lstrlenA","lstrlenW",
     "wcslen","wcscmp","wcsncmp","wcscpy","wcsncpy","wcschr","wcsrchr","wcsstr","wmemcpy","wmemmove","wmemset","wmemcmp","wmemchr",
     "InterlockedIncrement","InterlockedDecrement","InterlockedExchange","InterlockedExchangeAdd","InterlockedCompareExchange","InterlockedCompareExchange64",

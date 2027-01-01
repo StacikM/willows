@@ -24,9 +24,11 @@ static int shift, ctrl, caps, ext, altgr;
 /* key events for the window manager: vk, the character typed (key-down only), and releases (bit 16), which become WM_KEYUP:
    programs track keys with them (Firefox stopped taking typed text after a Ctrl+T whose release it never saw) */
 static volatile u32 evq[64]; static volatile u32 ehead, etail;
-static void push_ev(int vk,int ch){ u32 n=(ehead+1)&63; if(n!=etail){ evq[ehead]=(vk&0xFF)|((ch&0xFF)<<8); ehead=n; } }
-static void push_up(int vk){ u32 n=(ehead+1)&63; if(n!=etail){ evq[ehead]=(vk&0xFF)|0x10000; ehead=n; } }
-int kb_event2(int *vk,int *ch,int *up){ if(ehead==etail) return 0; u32 e=evq[etail]; etail=(etail+1)&63; *vk=e&0xFF; *ch=(e>>8)&0xFF; *up=(e>>16)&1; return 1; }
+static u32 mods_now(void){ return (u32)((vk[0x10]!=0)|(vk[0x11]!=0)<<1|(vk[0x12]!=0)<<2)<<17; }      /* bits 17-19: Shift, Ctrl, Alt as they were at this key */
+static void push_ev(int vk,int ch){ u32 n=(ehead+1)&63; if(n!=etail){ evq[ehead]=(vk&0xFF)|((ch&0xFF)<<8)|mods_now(); ehead=n; } }
+static void push_up(int vk){ u32 n=(ehead+1)&63; if(n!=etail){ evq[ehead]=(vk&0xFF)|0x10000|mods_now(); ehead=n; } }
+u8 kb_event_mods;                                                        /* ... of the event kb_event2 gave last */
+int kb_event2(int *vk,int *ch,int *up){ if(ehead==etail) return 0; u32 e=evq[etail]; etail=(etail+1)&63; *vk=e&0xFF; *ch=(e>>8)&0xFF; *up=(e>>16)&1; kb_event_mods=(u8)((e>>17)&7); return 1; }
 int kb_event(int *vk,int *ch){ int up; while(kb_event2(vk,ch,&up)) if(!up) return 1; return 0; }   /* key-downs only */
 void kb_flush(void){ tail=head; etail=ehead; }
 

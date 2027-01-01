@@ -228,6 +228,7 @@ static void *WINAPI x_GlobalLock(HANDLE h){ return (void*)h; }
 static BOOL WINAPI x_GlobalUnlock(HANDLE h){ (void)h; return 0; }
 static BOOL WINAPI x_HeapSetInformation(HANDLE h, u32 c, void *i, u64 l){ (void)h;(void)c;(void)i;(void)l; return 1; }
 static BOOL WINAPI x_HeapValidate(HANDLE h, DWORD f, void *p){ (void)h;(void)f;(void)p; return 1; }
+static BOOL WINAPI x_HeapWalk(HANDLE h, void *e){ (void)h;(void)e; last_error=259; return 0; }      /* ERROR_NO_MORE_ITEMS: an empty heap */
 static BOOL WINAPI x_IsBadReadPtr(const void *p, u64 n){ (void)n; return p==0; }
 
 /* ---- modules / debugging / misc ---- */
@@ -238,6 +239,7 @@ static BOOL WINAPI x_FreeLibrary(HANDLE h){ return dll_freelib(h); }
 static BOOL WINAPI x_GetModuleHandleExA(DWORD fl, const char *n, HANDLE *out){
   HANDLE h; if(fl&4) h=dll_module_at((u64)n);                                     /* GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS */
   else { HANDLE (WINAPI *f)(const char*)=K32("GetModuleHandleA"); h= f? f(n) : 0; }
+  if(h && !(fl&2)){ void dll_hold(u64 h, int for_good); dll_hold(h,fl&1); }         /* counts like LoadLibrary, unless UNCHANGED_REFCOUNT; PIN: never unloaded */
   if(out) *out=h; if(!h) last_error=126; return h!=0;
 }
 static BOOL WINAPI x_GetModuleHandleExW(DWORD fl, const u16 *n, HANDLE *out){ if(fl&4 || !n) return x_GetModuleHandleExA(fl,(const char*)n,out); char t[260]; w2a(n,t,260); return x_GetModuleHandleExA(fl,t,out); }
@@ -628,7 +630,7 @@ static HANDLE WINAPI x_GetDesktopWindow(void){ return 0x7FFF0000ull; }
 static DWORD WINAPI x_GetSysColor(int i){ static const DWORD c[]={0xC8C8C8,0x6B4A1F,0xFFFFFF,0xFFFFFF,0xF0F0F0,0xFFFFFF,0x646464,0,0,0,0xFFFFFF,0xFFFFFF,0xABABAB,0xD77800,0xFFFFFF,0xF0F0F0,0xA0A0A0,0x6D6D6D,0,0xF0F0F0}; return (unsigned)i<sizeof c/sizeof *c? c[i] : 0xF0F0F0; }
 static BOOL WINAPI x_MessageBeep(u32 t){ (void)t; return 1; }
 static u32 WINAPI x_CharUpperBuffW(u16 *s, u32 n){ for(u32 i=0;i<n;i++) s[i]=(u16)up(s[i]); return n; }
-static BOOL WINAPI x_IsWindowVisible(HANDLE h){ return h!=0; }
+static BOOL WINAPI x_IsWindowVisible(HANDLE h){ int wm_shown(u64 h); return h==x_GetDesktopWindow() || wm_shown(h); }
 static BOOL WINAPI x_EnableWindow(HANDLE h, BOOL e){ (void)h;(void)e; return 0; }
 static BOOL WINAPI x_IsWindowEnabled(HANDLE h){ (void)h; return 1; }
 static BOOL WINAPI x_SetProcessDefaultLayout(DWORD l){ (void)l; return 1; }
@@ -713,7 +715,7 @@ const struct export x_exports[] = {
   X(GetLogicalDrives), X(GetDriveTypeA), X(GetDriveTypeW), X(GetDiskFreeSpaceExA), X(GetVolumeInformationA), X(FlushFileBuffers), X(SetEndOfFile),  X(GetEnvironmentVariableA), X(GetEnvironmentVariableW), X(GetEnvironmentStringsA), X(GetEnvironmentStringsW), {"kernel32","GetEnvironmentStrings",x_GetEnvironmentStringsA},
   X(FreeEnvironmentStringsA), {"kernel32","FreeEnvironmentStringsW",x_FreeEnvironmentStringsA}, X(SetEnvironmentVariableA), X(SetEnvironmentVariableW), X(ExpandEnvironmentStringsA), X(ExpandEnvironmentStringsW),
       X(LocalAlloc), X(LocalFree), X(LocalReAlloc), {"kernel32","GlobalAlloc",x_LocalAlloc}, {"kernel32","GlobalFree",x_LocalFree}, {"kernel32","GlobalReAlloc",x_LocalReAlloc},
-  X(GlobalLock), X(GlobalUnlock), X(HeapSetInformation), X(HeapValidate), X(IsBadReadPtr), {"kernel32","IsBadWritePtr",x_IsBadReadPtr},
+  X(GlobalLock), X(GlobalUnlock), X(HeapSetInformation), X(HeapValidate), X(HeapWalk), X(IsBadReadPtr), {"kernel32","IsBadWritePtr",x_IsBadReadPtr},
   X(LoadLibraryW), X(LoadLibraryExA), X(LoadLibraryExW), X(FreeLibrary), X(GetModuleHandleExW), X(GetModuleHandleExA), X(DisableThreadLibraryCalls),
   X(OutputDebugStringW), X(DebugBreak), X(SetErrorMode), X(IsWow64Process), X(GetSystemPowerStatus), X(RaiseFailFastException),
   X(AddVectoredExceptionHandler), X(RemoveVectoredExceptionHandler), X(AddVectoredContinueHandler), X(RemoveVectoredContinueHandler),

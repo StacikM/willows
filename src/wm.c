@@ -63,7 +63,7 @@ struct wnd {
   u8 used, visible, kind, owner, minimized, maximized; i32 rx, ry, rw, rh; i32 pw, ph; u64 parent; u32 style, exstyle; i32 x, y, w, h; u64 proc, userdata, id, extra[8];
   char cls[24]; char *text; u32 tlen, tcap;
   u64 dlgproc, popup;                                             /* a dialog's procedure; the open list of a combo box (userdata is the program's) */
-  u32 caret, top_line, left_col; u8 pressed, paint_pending, mm_pending; u32 *pix; i32 stride;
+  u32 caret, top_line, left_col; u8 pressed, paint_pending; u32 *pix; i32 stride;
   void *ext; u8 ctype, disabled, sized; i32 check; u32 seq;
   u32 tid;                                                        /* the thread that created it: its messages go to that thread's loop */
   u64 ownerw;                                                     /* top-level windows: the owner window (hWndParent of a popup) */
@@ -180,7 +180,7 @@ static i64 send(u64 h, u32 m, u64 wp, i64 lp){
 /* every process has one queue; each message is tagged with the thread that owns the target window, and a thread's GetMessage /
    PeekMessage only see its own messages (as with Windows' per-thread queues) */
 static void post_to(struct proc *p, u32 tid, u64 h, u32 m, u64 wp, i64 lp){
-  u32 n=(p->qh+1)&(MSGQ-1); if(n!=p->qt){ p->q[p->qh]=(struct msg){h,m,wp,lp,tid}; p->qh=n; SCHED_WAKE(); }
+  u32 n=(p->qh+1)&(MSGQ-1); if(n!=p->qt){ p->q[p->qh]=(struct msg){h,m,wp,lp,tid,kb_event_mods}; p->qh=n; SCHED_WAKE(); }
 }
 static int wm_trace(void){ static int t=-1; if(t<0){ struct ramfile *f=fs_find("/System/apitrace.cfg"); t= f && !f->isdir; } return t; }   /* TRACE=1: log window activity */
 void wm_dump_queue(int pid){                                       /* Ctrl+F12: what sits in a process's message queue */
@@ -193,7 +193,10 @@ static void post(u64 h, u32 m, u64 wp, i64 lp){
   struct wnd *w=get(h); struct proc *p= w? &procs[w->owner] : cur;   /* PostMessage(NULL, ...): the calling thread's own queue */
   { static int t=-1; if(t<0){ struct ramfile *f=fs_find("/System/apitrace.cfg"); t= f && !f->isdir; }
     if(t && (m>=0x8000 || m==WM_MOUSEWHEEL || (w && w->tid!=thread_cur_tid()))) kdbg("  [msg] post %x (wParam %p) to hwnd %p (tid %x, pid %d) from tid %x, queue %u\n",m,(void*)wp,(void*)h,w? w->tid:0,(int)(p-procs),thread_cur_tid(),(p->qh-p->qt)&(MSGQ-1)); }
-  if(w && m==WM_MOUSEMOVE){ if(w->mm_pending) return; w->mm_pending=1; }
+  /* A move the program has not read yet becomes this one: a busy program goes on from where the pointer is now (dropping the newer ones left
+     it at an old place, and programs that take a click's place from the move before it, as winit's do, clicked there). Not past a click. */
+  if(w && m==WM_MOUSEMOVE) for(u32 i=p->qh;i!=p->qt;){ i=(i-1)&(MSGQ-1); struct msg *q=&p->q[i]; if(q->hwnd!=h) continue;
+    if(q->msg==WM_MOUSEMOVE){ q->wp=wp; q->lp=lp; q->mods=kb_event_mods; return; } if((q->msg>WM_MOUSEMOVE && q->msg<=0x20E) || q->msg==0x2A3 || q->msg==WM_W_CLICK) break; }
   post_to(p, w? w->tid : thread_cur_tid(), h, m, wp, lp);
 }
 /* WM_MOUSEWHEEL; added to one the program has not read yet, so that a slow page does not go on scrolling long after the fingers stopped */
@@ -480,9 +483,13 @@ static i32 WINAPI w_SetWindowTextA(u64 h, const char *s){ return get(h)? (i32)se
 static i32 WINAPI w_GetWindowTextA(u64 h, char *b, i32 n){ return get(h)? (i32)send(h,WM_GETTEXT,n,(i64)b) : 0; }
 static i32 WINAPI w_GetWindowTextLengthA(u64 h){ return get(h)? (i32)send(h,WM_GETTEXTLENGTH,0,0) : 0; }
 int wm_is_dialog(u64 h){ struct wnd *w=get(h); return w && w->kind==K_DIALOG; }      /* (wow.c: the dialog procedure has another number for 32-bit programs) */
+int wm_shown(u64 h){                                    /* IsWindowVisible: a control in a hidden window does not count as visible (minimized does) */
+  for(int n=0;n<64;n++){ struct wnd *w=get(h); if(!w || !w->visible) return 0; if(!(w->style&WS_CHILD)) return 1; h=w->parent; if(!get(h)) return 1; }
+  return 0;
+}
 static i64 WINAPI w_GetWindowLongPtrA(u64 h, i32 i){
   struct wnd *w=get(h); if(!w) return 0;
-  switch(i){ case -4: return w->proc; case -21: return w->userdata; case -16: return w->style; case -20: return w->exstyle; case -12: return w->id;
+  switch(i){ case -4: return w->proc; case -21: return w->userdata; case -16: return (w->style&~WS_VISIBLE)|(w->visible? WS_VISIBLE : 0);case -20: return w->exstyle; case -12: return w->id;
              case -6: return procs[w->owner].imagebase; case -8: return w->parent; }                  /* GWLP_HINSTANCE, GWLP_HWNDPARENT */
   if(i==8 && w->kind==K_DIALOG) return (i64)w->dlgproc;                                             /* DWLP_DLGPROC */
   if(i>=0 && i+8<=64) return *(i64*)((u8*)w->extra+i);                                             /* cbWndExtra bytes (64 at most) */
@@ -1141,17 +1148,19 @@ static struct wnd *surface(void){
   settext(w,cur->name); w->visible=1; Z[nz++]=hof(w); created=1; set_focus(hof(w)); dirty=1; return w;
 }
 /* Windows with a message loop get a backing bitmap (max screen size) on first GetDC/BeginPaint; the compositor shows it. */
+static void fit_backing(struct wnd *w){ client_size(w,&w->pw,&w->ph); if(w->pw>w->stride) w->pw=w->stride; if(w->ph>gfx_h) w->ph=gfx_h; }   /* the part in use; a window can be larger than the bitmap */
 static void ensure_backing(struct wnd *w){
   if(w->kind!=K_APP) return;
   if(!w->pix){ w->pix=heap_alloc((u64)gfx_w*gfx_h*4); if(!w->pix) return; w->ownpix=1; w->stride=gfx_w; for(u64 k=0;k<(u64)gfx_w*gfx_h;k++) w->pix[k]=0xFFFFFF; }
-  client_size(w,&w->pw,&w->ph);
+  fit_backing(w);
 }
 u64 wm_get_dc(u64 hwnd){
   struct wnd *w=get(hwnd); if(!w) return gfx_ok? 0x1000 : 0;
   ensure_backing(w); return w->pix? DCBASE+(w-W) : 0;
 }
 static struct wnd *dc_target(u64 dc){
-  if(dc>=DCBASE && dc<DCBASE+MAXW){ struct wnd *w=&W[dc-DCBASE]; return (w->used&&w->pix)? w : 0; }
+  if(dc>=DCBASE && dc<DCBASE+MAXW){ struct wnd *w=&W[dc-DCBASE]; if(!w->used || !w->pix) return 0;
+    if(w->kind==K_APP && w->ownpix) fit_backing(w); return w; }        /* a DC follows its window's size: SwiftShader gets one at the start and keeps it */
   for(int i=0;i<MAXW;i++) if(W[i].used && (W[i].kind==K_APP || W[i].kind==K_DIALOG) && W[i].owner==cur->pid) return 0;  /* drawing on the screen DC by a program with windows: nothing to show (Windows paints the desktop, briefly) */
   return surface();
 }
@@ -1222,6 +1231,13 @@ void wm_cursor_pos(int *x,int *y){
 int wm_proc_windows(int pid){ int n=0; for(int i=0;i<MAXW;i++) if(W[i].used && W[i].owner==pid) n++; return n; }
 /* background processes don't see the keyboard/mouse (GetAsyncKeyState semantics) */
 int wm_proc_focused(void){ struct wnd *t=get(top_visible()); return !t || t->owner==cur->pid; }
+/* GetKeyState: is the key down as of the message the program is handling? Not as of now: a program that is a little late would find Ctrl
+   released already and take Ctrl+S for an S. */
+int wm_key_state(int vk){
+  if(vk==0xA0 || vk==0xA2 || vk==0xA4) vk=0x10+(vk-0xA0)/2;            /* VK_LSHIFT, VK_LCONTROL, VK_LMENU */
+  if(vk>=0x10 && vk<=0x12 && cur && cur->input_seen && wm_proc_focused()) return (cur->input_mods>>(vk-0x10))&1;
+  return kb_vk(vk);
+}
 
 /* ---- the kernel-owned Console window (text of console programs and kernel errors) ---- */
 static void create_console(void){
@@ -1305,12 +1321,12 @@ static void pump_input(void){
     if(up){                                                              /* a release: WM_KEYUP (WM_SYSKEYUP for Alt) to the window with the keyboard */
       if(start_open || desktop_has_focus()) continue;
       u64 t=g_focus; if(!get(t)) t=top_visible(); struct wnd *tw=get(t); if(!tw || tw->kind==K_CONSOLE) continue;
-      u32 sc=w_MapVirtualKeyExW((u32)vk,4,0); int sys= vk==0x12 || (kb_vk(0x12) && !kb_vk(0x11));
+      u32 sc=w_MapVirtualKeyExW((u32)vk,4,0); int sys= vk==0x12 || (kb_event_mods&6)==4;
       post(t,sys? 0x105 : 0x101,vk,(i64)(0xC0000001u|((sc&0xFF)<<16)|((sc&0xE000)? 1u<<24 : 0)));
       continue;
     }
     if(start_open && vk==0x1B){ start_open=0; demo_open=0; dirty=1; continue; }
-    if(vk==0x54 && kb_vk(0x11) && kb_vk(0x10)){ proc_spawn("terminal"); continue; }          /* Ctrl+Shift+T */
+    if(vk==0x54 && (kb_event_mods&3)==3){ proc_spawn("terminal"); continue; }          /* Ctrl+Shift+T */
     if(tray_key(vk,ch)) continue;
     if(desktop_key(vk,ch)) continue;
     if(desktop_has_focus()) continue;                                 /* the desktop has the keyboard: typing goes nowhere */
@@ -1318,7 +1334,7 @@ static void pump_input(void){
     struct wnd *tw=get(t);
     if(tw->kind==K_CONSOLE){ ci_key(vk,ch); if(ch){ if(ch==13) ch='\n'; if(ch=='\n'||ch==8||ch>=32) { kb_inject(ch); } } continue; }
     if(wm_trace()) kdbg("  [wm] key %x '%c' -> hwnd %p (%s, visible %d, pid %d, tid %x)\n",vk,ch>=32&&ch<127?ch:'.',(void*)t,tw->cls,tw->visible,tw->owner,tw->tid);
-    { u32 sc=w_MapVirtualKeyExW((u32)vk,4,0); int sys= vk==0x12 || (kb_vk(0x12) && !kb_vk(0x11));      /* Alt (not AltGr = Ctrl+Alt): WM_SYSKEYDOWN */
+    { u32 sc=w_MapVirtualKeyExW((u32)vk,4,0); int sys= vk==0x12 || (kb_event_mods&6)==4;      /* Alt (not AltGr = Ctrl+Alt): WM_SYSKEYDOWN */
       post(t,sys? 0x104 : WM_KEYDOWN,vk,(i64)(1|((sc&0xFF)<<16)|((sc&0xE000)? 1u<<24 : 0))|((i64)(u16)ch<<32)); }   /* the character rides along; TranslateMessage turns it into WM_CHAR like on Windows */
   }
   int mx=mouse_x, my=mouse_y, b=mouse_buttons&1;
@@ -1459,7 +1475,8 @@ static i32 pop_msg_ex(u8 *msg, u64 h, u32 lo, u32 hi, int remove){
     if(!msg_matches(&p->q[i],me,h,lo,hi)) continue;
     struct msg m=p->q[i]; if(m.msg==WM_KEYDOWN || m.msg==0x104){ key_char[p->pid].vk=(u32)m.wp; key_char[p->pid].ch=(u32)((u64)m.lp>>32)&0xFFFF; }
     if(remove){ for(u32 j=i;j!=p->qt;j=(j-1)&(MSGQ-1)) p->q[j]=p->q[(j-1)&(MSGQ-1)]; p->qt=(p->qt+1)&(MSGQ-1);   /* close the gap */
-      struct wnd *tw=get(m.hwnd); if(tw){ if(m.msg==WM_PAINT) tw->paint_pending=0; if(m.msg==WM_MOUSEMOVE) tw->mm_pending=0; }
+      if((m.msg>=0x100 && m.msg<=0x109) || (m.msg>=0x200 && m.msg<=0x20E)){ p->input_mods=m.mods; p->input_seen=1; }
+      struct wnd *tw=get(m.hwnd); if(tw && m.msg==WM_PAINT) tw->paint_pending=0;
       { static int t=-1; if(t<0){ struct ramfile *f=fs_find("/System/apitrace.cfg"); t= f && !f->isdir; } if(t && (m.msg>=0x8000 || m.msg==WM_MOUSEWHEEL)) kdbg("  [msg] got %x hwnd %p (tid %x, pid %d)\n",m.msg,(void*)m.hwnd,me,p->pid); } }
     *(u64*)(msg+0)=m.hwnd; *(u32*)(msg+8)=m.msg; *(u64*)(msg+16)=m.wp; *(i64*)(msg+24)=m.lp; *(u32*)(msg+32)=ticks;
     *(i32*)(msg+36)=mouse_x; *(i32*)(msg+40)=mouse_y; return 1;
@@ -1489,7 +1506,10 @@ static i32 WINAPI w_PostThreadMessageA(u32 tid, u32 m, u64 wp, i64 lp){
 static i32 WINAPI w_TranslateMessage(const u8 *msg){
   u32 m=*(const u32*)(msg+8);
   if(m==WM_KEYDOWN || m==0x104){ u64 lp=*(const u64*)(msg+24); u32 ch=(u32)((lp>>32)&0xFFFF); if(cur->img.is32) ch= key_char[cur->pid].vk==(u32)*(const u64*)(msg+16)? key_char[cur->pid].ch : 0;
-    if(ch) post(*(const u64*)msg,m==0x104? 0x106 : WM_CHAR,ch,(i64)(lp&0xFFFFFFFFu)); }   /* WM_SYSCHAR after WM_SYSKEYDOWN */
+    /* WM_SYSCHAR after WM_SYSKEYDOWN. It goes to the front of the queue: on Windows the character comes before all later keys, and programs look at
+       the next message to see if the key gives one (winit; behind a release that was waiting already, the character was lost) */
+    struct wnd *w=get(*(const u64*)msg); struct proc *p= w? &procs[w->owner] : cur; u32 f=(p->qt-1)&(MSGQ-1);
+    if(ch && f!=p->qh){ p->q[f]=(struct msg){*(const u64*)msg,m==0x104? 0x106 : WM_CHAR,ch,(i64)(lp&0xFFFFFFFFu),w? w->tid : thread_cur_tid(),p->input_mods}; p->qt=f; SCHED_WAKE(); } }
   return 1;
 }
 static i64 WINAPI w_DispatchMessageA(const u8 *msg){

@@ -15,6 +15,7 @@ Steps:
   typeTEXT      type characters (0.25 s each: faster drops keys). Handles space . / : - _ , ; = and uppercase via shift
   KEYNAME       any QEMU key name: ret, esc, ctrl-l, ctrl-shift-t, pgdn, alt_r-3 ...
   atX,Y         move the pointer to X,Y (screen pixels, 1280x720)
+  byDX,DY       move the pointer that much from where it is, without the trip to the corner `at` makes (for drawing and dragging)
   mb1 / mb0     mouse button down / up   (click = mb1 wait0.3 mb0; mb2 = the right button, mb4 = the middle one)
   wheelN        scroll wheel
   mon:COMMAND   a QEMU monitor command, e.g. with PC=modern: mon:device_del ukbd  /  mon:device_add usb-kbd,bus=xhci.0,id=ukbd
@@ -187,6 +188,9 @@ try:
             while x < tx or y < ty:
                 dx, dy = min(50, tx - x), min(50, ty - y); cmd(f"mouse_move {dx} {dy}", 0.12); x += dx; y += dy
             time.sleep(0.3)
+        elif step.startswith("by") and "," in step:
+            dx, dy = map(int, step[2:].split(",")); n = max(1, (max(abs(dx), abs(dy)) + 24) // 25)
+            for i in range(n): cmd(f"mouse_move {dx * (i + 1) // n - dx * i // n} {dy * (i + 1) // n - dy * i // n}", 0.05)
         elif step.startswith("mb"): cmd("mouse_button " + step[2:], 0.15)
         elif step.startswith("wheel"): cmd("mouse_move 0 0 " + step[5:])
         else: cmd("sendkey " + step, 0.1)

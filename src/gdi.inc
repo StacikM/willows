@@ -339,7 +339,7 @@ static u64 WINAPI w_SetActiveWindow(u64 h){ u64 o = top_visible(); if(get(h)) re
 static u64 WINAPI w_FindWindowA(const char *c, const char *t){ (void)c; (void)t; return 0; }
 static i32 WINAPI w_IsIconic(u64 h){ struct wnd *w = get(h); return w && w->minimized; }
 static i32 WINAPI w_IsZoomed(u64 h){ struct wnd *w = get(h); return w && w->maximized; }
-static i32 WINAPI w_GetKeyboardState(u8 *st){ memset(st, 0, 256); for(int vk = 1; vk < 256; vk++) if(kb_vk(vk)) st[vk] = 0x80; return 1; }
+static i32 WINAPI w_GetKeyboardState(u8 *st){ memset(st, 0, 256); for(int vk = 1; vk < 256; vk++) if(wm_key_state(vk)) st[vk] = 0x80; return 1; }
 static i32 WINAPI w_SetKeyboardState(const u8 *st){ (void)st; return 1; }
 static i32 WINAPI w_ToAsciiEx(u32 vk, u32 sc, const u8 *st, u16 *out, u32 fl, u64 hkl){
   (void)sc; (void)fl; (void)hkl; int shift = st[0x10] & 0x80, caps = st[0x14] & 1, ctrl = st[0x11] & 0x80, alt = st[0x12] & 0x80; (void)alt; int c = 0;
@@ -419,7 +419,13 @@ static i32 WINAPI w_MapWindowPoints(u64 from, u64 to, i32 *pts, u32 n){
   int dx=fx-tx, dy=fy-ty; for(u32 i=0;i<n;i++){ pts[i*2]+=dx; pts[i*2+1]+=dy; }
   return (i32)((u32)(dx&0xFFFF)|((u32)(dy&0xFFFF)<<16));
 }
-static i32 WINAPI w_RedrawWindow(u64 h, const void *r, u64 rgn, u32 fl){ (void)r;(void)rgn; if(fl&0x0101) w_InvalidateRect(h,0,1); if(fl&0x100) w_UpdateWindow(h); return 1; }   /* RDW_INVALIDATE / RDW_UPDATENOW */
+static i32 WINAPI w_RedrawWindow(u64 h, const void *r, u64 rgn, u32 fl){ (void)r;(void)rgn;
+  if(fl&3) w_InvalidateRect(h,0,(fl&1)!=0);                            /* RDW_INVALIDATE; RDW_INTERNALPAINT: a WM_PAINT with nothing wiped (winit's request_redraw: how egui programs get their next frame) */
+  if(fl&0x100) w_UpdateWindow(h); return 1; }                          /* RDW_UPDATENOW */
+static i32 WINAPI w_ValidateRect(u64 h, const void *r){ struct wnd *w=get(h); if(w && !r) w->paint_pending=0; return 1; }
+static i32 WINAPI w_GetPhysicalCursorPos(i32 *pt){ if(!pt) return 0; wm_cursor_pos(&pt[0],&pt[1]); return 1; }   /* (physical and logical pixels are the same here) */
+static i32 WINAPI w_IsClipboardFormatAvailable(u32 fmt){ return fmt && fmt==clip_fmt; }
+static i32 WINAPI w_IsProcessDPIAware(void){ return 1; }
 static i32 WINAPI w_SetWindowPos(u64 h, u64 after, i32 x, i32 y, i32 cx, i32 cy, u32 fl){
   struct wnd *w = get(h); (void)after; if(!w) return 0;
   if(wm_trace() && !(w->style & WS_CHILD)) kdbg("  [wm] SetWindowPos(%p %s, after %p, %d,%d %dx%d, flags %x)\n", (void *)h, w->cls, (void *)after, x, y, cx, cy, fl);
@@ -627,7 +633,8 @@ static i32 WINAPI w_GetUserObjectInformationW(u64 h, i32 idx, u32 *info, u32 len
   {"user32","ToAsciiEx",w_ToAsciiEx}, {"user32","ToUnicodeEx",w_ToUnicodeEx}, \
   {"user32","MapVirtualKeyExW",w_MapVirtualKeyExW}, {"user32","MapVirtualKeyExA",w_MapVirtualKeyExW}, {"user32","MapVirtualKeyW",w_MapVirtualKeyW}, {"user32","MapVirtualKeyA",w_MapVirtualKeyW}, \
   {"user32","GetKeyboardLayoutList",w_GetKeyboardLayoutList}, {"user32","ToUnicode",w_ToUnicode}, {"user32","ScreenToClient",w_ScreenToClient}, {"user32","ClientToScreen",w_ClientToScreen}, {"user32","MapWindowPoints",w_MapWindowPoints}, {"user32","GetMessagePos",w_GetMessagePos},{"user32","GetMessageExtraInfo",w_GetMessageExtraInfo}, \
-  {"user32","WindowFromPoint",w_WindowFromPoint}, {"user32","GetWindowThreadProcessId",w_GetWindowThreadProcessId}, {"user32","TrackMouseEvent",w_TrackMouseEvent}, {"user32","_TrackMouseEvent",w_TrackMouseEvent}, {"user32","GetWindowDC",w_GetWindowDC}, {"user32","GetWindow",w_GetWindow}, {"user32","RedrawWindow",w_RedrawWindow}, {"user32","SetWindowPos",w_SetWindowPos}, {"user32","GetWindowPlacement",w_GetWindowPlacement}, \
+  {"user32","ValidateRect",w_ValidateRect}, {"user32","GetPhysicalCursorPos",w_GetPhysicalCursorPos}, {"user32","WindowFromPhysicalPoint",w_WindowFromPoint}, {"user32","IsClipboardFormatAvailable",w_IsClipboardFormatAvailable}, {"user32","IsProcessDPIAware",w_IsProcessDPIAware}, \
+  {"user32","WindowFromPoint",w_WindowFromPoint},{"user32","GetWindowThreadProcessId",w_GetWindowThreadProcessId}, {"user32","TrackMouseEvent",w_TrackMouseEvent}, {"user32","_TrackMouseEvent",w_TrackMouseEvent}, {"user32","GetWindowDC",w_GetWindowDC}, {"user32","GetWindow",w_GetWindow}, {"user32","RedrawWindow",w_RedrawWindow}, {"user32","SetWindowPos",w_SetWindowPos}, {"user32","GetWindowPlacement",w_GetWindowPlacement}, \
   {"user32","SetWindowPlacement",w_SetWindowPlacement}, {"user32","SystemParametersInfoA",w_SystemParametersInfoA}, {"user32","SystemParametersInfoW",w_SystemParametersInfoW}, {"user32","SystemParametersInfoForDpi",w_SystemParametersInfoForDpi},{"user32","SetScrollInfo",w_SetScrollInfo}, {"user32","GetScrollInfo",w_GetScrollInfo}, \
   {"user32","MsgWaitForMultipleObjects",w_MsgWaitForMultipleObjects}, {"user32","MsgWaitForMultipleObjectsEx",w_MsgWaitForMultipleObjectsEx}, {"user32","GetQueueStatus",w_GetQueueStatus}, {"comctl32","InitCommonControls",w_InitCommonControls}, {"comctl32","InitCommonControlsEx",w_InitCommonControls}, \
   {"user32","MessageBoxIndirectW",w_MessageBoxIndirectW}, {"user32","CreateMenu",w_CreateMenu}, {"user32","CreatePopupMenu",w_CreateMenu}, {"user32","DestroyMenu",w_DestroyMenu}, {"user32","AppendMenuA",w_AppendMenuA}, {"user32","AppendMenuW",w_AppendMenuW}, {"user32","InsertMenuA",w_InsertMenuA}, \

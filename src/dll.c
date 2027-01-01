@@ -164,4 +164,6 @@ void *dll_getproc(u64 h, const char *name, int *real){
 const char *dll_modpath(u64 h){ struct mod *m=mod_of(h); return m? m->path : 0; }
 int dll_freelib(u64 h){ struct mod *m=mod_of(h); if(!m) return 1; if(--m->refs>0) return 1;
   if(m->inited&&m->entry) dll_main(m,0,0);
+  for(int i=1;i<128;i++) if(cur->fls_cb[i]>=m->base && cur->fls_cb[i]<m->base+m->size) cur->fls_cb[i]=0;   /* its FLS callbacks go with it: a thread that ends later would jump into nothing */
   pe_unload(m->base); m->used=0; return 1; }
+void dll_hold(u64 h, int for_good){ struct mod *m=mod_of(h); if(m) m->refs= for_good? 1<<30 : m->refs+1; }   /* GetModuleHandleEx: a thread of a DLL keeps it loaded this way */

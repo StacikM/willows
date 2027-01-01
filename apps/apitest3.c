@@ -218,7 +218,38 @@ static void system_checks(void){
   unsigned char r[3][16]; API(bcrypt, BCryptGenRandom)(0, r[0], 16, 2); U64 t0 = API(kernel32, GetTickCount64)(); for(int i = 0; i < 20; i++) API(bcrypt, BCryptGenRandom)(0, r[1 + (i & 1)], 16, 2);      /* (the first one seeds the generator) */
   check("random numbers are quick, also without RDRAND", API(kernel32, GetTickCount64)() - t0 < 300 && memcmp(r[0], r[1], 16) && memcmp(r[1], r[2], 16));
 }
-/* Firefox puts a pointer of its own into argv[0]. It is gone after the program's end, and freeing it killed whoever started the next program
+/* fibers: two that take turns with the thread, each with its own stack, registers, floating point and FLS */
+IMP(kernel32, void*, CreateFiberEx, (U64, U64, DWORD, void*, void*))
+IMP(kernel32, void*, ConvertThreadToFiberEx, (void*, DWORD))
+IMP(kernel32, BOOL, ConvertFiberToThread, (void))
+IMP(kernel32, BOOL, IsThreadAFiber, (void))
+IMP(kernel32, void, SwitchToFiber, (void*))
+IMP(kernel32, void, DeleteFiber, (void*))
+IMP(kernel32, DWORD, FlsAlloc, (void*))
+IMP(kernel32, BOOL, FlsFree, (DWORD))
+IMP(kernel32, void*, FlsGetValue, (DWORD))
+IMP(kernel32, void*, FlsGetValue2, (DWORD))
+IMP(kernel32, void, SetLastError, (DWORD))
+IMP(kernel32, BOOL, FlsSetValue, (DWORD, void*))
+static void *fib[3]; static int fib_turns, fib_bad, fls_gone; static DWORD fib_fls;
+static void WINAPI fls_end(void *v){ fls_gone += (int)(U64)v; }
+static void WINAPI fiber_fn(void *arg){
+  int me = (int)(U64)arg; double d = me * 1.5; U64 x = me * 1000; if(API(kernel32, FlsGetValue)(fib_fls)) fib_bad++; API(kernel32, FlsSetValue)(fib_fls, arg);
+  for(int i = 0;; i++){ char here; U64 lo = 0, hi = 0; __asm__("movq %%gs:16,%0; movq %%gs:8,%1" : "=r"(lo), "=r"(hi)); if((U64)&here < lo || (U64)&here >= hi) fib_bad++;
+    if(d != me * 1.5 + i * 0.25 || x != (U64)me * 1000 + i || API(kernel32, FlsGetValue)(fib_fls) != arg || *(void**)({ void *p; __asm__("movq %%gs:0x20,%0" : "=r"(p)); p; }) != arg) fib_bad++;
+    d += 0.25; x++; fib_turns++; API(kernel32, SwitchToFiber)(fib[me == 1 ? 2 : 0]); }
+}
+static void fiber_checks(void){
+  fib_fls = API(kernel32, FlsAlloc)((void*)fls_end); int was = API(kernel32, IsThreadAFiber)(); API(kernel32, FlsSetValue)(fib_fls, (void*)100ull);
+  fib[0] = API(kernel32, ConvertThreadToFiberEx)(0, 0); for(int i = 1; i < 3; i++) fib[i] = API(kernel32, CreateFiberEx)(0, 0x40000, 1, (void*)fiber_fn, (void*)(U64)i); double keep = 0.5;
+  if(fib[0] && fib[1] && fib[2]) for(int i = 0; i < 1000; i++){ API(kernel32, SwitchToFiber)(fib[1]); keep += 1; if(API(kernel32, FlsGetValue)(fib_fls) != (void*)100ull) fib_bad++; }
+  check("fibers take turns, each with its own stack and values", !was && API(kernel32, IsThreadAFiber)() && fib_turns == 2000 && !fib_bad && keep == 1000.5);
+  API(kernel32, DeleteFiber)(fib[1]); API(kernel32, DeleteFiber)(fib[2]); API(kernel32, FlsSetValue)(fib_fls, 0);
+  API(kernel32, FlsSetValue)(fib_fls, (void*)77ull); API(kernel32, SetLastError)(1234); void *two = API(kernel32, FlsGetValue2)(fib_fls);
+  check("FlsGetValue2 gives the value and keeps the last error", two == (void*)77ull && API(kernel32, GetLastError)() == 1234); API(kernel32, FlsSetValue)(fib_fls, 0);
+  check("a fiber's FLS values are ended with it", fls_gone == 3 && API(kernel32, ConvertFiberToThread)() && !API(kernel32, IsThreadAFiber)()); API(kernel32, FlsFree)(fib_fls);
+}
+/* Firefox puts a pointer of its own into argv[0].It is gone after the program's end, and freeing it killed whoever started the next program
    with the same process id: `apitest3 argv` does as Firefox does, and is started three times */
 static int start_argv(U32 *pid){
   char si[104] = {0}; *(U32*)si = 104; struct { HANDLE p, t; U32 pid, tid; } pi = {0}; char cmd[] = "apitest3.exe argv"; DWORD code = 99;
@@ -232,6 +263,29 @@ static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
   if(m == WM_DESTROY){ API(user32, PostQuitMessage)(0); return 0; }
   return API(user32, DefWindowProcA)(h, m, wp, lp);
 }
+/* what programs built on winit (egui) and SwiftShader's Vulkan count on */
+IMP(user32, BOOL, IsWindowVisible, (HANDLE))
+IMP(user32, BOOL, RedrawWindow, (HANDLE, const void*, HANDLE, UINT))
+IMP(user32, BOOL, PostMessageA, (HANDLE, UINT, WPARAM, LPARAM))
+IMP(user32, HANDLE, GetWindowDC, (HANDLE))
+IMP(user32, BOOL, DestroyWindow, (HANDLE))
+IMP(gdi32, DWORD, SetPixel, (HANDLE, int, int, DWORD))
+IMP(gdi32, DWORD, GetPixel, (HANDLE, int, int))
+static LRESULT WINAPI plainproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){ return API(user32, DefWindowProcA)(h, m, wp, lp); }
+static void window_checks(void){
+  WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = plainproc; wc.lpszClassName = "WPLAIN"; API(user32, RegisterClassA)(&wc); MSG m;
+  HANDLE w = API(user32, CreateWindowExA)(0, "WPLAIN", "", 0x80000000u, 10, 10, 100, 80, 0, 0, 0, 0), kid = API(user32, CreateWindowExA)(0, "WPLAIN", "", 0x50000000u, 0, 0, 10, 10, w, 0, 0, 0);
+  check("a hidden window and what is in it are not visible", w && kid && !API(user32, IsWindowVisible)(w) && !API(user32, IsWindowVisible)(kid));
+  HANDLE dc = API(user32, GetWindowDC)(w); API(user32, MoveWindow)(w, 10, 10, 300, 200, 0); API(gdi32, SetPixel)(dc, 250, 150, 0x563412);
+  check("a window's DC grows with the window", API(gdi32, GetPixel)(dc, 250, 150) == 0x563412);
+  while(API(user32, PeekMessageA)(&m, 0, 0, 0, 1)){}
+  API(user32, RedrawWindow)(w, 0, 0, 2); int got = API(user32, PeekMessageA)(&m, w, 0, 0, 1) && m.message == WM_PAINT;
+  check("RedrawWindow(RDW_INTERNALPAINT) brings a WM_PAINT", got);
+  API(user32, PostMessageA)(w, 0x100, 'A', (LPARAM)(0x1E0001 | (U64)'a' << 32)); API(user32, PostMessageA)(w, 0x101, 'A', (LPARAM)0xC01E0001u);     /* (the character rides in the upper half in Willows) */
+  got = API(user32, PeekMessageA)(&m, w, 0x100, 0x109, 1) && m.message == 0x100; API(user32, TranslateMessage)(&m);
+  check("a key's character comes before the key's release", got && API(user32, PeekMessageA)(&m, w, 0x100, 0x109, 1) && m.message == 0x102 && m.wParam == 'a' && API(user32, PeekMessageA)(&m, w, 0x100, 0x109, 1) && m.message == 0x101);
+  API(user32, DestroyWindow)(w);
+}
 int main(int argc, char **argv){
   if(argc > 1 && !strcmp(argv[1], "argv")){ own_argv(); return 7; }
   if(argc > 1 && !strcmp(argv[1], "gdi")){
@@ -239,5 +293,5 @@ int main(int argc, char **argv){
     wnd = API(user32, CreateWindowExA)(0, "WGDITEST", "GDI showcase", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 660, 470, 0, 0, hi, 0);
     MSG msg; while(API(user32, GetMessageA)(&msg, 0, 0, 0)){ API(user32, TranslateMessage)(&msg); API(user32, DispatchMessageA)(&msg); } return 0;
   }
-  verbose = argc > 1; run_checks(); exception_checks(); path_checks(); stack_checks(); system_checks(); argv_checks(); printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
+  verbose = argc > 1; run_checks(); exception_checks(); path_checks(); stack_checks(); system_checks(); fiber_checks(); window_checks(); argv_checks(); printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
 }

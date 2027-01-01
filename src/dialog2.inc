@@ -220,7 +220,7 @@ static int dlg_is_msg(u64 dlg, const u8 *msg){
   struct wnd *t = get(target); if(!t || (target != dlg && !dlg_has(dlg, t))) return 0;
   if(m == WM_KEYDOWN){
     int vk = (int)wp; struct dlgst *st = (struct dlgst *)d->ext;
-    if(vk == 0x09){ struct wnd *n = dlg_next_tab(dlg, t->kind == K_CTRL ? t : 0, kb_vk(0x10) ? -1 : 1); if(n) set_focus(hof(n)); return 1; }
+    if(vk == 0x09){ struct wnd *n = dlg_next_tab(dlg, t->kind == K_CTRL ? t : 0, wm_key_state(0x10) ? -1 : 1); if(n) set_focus(hof(n)); return 1; }
     if(vk == 0x0D){
       if(t->kind == K_CTRL && t->ctype == CT_PUSH){ ctrl_proc(hof(t), BM_CLICK, 0, 0); return 1; }
       if(t->kind == K_CTRL && t->ctype == CT_LIST && t->id == 0xC0DE) return 0;

@@ -97,7 +97,8 @@ void usb_init(void); void usb_poll(void); void usb_service(void); int usb_disks(
 void usb_disk_drain(void); void usb_write_pump(void); u32 usb_write_queued(void); int usb_write_failed(void); int usb_disk_read(int d, u32 lba, u32 n, void *buf); int usb_disk_write(int d, u32 lba, u32 n, const void *buf); u64 usb_disk_sectors(int d); const char *usb_disk_name(int d);
 void ci_push(int vk, int ch, int down); void ci_key(int vk, int ch); int ci_count(void); int ci_pop(int *vk, int *ch, int *down, int *st, int remove); void ci_flush(void);   /* console input events */
 int kb_event(int *vk, int *ch); void kb_flush(void);   /* key-down events: virtual-key code + translated char */
-int kb_event2(int *vk, int *ch, int *up);              /* key-downs and releases (the window manager: WM_KEYUP) */
+int wm_key_state(int vk); extern u8 kb_event_mods;
+int kb_event2(int *vk, int *ch, int *up);             /* key-downs and releases (the window manager: WM_KEYUP) */
 int kb_readline(char *buf,int max);
 /* string.c */
 void *memcpy(void*, const void*, unsigned long); void *memset(void*, int, unsigned long);
@@ -145,7 +146,7 @@ void *win32_resolve(const char *dll, const char *name);
 
 /* proc.c: cooperative multitasking. Processes switch only when they wait (GetMessage, Sleep, keyboard input). */
 #define MAXPROC 64                                              /* LibreWolf alone has a process for every site that is open, and 5 or 6 more (process handles are 0x8000+pid, menus start at 0x8100) */
-struct msg { u64 hwnd; u32 msg; u64 wp; i64 lp; u32 tid; };     /* tid: the thread whose message loop receives it (Windows queues are per thread) */
+struct msg { u64 hwnd; u32 msg; u64 wp; i64 lp; u32 tid; u8 mods; };     /* tid: the thread whose message loop receives it (Windows queues are per thread); mods: Shift, Ctrl, Alt (1, 2, 4) when it was sent */
 #define MSGQ 256
 #define FS_PATH 257                                             /* a path below C:\ (as fs_canon gives it) and its NUL: 256 characters, so that "C:\..." is at most Windows' MAX_PATH (260) */
 struct proc {
@@ -154,7 +155,7 @@ struct proc {
   u64 *teb, *peb; u64 imagebase; char cmdline[2048]; u16 cmdline_w[2048]; char argbuf[2048]; char *argvp[65]; int argc; char cwd[FS_PATH];   /* command line: 2047 characters, 64 arguments */
   u8 main_suspended;                                            /* CreateProcess with CREATE_SUSPENDED: the main thread waits for ResumeThread */
   u8 tls_used[64], fls_used[128]; u64 fls_slots[128];
-  struct msg q[MSGQ]; u32 qh, qt; int quit, quit_code;
+  struct msg q[MSGQ]; u32 qh, qt; int quit, quit_code; u8 input_mods, input_seen;      /* GetKeyState: the mods of the key or mouse message read last */
   char *cap; u32 cap_w, cap_r; u8 cap_on;                         /* console output captured for the parent (terminal) instead of the Console window */
   int term;                                                      /* 0 or the process whose terminal output this one's joins: the one that started it, or that one's (cap) */
   u64 out_h, in_h, err_h; u8 std_own;                             /* what stands in for stdout, stdin, stderr: a pipe, a file or H_NUL; 0 the console (CreateProcess). std_own: bits 1, 2, 4,

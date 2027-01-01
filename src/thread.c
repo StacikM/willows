@@ -29,6 +29,7 @@ static void dump_stack(u64 rsp, u64 top){
   }
   kdbg("\n");
 }
+void dump_my_stack(void){ if(cur_teb) dump_stack((u64)__builtin_frame_address(0),cur_teb[1]); }
 void debug_dump(void){
   struct proc *save=cur; struct thread *save_thr=cur_thr;
   kdbg("\n==== Willows: processes and threads (ticks %u) ====\n",ticks);
@@ -426,7 +427,10 @@ static u64 *tls_slot(u64 *teb, DWORD i){                         /* 64 slots in 
 }
 static u8 tls_ex_used[MAXPROC][128];                              /* bitmap of the expansion slots per process */
 static char main_name[MAXPROC][32];
-void thread_proc_reset(int pid){ main_apc[pid].n=0;memset(tls_ex_used[pid],0,sizeof tls_ex_used[pid]); main_name[pid][0]=0; }   /* a new process in this slot */
+/* a fiber (further down); the first words' places are known to t_SwitchToFiber */
+struct fiber { u64 param, rsp, hi, lo, dealloc, start, exit; struct fiber *next; u8 *stack; u64 unused, fls[128]; };
+static struct fiber *fibers[MAXPROC];                             /* each process's list; they lie in its heap and go with it */
+void thread_proc_reset(int pid){ main_apc[pid].n=0;memset(tls_ex_used[pid],0,sizeof tls_ex_used[pid]); main_name[pid][0]=0; fibers[pid]=0; }   /* a new process in this slot */
 static void each_teb(int pid, void (*f)(u64 *teb, u64 a, u64 b), u64 a, u64 b){
   if(procs[pid].teb) f(procs[pid].teb,a,b);
   for(int i=0;i<MAXTHR;i++) if(threads[i].used && !threads[i].zombie && threads[i].pid==pid) f(threads[i].teb,a,b);
@@ -441,11 +445,14 @@ static BOOL WINAPI_ t_TlsFree(DWORD i){ if(i<64) tls_used[i]=0; else if(i<64+102
 static void *WINAPI_ t_TlsGetValue(DWORD i){ u64 *s=teb_now()? tls_slot(teb_now(),i) : 0; if(!s){ set_err(87); return 0; } set_err(0); return (void*)*s; }
 static BOOL WINAPI_ t_TlsSetValue(DWORD i, void *v){ u64 *s=teb_now()? tls_slot(teb_now(),i) : 0; if(!s){ set_err(87); return 0; } *s=(u64)v; return 1; }
 static void zero_fls(u64 *teb, u64 i, u64 unused){ (void)unused; teb[FLS_OFF+i]=0; }
-static DWORD WINAPI_ t_FlsAlloc(u64 cb){ for(int i=1;i<128;i++) if(!cur->fls_used[i]){ cur->fls_used[i]=1; cur->fls_cb[i]=cb; each_teb(cur->pid,zero_fls,i,0); return i; } set_err(8); return 0xFFFFFFFF; }
+static DWORD WINAPI_ t_FlsAlloc(u64 cb){ for(int i=1;i<128;i++) if(!cur->fls_used[i]){ cur->fls_used[i]=1; cur->fls_cb[i]=cb; each_teb(cur->pid,zero_fls,i,0); for(struct fiber *f=fibers[cur->pid];f;f=f->next) f->fls[i]=0; return i; } set_err(8); return 0xFFFFFFFF; }
 static BOOL WINAPI_ t_FlsFree(DWORD i){ if(i>=128 || !cur->fls_used[i]){ set_err(87); return 0; } cur->fls_used[i]=0; cur->fls_cb[i]=0; return 1; }
 static void *WINAPI_ t_FlsGetValue(DWORD i){ if(i>=128 || !teb_now()){ set_err(87); return 0; } set_err(0); return (void*)teb_now()[FLS_OFF+i]; }
+/* Windows 11's versions, which leave the last error alone. The C runtime built into newer programs keeps its errno behind FlsGetValue2. */
+static void *WINAPI_ t_FlsGetValue2(DWORD i){ return i<128 && teb_now()? (void*)teb_now()[FLS_OFF+i] : 0; }
+static void *WINAPI_ t_TlsGetValue2(DWORD i){ u64 *s=teb_now()? tls_slot(teb_now(),i) : 0; return s? (void*)*s : 0; }
 static BOOL WINAPI_ t_FlsSetValue(DWORD i, void *v){ if(i>=128 || !teb_now()){ set_err(87); return 0; } teb_now()[FLS_OFF+i]=(u64)v; return 1; }
-static BOOL WINAPI_ t_IsThreadAFiber(void){ return 0; }
+static BOOL WINAPI_ t_IsThreadAFiber(void){ return teb_now() && teb_now()[0x20/8]; }
 
 /* ================= threads ================= */
 static u32 next_tid=0x1000; int thr_top;
@@ -486,6 +493,57 @@ static void WINAPI_ t_ExitThread(DWORD code){
   int others=!cur->main_done; for(int i=0;i<MAXTHR;i++) if(threads[i].used && !threads[i].done && threads[i].pid==cur->pid) others++;
   if(!others) proc_exit((int)code);                                /* the last thread of a process whose main thread already left */
   for(;;) schedule();
+}
+/* ---- fibers: several stacks that take turns in one thread; the program itself says when (SwiftShader, which draws for programs that want a
+   graphics card, runs its shaders in them). Nothing here waits or schedules: t_SwitchToFiber puts away the registers a function has to
+   keep, the stack's limits and the FLS slots, and takes out the other fiber's. It runs without the kernel's lock (ungated in smp.c),
+   because the fiber it goes on with came here through a gate of its own, or has not run yet. The TEB's FiberData (gs:0x20) is the current one. */
+extern void WINAPI_ t_SwitchToFiber(struct fiber *to); extern char fiber_start[];
+__asm__(".globl t_SwitchToFiber\nt_SwitchToFiber:\n"
+  " push %rbp\n push %rbx\n push %rdi\n push %rsi\n push %r12\n push %r13\n push %r14\n push %r15\n sub $168,%rsp\n"
+  " movups %xmm6,(%rsp)\n movups %xmm7,16(%rsp)\n movups %xmm8,32(%rsp)\n movups %xmm9,48(%rsp)\n movups %xmm10,64(%rsp)\n"
+  " movups %xmm11,80(%rsp)\n movups %xmm12,96(%rsp)\n movups %xmm13,112(%rsp)\n movups %xmm14,128(%rsp)\n movups %xmm15,144(%rsp)\n"
+  " stmxcsr 160(%rsp)\n fnstcw 164(%rsp)\n"
+  " mov %gs:0x30,%rdx\n mov 0x20(%rdx),%rax\n mov %rcx,%r8\n"                                    /* rdx: TEB, rax: from, r8: to */
+  " mov %rsp,8(%rax)\n mov 8(%rdx),%r9\n mov %r9,16(%rax)\n mov 16(%rdx),%r9\n mov %r9,24(%rax)\n mov 0x1478(%rdx),%r9\n mov %r9,32(%rax)\n"
+  " lea 0x1C00(%rdx),%rsi\n lea 80(%rax),%rdi\n mov $128,%ecx\n rep movsq\n"
+  " lea 80(%r8),%rsi\n lea 0x1C00(%rdx),%rdi\n mov $128,%ecx\n rep movsq\n"
+  " mov 16(%r8),%r9\n mov %r9,8(%rdx)\n mov 24(%r8),%r9\n mov %r9,16(%rdx)\n mov 32(%r8),%r9\n mov %r9,0x1478(%rdx)\n mov %r8,0x20(%rdx)\n"
+  " mov 8(%r8),%rsp\n fldcw 164(%rsp)\n ldmxcsr 160(%rsp)\n"
+  " movups (%rsp),%xmm6\n movups 16(%rsp),%xmm7\n movups 32(%rsp),%xmm8\n movups 48(%rsp),%xmm9\n movups 64(%rsp),%xmm10\n"
+  " movups 80(%rsp),%xmm11\n movups 96(%rsp),%xmm12\n movups 112(%rsp),%xmm13\n movups 128(%rsp),%xmm14\n movups 144(%rsp),%xmm15\n"
+  " add $168,%rsp\n pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rsi\n pop %rdi\n pop %rbx\n pop %rbp\n ret\n"
+  "fiber_start:\n mov %gs:0x20,%rax\n mov (%rax),%rcx\n sub $32,%rsp\n call *40(%rax)\n"
+  " mov %gs:0x20,%rax\n xor %ecx,%ecx\n call *48(%rax)\n ud2\n");                                        /* a fiber whose function returns ends the thread */
+_Static_assert(__builtin_offsetof(struct fiber,start)==40 && __builtin_offsetof(struct fiber,exit)==48 && __builtin_offsetof(struct fiber,fls)==80 && FLS_OFF*8==0x1C00,"t_SwitchToFiber knows these");
+static struct fiber *fiber_new(u64 param){ struct fiber *f=heap_alloc_prog(sizeof *f); if(!f){ set_err(8); return 0; } f->param=param; f->next=fibers[cur->pid]; fibers[cur->pid]=f; return f; }
+static void fiber_free(struct fiber *f){
+  struct fiber **p=&fibers[cur->pid]; while(*p && *p!=f) p=&(*p)->next; if(!*p) return;
+  *p=f->next; if(f->stack) vmem_release(f->stack); heap_free(f);
+}
+static struct fiber *WINAPI_ t_CreateFiberEx(u64 commit, u64 reserve, DWORD fl, u64 start, u64 param){
+  (void)fl; if(cur->img.is32){ set_err(120); return 0; }                   /* (32-bit programs: not supported) */
+  u64 sz= reserve>commit? reserve : commit; if(!sz) sz=0x100000; if(sz<0x10000) sz=0x10000; if(sz>0x4000000) sz=0x4000000; sz=(sz+0xFFFF)&~0xFFFFull;
+  struct fiber *f=fiber_new(param); if(!f) return 0;
+  if(!(f->stack=vmem_alloc_stack(sz))){ fiber_free(f); set_err(8); return 0; }
+  f->hi=(u64)f->stack+sz; f->lo=f->dealloc=(u64)f->stack; f->start=start; f->exit=(u64)gate_for(t_ExitThread,"ExitThread");
+  u64 *sp=(u64*)(f->hi-64); *--sp=(u64)fiber_start; sp-=8+21; memset(sp,0,29*8); ((u32*)sp)[40]=0x1F80; ((u16*)sp)[82]=0x27F;      /* what t_SwitchToFiber takes out */
+  f->rsp=(u64)sp; return f;
+}
+static struct fiber *WINAPI_ t_CreateFiber(u64 stk, u64 start, u64 param){ return t_CreateFiberEx(stk,0,0,start,param); }
+static struct fiber *WINAPI_ t_ConvertThreadToFiberEx(u64 param, DWORD fl){
+  (void)fl; u64 *teb=teb_now(); if(!teb || cur->img.is32){ set_err(120); return 0; } if(teb[0x20/8]){ set_err(1280); return 0; }      /* ERROR_ALREADY_FIBER */
+  struct fiber *f=fiber_new(param); teb[0x20/8]=(u64)f; return f;
+}
+static struct fiber *WINAPI_ t_ConvertThreadToFiber(u64 param){ return t_ConvertThreadToFiberEx(param,0); }
+static BOOL WINAPI_ t_ConvertFiberToThread(void){
+  u64 *teb=teb_now(); struct fiber *f= teb? (struct fiber*)teb[0x20/8] : 0; if(!f){ set_err(1281); return 0; }                         /* ERROR_ALREADY_THREAD */
+  teb[0x20/8]=0; if(!f->stack) fiber_free(f); return 1;                       /* (a created fiber's stack is still in use: it goes with the process) */
+}
+static void WINAPI_ t_DeleteFiber(struct fiber *f){
+  if(!f) return; if(teb_now() && teb_now()[0x20/8]==(u64)f) t_ExitThread(1);
+  for(int i=1;i<128;i++) if(cur->fls_used[i] && cur->fls_cb[i] && f->fls[i]){ u64 v=f->fls[i], fn=(u64)cur->fls_cb[i]; f->fls[i]=0; PROGV(fn,((void (WINAPI_*)(u64))fn)(v)); }
+  fiber_free(f);
 }
 void thread_main(void){                                            /* first activation of a new thread (thread_start in boot.S) */
   struct thread *t=cur_thr;
@@ -641,7 +699,8 @@ const struct export thread_exports[] = {
   T(InitializeSRWLock), T(AcquireSRWLockExclusive), T(ReleaseSRWLockExclusive), T(AcquireSRWLockShared), T(ReleaseSRWLockShared), T(TryAcquireSRWLockExclusive), T(TryAcquireSRWLockShared),
   T(InitializeConditionVariable), T(WakeConditionVariable), {"kernel32","WakeAllConditionVariable",t_WakeConditionVariable}, T(SleepConditionVariableCS), T(SleepConditionVariableSRW),
   T(InitOnceInitialize), T(InitOnceBeginInitialize), T(InitOnceComplete), T(InitOnceExecuteOnce),
-  T(TlsAlloc), T(TlsFree), T(TlsGetValue), T(TlsSetValue), T(FlsAlloc), T(FlsFree), T(FlsGetValue), T(FlsSetValue), T(IsThreadAFiber),
+  T(TlsAlloc), T(TlsFree), T(TlsGetValue), T(TlsSetValue), T(FlsAlloc), T(FlsFree), T(FlsGetValue), T(FlsGetValue2), T(TlsGetValue2), T(FlsSetValue), T(IsThreadAFiber),
+  T(CreateFiber), T(CreateFiberEx), T(ConvertThreadToFiber), T(ConvertThreadToFiberEx), T(ConvertFiberToThread), T(SwitchToFiber), T(DeleteFiber),
   TN(NtWaitForSingleObject), TN(NtWaitForMultipleObjects), TN(NtDelayExecution), TN(NtYieldExecution), TN(NtSetEvent), TN(NtResetEvent), TN(NtCreateEvent),
   {"ntdll","ZwWaitForSingleObject",t_NtWaitForSingleObject}, {"ntdll","ZwDelayExecution",t_NtDelayExecution},
   TN(NtQueryObject), {"ntdll","ZwQueryObject",t_NtQueryObject}, TN(NtSetInformationObject), {"ntdll","ZwSetInformationObject",t_NtSetInformationObject},

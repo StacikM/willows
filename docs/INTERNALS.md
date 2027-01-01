@@ -25,7 +25,7 @@ debugging tools, see [tools/dev/README.md](../tools/dev/README.md).
 
 ## CPU cores
 Willows can run programs on up to 16 cores. This is new and off by default: `C:\System\cores.cfg` says how many to use (`all` or a number);
-without the file it uses one core and leaves the others asleep.
+without the file it uses one core and leaves the others asleep. Settings writes it, and `tools/stick-cores.py` changes the number on a stick.
 - Starting them (`src/smp.c`): the cores listed in the ACPI MADT are woken with INIT and start-up messages, go from real mode to 64-bit mode in
   `ap_boot` (`src/boot.S`, copied to a free page below 640 KB), get their own GDT, TSS and interrupt stacks, and sleep.
 - One lock around the whole kernel (`bkl_lock`). Only one core at a time runs kernel code, so "kernel code is never preempted" stays
@@ -234,6 +234,12 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
 - `src/wm.c` is the window manager: message queues per thread, window classes and atoms, `SetWindowPos` with the
   `WM_WINDOWPOSCHANGING/CHANGED` sequence, `WM_NCCALCSIZE`/`WM_NCHITTEST` (programs that draw their own title bar, like Firefox, get
   no Willows frame), owned popups kept above their owner, right-clicks (`WM_RBUTTONDOWN/UP`, `WM_CONTEXTMENU`), maximize/minimize.
+- Input for programs that are a little late: a `WM_MOUSEMOVE` nobody has read yet is changed to the newest position, `GetKeyState` answers
+  for the message being handled (each message carries Shift, Ctrl and Alt), and `WM_CHAR` goes in front of the keys that came after.
+- Vulkan: Willows has no graphics driver, but Google's SwiftShader (`vk_swiftshader.dll`, which draws on the CPU) works when it lies next to a
+  program as `vulkan-1.dll`. Tried with PhotoCraft (Rust, egui and wgpu). It shows its pictures with `BitBlt` to a DC it got at the start,
+  so a window's DC follows the window's size. Most of the time goes into its generated code, which it spreads over all cores: on one core
+  PhotoCraft falls behind the mouse and fast typing, on 8 it keeps up (in QEMU).
 - Dialogs (`src/dialog.inc`, `src/dialog2.inc`): dialog templates from `.rsrc`, the standard controls (buttons, check/radio, group
   boxes, labels, edits, list and combo boxes, a tree view), Tab/Enter/Esc, modal dialogs. `MessageBox` and the Open / Save As
   window (`src/boxes.inc`) are modal dialogs too: whatever waits for the user must run a message loop, because a program whose call
@@ -350,7 +356,7 @@ ES modules, Web Workers, canvas, media, iframes.
   programs usually read. What programs create or change is saved to `C:\System\registry.dat` (a second after the last change, and at
   shutdown) and applied over the seed at the next boot; volatile keys and `HKLM\HARDWARE` are not saved, as on Windows. The Terminal's
   `reg query|add|delete` works like Windows' `reg.exe`.
-- **Synchronization** (`src/thread.c`, `src/win32y.c`): threads with their own stack, TEB, TLS and FLS; events, mutexes, semaphores,
+- **Synchronization** (`src/thread.c`, `src/win32y.c`): threads with their own stack, TEB, TLS and FLS; fibers; events, mutexes, semaphores,
   waitable timers, I/O completion ports, critical sections, SRW locks, condition variables, `InitOnce`, `WaitOnAddress`, APCs,
   `RegisterWaitForSingleObject`.
 - **Virtual memory** (`src/vmem.c`): `VirtualAlloc`/`Free`/`Query`/`Protect` and the `Nt*` versions, reserve/commit at any address.
@@ -364,7 +370,7 @@ ES modules, Web Workers, canvas, media, iframes.
 - **System queries** (`src/nt.c`): `NtQuerySystemInformation`, `NtQueryInformationProcess/Token`, `NtQueryObject`, version queries.
 
 ## Test programs
-`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 50
+`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 57
 checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `shelltest` (MinGW-w64 too) checks shortcuts, icons, the
 tray, the taskbar and what installers, git and Firefox Portable need: 40 checks; `shelltest gui` shows the first ones, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 58 checks.
 `tlstest` (MinGW-w64) checks Windows' encryption, certificates, socket events and what git's helpers need, with github.com; `tlstest local` also with

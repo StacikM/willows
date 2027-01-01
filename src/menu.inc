@@ -141,7 +141,7 @@ static i32 WINAPI w_DestroyAcceleratorTable(u64 t){ if(!is_accel(t)) return 0; (
 static i32 WINAPI w_CopyAcceleratorTableA(u64 t, u8 *out, i32 n){ if(!is_accel(t)) return 0; i32 c = *(i32 *)t; if(!out) return c; if(n > c) n = c; memcpy(out, (u8 *)t + 8, 6 * (u64)n); return n; }
 static i32 WINAPI w_TranslateAcceleratorA(u64 h, u64 t, const u8 *msg){
   u32 m = *(const u32 *)(msg + 8), key = (u32)*(const u64 *)(msg + 16) & 0xFFFF; struct wnd *w = get(h); if(!w || !is_accel(t) || (m != WM_KEYDOWN && m != 0x104 && m != WM_CHAR && m != 0x106)) return 0;
-  int down = m == WM_KEYDOWN || m == 0x104; u32 mod = (kb_vk(0x10) ? 4u : 0) | (kb_vk(0x11) ? 8u : 0) | (kb_vk(0x12) ? 16u : 0);
+  int down = m == WM_KEYDOWN || m == 0x104; u32 mod = (wm_key_state(0x10) ? 4u : 0) | (wm_key_state(0x11) ? 8u : 0) | (wm_key_state(0x12) ? 16u : 0);
   for(u32 i = 0; i < *(u32 *)t; i++){ const u8 *a = (const u8 *)t + 8 + 6 * i; u32 k = *(const u16 *)(a + 2), id = *(const u16 *)(a + 4);
     if(a[0] & 1 ? !(down && k == key && (a[0] & 28u) == mod) : !(!down && k == key && ((a[0] & 16u) != 0) == (m == 0x106))) continue;       /* FVIRTKEY: a key; otherwise a character */
     struct menu *mm = menu_get(w->menu); int at = -1; if(mm){ send(h, 0x116, w->menu, 0); at = menu_find(&mm, id, 0); }                   /* a shortcut of a grayed menu item does nothing */

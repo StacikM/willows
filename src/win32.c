@@ -82,7 +82,8 @@ void win32_run_tls_callbacks(struct proc *p){
 static void exit_note(const char *how, DWORD code, void *ra){            /* an error exit: say who asked for it (serial log) */
   if(!code) return; char at[64]; if(!dll_addr_name((u64)ra,at,sizeof at)) ksnprintf(at,sizeof at,"%p",ra);
   kdbg("  [exit] %s(0x%x) called from %s\n",how,code,at);
-  extern u64 api_ring[];                                                    /* with the API trace on: the calls before it (which one broke the program?) */
+  if(code>=0xC0000000u){ void dump_my_stack(void); dump_my_stack(); }      /* (it gave up because of something: an abort, a bad argument) */
+  extern u64 api_ring[];                                                   /* with the API trace on: the calls before it (which one broke the program?) */
   if(api_ring[0]){ u64 n=api_ring[0]; const char *pick[24]; int k=0;
     for(u64 i=n; i>0 && i+8192>n && k<24; i--){ u64 e=api_ring[1+((i-1)&8191)]; if((int)(e>>56)==cur->pid) pick[k++]=(const char *)(e&0x00FFFFFFFFFFFFFFull); }
     kdbg("    last API calls (newest last):"); while(k) kdbg(" %s",pick[--k]); kdbg("\n"); }
@@ -437,7 +438,9 @@ static int WINAPI u_GetAsyncKeyState(int vk){
   int d = vk==1? mouse_buttons&1 : vk==2? (mouse_buttons>>1)&1 : vk==4? (mouse_buttons>>2)&1 : kb_vk(vk);
   return d? (int)0x8000 : 0;
 }
-static int WINAPI u_GetKeyState(int vk){ return u_GetAsyncKeyState(vk); }
+static int WINAPI u_GetKeyState(int vk){
+  if(vk==1 || vk==2 || vk==4 || !wm_desktop_on()) return u_GetAsyncKeyState(vk);
+  return wm_proc_focused() && wm_key_state(vk)? (int)0x8000 : 0; }
 static BOOL WINAPI u_GetCursorPos(i32 *pt){ if(!pt) return 0; wm_cursor_pos(&pt[0],&pt[1]); return 1; }
 static int WINAPI u_ShowCursor(BOOL on){ static int cnt=0; cnt+= on?1:-1; gfx_cursor_show(cnt>=0); return cnt; }
 
