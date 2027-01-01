@@ -309,7 +309,7 @@ from can be installed, erasing needs the word ERASE, and the program asks for th
 ## Networking and HTTPS
 - `src/nic.c` picks the network card's driver: `src/e1000.c` (Intel, QEMU's default) or `src/rtl8168.c` (Realtek RTL8168/8111,
   in most laptops with a network port). The Realtek driver has only run on the pretend chip of `tools/dev/rtltest.c`, not on a real
-  card yet. The cable is checked twice a second: DHCP starts again when it is plugged in, the address goes when it is pulled out.
+  card yet, and the Intel one's part for ports in the chipset (ICH9, ICH10: 82566, 82567) only on that of `tools/dev/e1000test.c`. The cable is checked twice a second: DHCP starts again when it is plugged in, the address goes when it is pulled out.
 - Wi-Fi (`src/wifi.c`): the Qualcomm QCA9377 (PCI 168c:0042). Listing networks (`wifi` in the Terminal) and connecting
   (`wifi connect NAME`) work on a real card (Acer Aspire E 15); `tools/dev/wifitest.c` has a pretend chip and access point. The comment at the top of the file explains the chip's layers. The chip is only started when a program
   asks for something, in that program's thread, and is switched off before a restart.

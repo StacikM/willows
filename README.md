@@ -58,8 +58,8 @@ Wi-Fi network saved on it. Then boot the PC from the stick (usually F12, F11 or 
 Willows saves your files on the stick itself. It does not write to the PC's own disks unless you install it on one (below): it saves
 only to the Willows disk it was started from, and other disks are left alone even when it can see them. What works on real hardware: the
 desktop on the firmware's framebuffer, USB and PS/2 keyboards and mice, saving to the stick, power off and restart. The network
-needs a cable and an Intel e1000-family or Realtek RTL8168/8111 port, or a Qualcomm QCA9377 Wi-Fi card. The Realtek driver has
-only been tested on a pretend chip so far, so to be safe download LibreWolf in QEMU first (`getlibrewolf`), then write the image to
+needs a cable and an Intel e1000-family or Realtek RTL8168/8111 port, or a Qualcomm QCA9377 Wi-Fi card. The Realtek driver, and
+the Intel one for ports in the chipset (ICH9, ICH10), have only been tested on pretend chips so far, so to be safe download LibreWolf in QEMU first (`getlibrewolf`), then write the image to
 the stick. Files are read from the stick when they are needed, so leave it plugged in while Willows runs.
 
 ### Installing on the PC, and updating

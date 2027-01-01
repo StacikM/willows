@@ -15,4 +15,5 @@ int nic_link(void){                                                      /* Mbit
   int l= wired==E1000? e1000_link() : wired==RTL? rtl_link() : 0, w= l? 0 : wifi_link();
   kind= w? WIFI : wired; return w? w : l;
 }
-void nic_log_state(void){ if(wired==RTL) rtl_log_state(); }
+void e1000_log_state(void);
+void nic_log_state(void){ if(wired==RTL) rtl_log_state(); else if(wired==E1000) e1000_log_state(); }

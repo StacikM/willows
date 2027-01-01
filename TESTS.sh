@@ -48,7 +48,7 @@ if make -s all >"$OUT/build.log" 2>&1; then pass "build (kernel and apps)"; else
 if echo 'int main(void){ return 0; }' | gcc -fsanitize=address,undefined -x c -o build/dev/asantest - 2>/dev/null; then
   hosttest(){   # hosttest NAME DEFINE [MORE FOR GCC]: exit status 0 passed, 1 failed or did not build
     gcc -D$2 -O1 -fsanitize=address,undefined -Wall -o build/dev/$1 tools/dev/$1.c ${3-} >"$OUT/$1.txt" 2>&1 && build/dev/$1 >>"$OUT/$1.txt" 2>&1; }
-  hosttest hidtest HID_HOST & p1=$!; hosttest rtltest RTL_HOST & p2=$!; hosttest tptest TP_HOST & p3=$!; hosttest tcptest NET_HOST -Wno-misleading-indentation & p5=$!; p4=""
+  hosttest hidtest HID_HOST & p1=$!; hosttest rtltest RTL_HOST & p2=$!; hosttest e1000test E1000_HOST -Wno-misleading-indentation & p7=$!; hosttest tptest TP_HOST & p3=$!; hosttest tcptest NET_HOST -Wno-misleading-indentation & p5=$!; p4=""
   if command -v rustc >/dev/null; then
     { rustc --edition 2021 --crate-type staticlib -O -o build/dev/libwifi_rs.a src/rust/src/wifi.rs >"$OUT/wifitest-rust.txt" 2>&1 &&
       b=third_party/bearssl && hosttest wifitest WIFI_HOST "build/dev/libwifi_rs.a -I$b/inc -I$b/src $b/src/hash/sha1.c $b/src/mac/hmac.c $b/src/symcipher/aes_ct64*.c $b/src/codec/*32?e.c"; } & p4=$!; fi
@@ -56,6 +56,7 @@ if echo 'int main(void){ return 0; }' | gcc -fsanitize=address,undefined -x c -o
     seq 1 40 | ASAN_OPTIONS=detect_leaks=0 xargs -P 6 -I{} build/dev/disktest {} 150; } >"$OUT/disktest.txt" 2>&1 & p6=$!      # (40 different runs of random changes)
   if wait $p1; then pass "USB keyboard/mouse/touchpad descriptions (hidtest)"; else fail "hidtest" "see $OUT/hidtest.txt"; fi
   if wait $p2; then pass "Realtek network driver on a pretend chip (rtltest)"; else fail "rtltest" "see $OUT/rtltest.txt"; fi
+  if wait $p7; then pass "Intel network driver on a pretend chipset port (e1000test)"; else fail "e1000test" "see $OUT/e1000test.txt"; fi
   if wait $p3; then pass "touchpad: moving, tapping, scrolling, dragging on pretend pads (tptest)"; else fail "tptest" "see $OUT/tptest.txt"; fi
   if wait $p6; then pass "saved files on a pretend disk: power cuts, lost writes, a full disk (disktest)"; else fail "disktest" "see $OUT/disktest.txt"; fi
   wait $p5; r=$?
@@ -63,7 +64,7 @@ if echo 'int main(void){ return 0; }' | gcc -fsanitize=address,undefined -x c -o
   elif [ $r = 77 ]; then skip "tcptest (needs unprivileged network namespaces and /dev/net/tun)"; else fail "tcptest" "see $OUT/tcptest.txt"; fi
   if [ -z "$p4" ]; then skip "wifitest (Rust is not installed)"
   elif wait $p4; then pass "Wi-Fi driver with a pretend chip and access point (wifitest)"; else fail "wifitest" "see $OUT/wifitest.txt and wifitest-rust.txt"; fi
-else skip "hidtest, rtltest, tptest, tcptest, disktest, wifitest (gcc's address sanitizer is not installed)"; fi
+else skip "hidtest, rtltest, e1000test, tptest, tcptest, disktest, wifitest (gcc's address sanitizer is not installed)"; fi
 
 if command -v rustc >/dev/null; then
   if rustc --edition 2021 -O --test -o build/dev/partstest src/rust/src/parts.rs >"$OUT/partstest.txt" 2>&1 && build/dev/partstest >>"$OUT/partstest.txt" 2>&1; then pass "reading (damaged) partition tables (parts.rs)"; else fail "parts.rs" "see $OUT/partstest.txt"; fi
