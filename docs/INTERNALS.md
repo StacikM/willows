@@ -35,7 +35,10 @@ without the file it uses one core and leaves the others asleep. Settings writes 
   (`gate_for`, `gate_enter` in `src/boot.S`), put there when an import is resolved, by `GetProcAddress`, and in the tables of COM objects.
   The gate copies the stack arguments (16 arguments in all; more for `printf` and `scanf`). A new way to hand a kernel function to a
   program must use `gate_for` or `gate_table` too. A few functions have no gate (`ungated` in `src/smp.c`): the ones that look at their
-  caller's frame (`RaiseException`, `RtlUnwind`...) take the lock themselves, `memcpy` and its kind need none.
+  caller's frame (`RaiseException`, `RtlUnwind`...) take the lock themselves, `memcpy` and its kind need none. SRW locks,
+  `SwitchToThread` and the clocks have none either, because programs with many threads call them all the time: a free SRW lock is taken with one
+  atomic operation, and only a thread that must wait, or a release that somebody waits for, goes into the kernel. Code without a gate
+  must not use `cur` before `bkl_enter()`.
 - **Every call from the kernel into a program must be written `PROG(function, call)`** (`PROGV` if it returns nothing): it lets go of the
   lock meanwhile. A forgotten one is logged as `[smp!]`. `CALLER()` is the program's return address, looking through the gate.
 - `cores.cfg` with the word `gates` uses one core with the lock and the gates, to test them alone. Without the file there are none, and

@@ -122,7 +122,10 @@ static int ungated(const char *name){
     "wcslen","wcscmp","wcsncmp","wcscpy","wcsncpy","wcschr","wcsrchr","wcsstr","wmemcpy","wmemmove","wmemset","wmemcmp","wmemchr",
     "InterlockedIncrement","InterlockedDecrement","InterlockedExchange","InterlockedExchangeAdd","InterlockedCompareExchange","InterlockedCompareExchange64",
     "InterlockedExchange64","InterlockedExchangeAdd64","InterlockedIncrement64","InterlockedDecrement64","InterlockedOr","InterlockedAnd",
-    "InterlockedExchangePointer","InterlockedCompareExchangePointer"};
+    "InterlockedExchangePointer","InterlockedCompareExchangePointer",
+    "QueryPerformanceCounter","GetTickCount","GetTickCount64","SwitchToThread","AcquireSRWLockExclusive","AcquireSRWLockShared","ReleaseSRWLockExclusive",
+    "ReleaseSRWLockShared","TryAcquireSRWLockExclusive","TryAcquireSRWLockShared","RtlAcquireSRWLockExclusive","RtlAcquireSRWLockShared",
+    "RtlReleaseSRWLockExclusive","RtlReleaseSRWLockShared","RtlTryAcquireSRWLockExclusive","RtlTryAcquireSRWLockShared"};    /* (these take it when they must: thread.c) */
   for(unsigned i=0;i<sizeof no/sizeof *no;i++) if(!strcmp(name,no[i])) return 1;
   return 0;
 }

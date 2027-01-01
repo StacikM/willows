@@ -41,7 +41,26 @@ static volatile long atomic, bad; static long plain; static U64 cs[8];
 static DWORD WINAPI count(void *a){ (void)a;
   for(int i = 0; i < 20000; i++){ __sync_fetch_and_add(&atomic, 1); API(kernel32, EnterCriticalSection)(cs); plain++; API(kernel32, LeaveCriticalSection)(cs); } return 0; }
 
-static DWORD WINAPI memory(void *a){                                   /* every thread its own memory, all of them at the same time */
+/* slim locks: one writer at a time, no reader meanwhile; and two threads that hand a number back and forth through a condition variable */
+IMP(kernel32, void, AcquireSRWLockExclusive, (void*))
+IMP(kernel32, void, ReleaseSRWLockExclusive, (void*))
+IMP(kernel32, void, AcquireSRWLockShared, (void*))
+IMP(kernel32, void, ReleaseSRWLockShared, (void*))
+IMP(kernel32, unsigned char, TryAcquireSRWLockExclusive, (void*))
+IMP(kernel32, BOOL, SleepConditionVariableSRW, (void*, void*, DWORD, DWORD))
+IMP(kernel32, void, WakeAllConditionVariable, (void*))
+IMP(kernel32, BOOL, SwitchToThread, (void))
+static void *srw, *cv; static volatile long pair_a, pair_b, hand;
+static DWORD WINAPI slim(void *a){
+  for(int i = 0; i < 20000; i++){
+    if((i + (int)(U64)a) % 4 == 0){ API(kernel32, AcquireSRWLockShared)(&srw); if(pair_a != pair_b) __sync_fetch_and_add(&bad, 1); API(kernel32, ReleaseSRWLockShared)(&srw); }
+    else { if(i % 8 || !API(kernel32, TryAcquireSRWLockExclusive)(&srw)) API(kernel32, AcquireSRWLockExclusive)(&srw); pair_a++; if(i % 64 == 1) API(kernel32, SwitchToThread)(); pair_b++; API(kernel32, ReleaseSRWLockExclusive)(&srw); } }
+  return 0; }
+static DWORD WINAPI pingpong(void *a){ long me = (long)(U64)a;
+  for(int i = 0; i < 2000; i++){ API(kernel32, AcquireSRWLockExclusive)(&srw); while(hand % 2 != me) if(!API(kernel32, SleepConditionVariableSRW)(&cv, &srw, 5000, 0)){ __sync_fetch_and_add(&bad, 1); break; }
+    hand++; API(kernel32, ReleaseSRWLockExclusive)(&srw); API(kernel32, WakeAllConditionVariable)(&cv); } return 0; }
+
+static DWORD WINAPI memory(void *a){                                  /* every thread its own memory, all of them at the same time */
   U64 me = (U64)a + 1;
   for(int r = 0; r < 300; r++){
     int n = 1 + (r * 7 + (int)me) % 40; U64 *p = API(kernel32, VirtualAlloc)(0, (U64)n * 4096, 0x3000, 4), *q = API(kernel32, HeapAlloc)(API(kernel32, GetProcessHeap)(), 0, 100 + r);
@@ -126,7 +145,9 @@ int main(int argc, char **argv){
   check("threads that compute run on all cores", cores >= n && (n < 2 || (gain >= n * 3 && gain >= 12)));
   API(kernel32, InitializeCriticalSection)(cs); int ok = run(count, many);
   check("atomic operations and a critical section count right", ok && atomic == many * 20000 && plain == many * 20000);
-  ok = run(memory, many); check("memory of its own for every thread", ok && !bad);
+  int t0 = now_ms(); ok = run(slim, many); int t1 = now_ms(); check("slim locks: one writer or many readers", ok && !bad && !srw && pair_a == many * 15000 && pair_b == pair_a);
+  ok = run(pingpong, 2); int t2 = now_ms(); check("two threads taking turns with a condition variable", ok && !bad && hand == 4000 && !srw); printf("  (slim locks %d ms, taking turns %d ms)\n", t1 - t0, t2 - t1);
+  bad = 0; ok = run(memory, many); check("memory of its own for every thread", ok && !bad);
   bad = 0; ok = remap(n > 1 ? n - 1 : 1); check("an address with a new page behind it, seen by every core", ok && !bad);
   atomic = 0; ok = 1; for(int r = 0; r < 20; r++) ok &= run(shortlived, 16); check("320 short threads whose stacks grow", ok && atomic == 320);
   check("a suspended thread stands still, a resumed one goes on", suspend());

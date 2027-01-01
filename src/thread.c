@@ -206,7 +206,11 @@ static DWORD WINAPI_ t_SignalObjectAndWait(HANDLE s, HANDLE w, DWORD ms, BOOL al
 }
 static void WINAPI_ t_Sleep(DWORD ms){ if(!ms){ schedule(); return; } WAITING("Sleep",ms); u32 t0=ticks; do idle_wait(); while(!expired(t0,ms)); DONE_WAITING(); }
 static DWORD WINAPI_ t_SleepEx(DWORD ms, BOOL al){ u32 t0=ticks; if(al && run_apcs()) return WAIT_IO_COMPLETION; if(!ms){ schedule(); return 0; } do { idle_wait(); if(al && run_apcs()) return WAIT_IO_COMPLETION; } while(!expired(t0,ms)); return 0; }
-static BOOL WINAPI_ t_SwitchToThread(void){ schedule(); return 1; }
+/* No gate (ungated() in smp.c): threads that wait for work by calling this in a loop kept the kernel's lock busy for everybody. When nobody
+   wants a core it says so, as on Windows; once in a millisecond every core does it properly, as schedule() also looks who may go on. */
+static BOOL WINAPI_ t_SwitchToThread(void){
+  static u32 last[MAXCPU]; if(smp_on && ncpu>1 && !bkl_mine()){ int me=cpu_no(); if(last[me]==ticks && !sched_work()) return 0; last[me]=ticks; }
+  int in=bkl_enter(); schedule(); bkl_leave(in); return 1; }
 /* native timeouts: NULL = forever, negative = relative in 100 ns units, positive = absolute (treated as "now") */
 static DWORD nt_ms(const i64 *t){ if(!t) return 0xFFFFFFFF; if(*t>=0) return 0; u64 ms=(u64)(-*t)/10000; return ms>=0xFFFFFFFEull? 0xFFFFFFFE : (DWORD)ms; }
 static u32 nt_status(DWORD r){ return r==WAIT_TIMEOUT? 0x102 : r==WAIT_IO_COMPLETION? 0xC0 : r==0xFFFFFFFF? 0xC0000008 : r; }
@@ -372,14 +376,36 @@ static u32 WINAPI_ t_RtlInitializeCriticalSectionAndSpinCount(struct cs *c, DWOR
 static u32 WINAPI_ t_RtlInitializeCriticalSectionEx(struct cs *c, DWORD s, DWORD f){ t_InitializeCriticalSectionEx(c,s,f); return 0; }
 static u32 WINAPI_ t_RtlDeleteCriticalSection(struct cs *c){ (void)c; return 0; }
 
-/* ================= SRW locks: one word, 1 = held exclusively, 2*n = n shared holders ================= */
+/* ================= SRW locks: one word, 1 = held exclusively, 2*n = n shared holders; SRW_W: somebody waits =================
+   These have no gate (ungated() in smp.c): they run without the kernel's lock, on several cores at once, so every change is one atomic
+   operation and cur may only be used after bkl_enter(). Taking a free lock through the gate made the other cores queue (SwiftShader: a
+   third of 8 cores' time). SRW_W makes the release go into the kernel to wake the threads that wait; it goes away with the last holder, and
+   those who still do not get the lock put it back. */
+#define SRW_W (1ull<<63)
 static void WINAPI_ t_InitializeSRWLock(volatile u64 *l){ *l=0; }
-static void WINAPI_ t_AcquireSRWLockExclusive(volatile u64 *l){ if(*l){ WAITING("AcquireSRWLockExclusive",l); while(*l) idle_wait(); DONE_WAITING(); } *l=1; }
-static void WINAPI_ t_ReleaseSRWLockExclusive(volatile u64 *l){ *l=0; }
-static void WINAPI_ t_AcquireSRWLockShared(volatile u64 *l){ if(*l&1){ WAITING("AcquireSRWLockShared",l); while(*l&1) idle_wait(); DONE_WAITING(); } *l+=2; }
-static void WINAPI_ t_ReleaseSRWLockShared(volatile u64 *l){ if(*l>=2) *l-=2; }
-static u8 WINAPI_ t_TryAcquireSRWLockExclusive(volatile u64 *l){ if(*l) return 0; *l=1; return 1; }
-static u8 WINAPI_ t_TryAcquireSRWLockShared(volatile u64 *l){ if(*l&1) return 0; *l+=2; return 1; }
+static int srw_try(volatile u64 *l, int shared){
+  for(u64 v=__atomic_load_n(l,__ATOMIC_RELAXED);;) {
+    if(shared? v&1 : v&~SRW_W) return 0;
+    if(__atomic_compare_exchange_n(l,&v,shared? v+2 : v|1,0,__ATOMIC_SEQ_CST,__ATOMIC_RELAXED)) return 1; }
+}
+static inline __attribute__((always_inline)) void srw_take(volatile u64 *l, int shared, const char *what){       /* (inline: for CALLER) */
+  if(srw_try(l,shared)) return;
+  if(ncpu>1 && !bkl_mine()) for(int i=0;i<200;i++){ __asm__ volatile("pause"); if(srw_try(l,shared)) return; }     /* the holder is probably running on another core, and nearly done */
+  int in=bkl_enter(); WAITING(what,l);
+  for(;;){ __atomic_fetch_or(l,SRW_W,__ATOMIC_SEQ_CST); if(srw_try(l,shared)) break; idle_wait(); }
+  DONE_WAITING(); bkl_leave(in);
+}
+static void srw_wake(void){ int in=bkl_enter(); SCHED_WAKE(); bkl_leave(in); }
+static void WINAPI_ t_AcquireSRWLockExclusive(volatile u64 *l){ srw_take(l,0,"AcquireSRWLockExclusive"); }
+static void WINAPI_ t_AcquireSRWLockShared(volatile u64 *l){ srw_take(l,1,"AcquireSRWLockShared"); }
+static void WINAPI_ t_ReleaseSRWLockExclusive(volatile u64 *l){ if(__atomic_exchange_n(l,0,__ATOMIC_SEQ_CST)&SRW_W) srw_wake(); }
+static void WINAPI_ t_ReleaseSRWLockShared(volatile u64 *l){
+  u64 v=__atomic_load_n(l,__ATOMIC_RELAXED), n;
+  do{ if((v&~SRW_W)<2) return; n=v-2; if(n==SRW_W) n=0; } while(!__atomic_compare_exchange_n(l,&v,n,0,__ATOMIC_SEQ_CST,__ATOMIC_RELAXED));
+  if(v&SRW_W && !n) srw_wake();
+}
+static u8 WINAPI_ t_TryAcquireSRWLockExclusive(volatile u64 *l){ return (u8)srw_try(l,0); }
+static u8 WINAPI_ t_TryAcquireSRWLockShared(volatile u64 *l){ return (u8)srw_try(l,1); }
 
 /* ================= condition variables: the word counts wake-ups; a sleeper waits until it changes ================= */
 static void WINAPI_ t_InitializeConditionVariable(volatile u64 *c){ *c=0; }
