@@ -155,7 +155,8 @@ static int WINAPI p_WillowsInstallStep(char *text, int max){
     default: return -1;
   }
 }
+static u32 WINAPI p_WillowsDiskTrouble(void){ return (u32)disk_unusable; }      /* why a drive may be missing from the list (ahci.c) */
 static int WINAPI p_WillowsInstallError(char *buf, int n){ if(!buf || n<=0) return 0; ksnprintf(buf,(u32)n,"%s",why); return (int)strlen(buf); }
-const struct export install_exports[]={ {"kernel32","WillowsDisks",(void*)p_WillowsDisks}, {"kernel32","WillowsInstallStart",(void*)p_WillowsInstallStart},
+const struct export install_exports[]={ {"kernel32","WillowsDisks",(void*)p_WillowsDisks}, {"kernel32","WillowsDiskTrouble",(void*)p_WillowsDiskTrouble}, {"kernel32","WillowsInstallStart",(void*)p_WillowsInstallStart},
   {"kernel32","WillowsInstallStep",(void*)p_WillowsInstallStep}, {"kernel32","WillowsInstallError",(void*)p_WillowsInstallError} };
 const unsigned install_nexports=sizeof install_exports/sizeof *install_exports;

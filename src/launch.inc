@@ -67,8 +67,25 @@ static int pin_set(const struct link *l, int on){
 }
 int wm_pin(const char *path, int on){ static struct link l; links_refresh(); int r= link_of(path,&l) && pin_set(&l,on); dirty=1; return r; }
 
+/* "Add to the desktop": a shortcut in the Desktop folder. One that is there already is left alone; another thing with the same name gets a number */
+static void desk_add(const struct link *l){
+  char p[FS_PATH+4], t[120]; static struct link old; make_dirs("C:\\Desktop");
+  for(int k=1;k<100;k++){
+    if(k==1) ksnprintf(p,sizeof p,"C:\\Desktop\\%s.lnk",l->name); else ksnprintf(p,sizeof p,"C:\\Desktop\\%s (%d).lnk",l->name,k);
+    if(fs_find(p)){ if(shell_link(p,&old) && !stricmp(old.target,l->target) && !strcmp(old.args,l->args)){ ksnprintf(t,sizeof t,"%s is already on the desktop",l->name); tray_note(t); return; } continue; }
+    ksnprintf(t,sizeof t,shell_link_write(p,l)? "%s is on the desktop now" : "%s could not be added to the desktop",l->name); tray_note(t); return; }
+}
+int wm_to_desktop(const char *path){                                  /* a program, a shortcut, or any other file or folder */
+  static struct link l; int n=(int)strlen(path);
+  if(!shell_is_link(path) && !(n>4 && !stricmp(path+n-4,".exe"))){
+    char c[FS_PATH]; fs_canon(path,c,sizeof c); struct ramfile *f=fs_find(path); if(!c[0] || (!f && !fs_isdir(path))) return 0;
+    memset(&l,0,sizeof l); fs_winpath(c,l.target,sizeof l.target); cpy(l.icon,l.target,sizeof l.icon); const char *lf=c; for(const char *q=c;*q;q++) if(*q=='/' || *q=='\\') lf=q+1; cpy(l.name,lf,sizeof l.name); }
+  else if(!link_of(path,&l)) return 0;
+  desk_add(&l); dirty=1; return 1;
+}
+
 /* the menu of a right click on the dock or in the Start menu */
-enum { DM_OPEN=1, DM_PIN, DM_UNPIN, DM_CLOSE, DM_REMOVE };
+enum { DM_OPEN=1, DM_PIN, DM_UNPIN, DM_CLOSE, DM_REMOVE, DM_DESK };
 static struct link dm; static u64 dm_win; static int dm_idx;
 static void start_action(int code);
 static void close_window(u64 h){ struct wnd *w=get(h); if(!w) return; if(w->kind==K_CONSOLE) destroy(h); else if(w->kind==K_SURFACE) proc_kill(w->owner); else post(h,WM_CLOSE,0,0); }
@@ -76,12 +93,13 @@ static void dm_do(int act){
   dirty=1;
   if(act==DM_OPEN){ if(dm_idx>=0){ start_open=demo_open=0; start_action(dm_idx); } else link_open(&dm); }
   else if(act==DM_PIN || act==DM_UNPIN){ if(!pin_set(&dm,act==DM_PIN)) tray_note("The dock has no room for more"); }
+  else if(act==DM_DESK){ desk_add(&dm); start_open=demo_open=0; }              /* (the Start menu goes away, to show it) */
   else if(act==DM_CLOSE) close_window(dm_win); else if(act==DM_REMOVE && dm.file[0]) fs_remove(dm.file);
 }
 static void dm_show(int mx, int my, const char *open, int can_pin){
-  const char *lab[6]; int act[6], n=0;
+  const char *lab[7]; int act[7], n=0;
   if(open){ lab[n]=open; act[n++]=DM_OPEN; }
-  if(can_pin){ int p=pin_of(&dm)>=0; lab[n]= p? "Unpin from the dock" : "Pin to the dock"; act[n++]= p? DM_UNPIN : DM_PIN; }
+  if(can_pin){ lab[n]="Add to the desktop"; act[n++]=DM_DESK; int p=pin_of(&dm)>=0; lab[n]= p? "Unpin from the dock" : "Pin to the dock"; act[n++]= p? DM_UNPIN : DM_PIN; }
   if(dm_idx>=0 && dm.file[0]){ lab[n]="Remove from this menu"; act[n++]=DM_REMOVE; }
   if(dm_win){ if(n){ lab[n]=0; act[n++]=0; } lab[n]="Close window"; act[n++]=DM_CLOSE; }
   if(n) desktop_menu(mx,my,lab,act,n,dm_do);

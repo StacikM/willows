@@ -18,10 +18,13 @@ echo "set timeout_style=hidden"; echo "set timeout=2"; echo "set default=0"; ech
 # ($cmdpath is like "(hd1,msdos2)/EFI/BOOT") when it has Willows, so that a second Willows disk cannot get mixed in
 echo 'if [ "$grub_platform" = "efi" ]; then regexp --set=1:wd '"'"'^\(([^,)]+)'"'"' "$cmdpath"; if [ -n "$wd" -a -f ($wd,msdos1)/boot/willows.disk ]; then set root=($wd,msdos1); fi; fi'
 # this disk's own number (disk.cfg, written by mkdisk.sh; the installer changes it), so that the kernel knows which disk it came from
-echo 'if [ -f /boot/grub/disk.cfg ]; then source /boot/grub/disk.cfg; export wdisk; fi'
+# and the screen's size chosen in Settings: sector 2045 of the disk, "set wres=1" (src/screen.c); nothing there: the first entry
+echo 'if [ -f /boot/grub/disk.cfg ]; then source /boot/grub/disk.cfg; export wdisk'
+echo '  sd=hd0; if [ "$grub_platform" = "efi" ]; then regexp --set=1:sd '"'"'^([^,]+)'"'"' "$root"; fi; source ($sd)2045+1; if [ -n "$wres" ]; then set default="$wres"; fi; fi'
+i=0
 for v in "1280x720:kernel.elf" "1920x1080:kernel-1080p.elf" "1600x900:kernel-900p.elf" "1024x768:kernel-768.elf"; do
   res=${v%%:*}; k=${v##*:}
-  echo "menuentry \"Willows desktop ($res)\" {"; echo "    multiboot2 /boot/$k disk=\$wdisk"; printf "$MODS"; echo "}"
+  echo "menuentry \"Willows desktop ($res)\" {"; echo "    multiboot2 /boot/$k disk=\$wdisk screen=$i"; printf "$MODS"; echo "}"; i=$((i+1))
 done
 for f in user/*.exe; do [ -f "$f" ] || continue; b=$(basename $f)
   echo "menuentry \"Willows desktop + start $b\" {"; echo "    multiboot2 /boot/kernel.elf disk=\$wdisk autostart=$b"; printf "$MODS"; echo "}"

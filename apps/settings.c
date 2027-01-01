@@ -17,15 +17,15 @@ static HANDLE f_title;
 
 /* ---- the settings: key in settings.cfg, value when it is not there, range ---- */
 enum { O_ACCENT, O_GLASS, O_SHADOWS, O_ANIM, O_CLOCK, O_ADJUST, O_MSPEED, O_SWAP, O_MREV, O_PSIZE, O_TSPEED, O_TREV, O_TAP, O_KDELAY, O_KRATE, O_POWER, O_THEME, O_NOTES,
-       O_VOLUME, O_BRIGHT, O_SHARP, O_LAYOUT, O_CORES, NOPT };
+       O_VOLUME, O_BRIGHT, O_SHARP, O_LAYOUT, O_CORES, O_SCREEN, NOPT };
 static struct { const char *key; int val, min, max, step; } opt[NOPT] = {
   {"accent", 0, 0, 7, 1}, {"glass", 1, 0, 1, 1}, {"shadows", 1, 0, 1, 1}, {"animations", 1, 0, 1, 1}, {"clock", 24, 12, 24, 12}, {"clock_adjust", 0, -1440, 1440, 30},
   {"mouse_speed", 100, 30, 300, 10}, {"mouse_swap", 0, 0, 1, 1}, {"mouse_reverse", 0, 0, 1, 1}, {"pointer_size", 1, 1, 3, 1},
   {"touchpad_speed", 100, 30, 300, 10}, {"touchpad_reverse", 0, 0, 1, 1}, {"touchpad_tap", 1, 0, 1, 1}, {"key_delay", 500, 200, 1000, 50}, {"key_rate", 30, 2, 30, 1},
-  {"power_button", 0, 0, 2, 1}, {"theme", 0, 0, 100, 1}, {"program_notes", 1, 0, 1, 1}, {"volume", 100, 0, 100, 1}, {"brightness", 100, 1, 100, 1}, {"text", 1, 0, 1, 1}, {"layout", 0, 0, 1, 1}, {"cores", 0, 0, 1, 1} };
+  {"power_button", 0, 0, 2, 1}, {"theme", 0, 0, 100, 1}, {"program_notes", 1, 0, 1, 1}, {"volume", 100, 0, 100, 1}, {"brightness", 100, 1, 100, 1}, {"text", 1, 0, 1, 1}, {"layout", 0, 0, 1, 1}, {"cores", 0, 0, 1, 1}, {"screen", 0, 0, 3, 1} };
 static char q_[120];
 static const char *query(const char *k){ return API(kernel32, WillowsQuery)(k, q_, sizeof q_) ? q_ : 0; }       /* 0: this PC has no such thing */
-static int has_bright, has_pad, has_sound, cores_found, cores_used;
+static int has_bright, has_pad, has_sound, cores_found, cores_used, screen_now = -1;     /* screen_now: -1 when the size cannot be chosen */
 static void refresh(void){                                 /* what can change without us: the tray's sliders, the volume keys */
   const char *s = query("brightness"); has_bright = s != 0; if(s) opt[O_BRIGHT].val = atoi(s);
   if((s = query("volume"))) opt[O_VOLUME].val = atoi(s);
@@ -38,7 +38,8 @@ static void load_all(void){
   if(API(kernel32, WillowsGetSetting)("text", v, sizeof v)) opt[O_SHARP].val = v[0] != 's' || v[1] != 'o';
   if(API(kernel32, WillowsGetSetting)("layout", v, sizeof v)) opt[O_LAYOUT].val = (v[0] | 32) == 'a' || (v[0] | 32) == 'f';
   const char *s = query("cores"); cores_found = cores_used = 1; if(s){ cores_found = atoi(s); s = strchr(s, ' '); if(s) cores_used = atoi(s + 1); }
-  s = query("cores_next"); opt[O_CORES].val = s && (s[0] == 'a' || atoi(s) > 1);
+  s = query("screen"); if(s){ screen_now = atoi(s); s = strchr(s, ' '); opt[O_SCREEN].val = s ? atoi(s + 1) : screen_now; }
+  s = query("cores_next");opt[O_CORES].val = s && (s[0] == 'a' || atoi(s) > 1);
   refresh();
 }
 static void set_opt(int o, int v){
@@ -200,7 +201,12 @@ static void p_display(void){
   char b[80]; int r = API(kernel32, WillowsGetResolution)();
   head("Screen");
   if(has_bright) slider("Brightness", 0, O_BRIGHT, " %"); else row("Brightness", "This screen's brightness can't be set from Willows", 0);
-  snprintf(b, sizeof b, "%d x %d", r >> 16, r & 0xFFFF); { int m = row("Resolution", "Set when the PC starts; another one can be chosen in the boot menu", 130); txtc(cx + cwid - 18 - tw(f_reg, b, -1), m, 0, f_reg, b, C_TEXT); }
+  if(screen_now >= 0){
+    snprintf(b, sizeof b, "Now %d x %d", r >> 16, r & 0xFFFF);                      /* (in the order of the boot menu: tools/gencfg.sh) */
+    choice("Resolution", b, O_SCREEN, 4, N("1024 x 768", "1280 x 720", "1600 x 900", "1920 x 1080"), V(3, 0, 2, 1));
+    if(opt[O_SCREEN].val != screen_now){ int m = row("Restart to use this", "If the screen stays black then, turn the PC off and on: the old one is back", 150); button(cx + cwid - 14, m, "Restart now", H_RESTART, 1); }
+    else para("If the graphics card does not have the one you choose, the PC takes another that is close.");
+  } else { snprintf(b, sizeof b, "%d x %d", r >> 16, r & 0xFFFF); int m = row("Resolution", "Set when the PC starts; another one can be chosen in the boot menu", 130); txtc(cx + cwid - 18 - tw(f_reg, b, -1), m, 0, f_reg, b, C_TEXT); }
   head("Text");
   choice("Smoothing", "Sharp uses the red, green and blue parts of each pixel", O_SHARP, 2, N("Sharp", "Soft"), V(1, 0));
   para("If letters have coloured edges on your screen, choose Soft.");

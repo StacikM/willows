@@ -455,14 +455,14 @@ static void draw_scrollbar(void){
 }
 
 /* ---- context menu ---- */
-enum { M_OPEN = 1, M_RENAME, M_DELETE, M_NEW, M_REFRESH, M_LIST, M_GRID, M_PATH, M_UP, M_COPY, M_PASTE };
+enum { M_OPEN = 1, M_RENAME, M_DELETE, M_NEW, M_REFRESH, M_LIST, M_GRID, M_PATH, M_UP, M_COPY, M_PASTE, M_DESK };
 static int menu_open, menu_x, menu_y, menu_n; static struct { const char *l; int cmd, on; } menu_it[10];
 #define MROW 32
 static void menu_add(const char *l, int cmd, int on){ if(menu_n < 10){ menu_it[menu_n].l = l; menu_it[menu_n].cmd = cmd; menu_it[menu_n].on = on; menu_n++; } }
 static int menu_h(void){ int h = 8; for(int i = 0; i < menu_n; i++) h += menu_it[i].cmd ? MROW : 9; return h; }
 static void open_menu(int mx, int my){
   menu_n = 0; struct entry *e = cur_ent(); int can = !on_usb(); char t[400];
-  if(e){ menu_add("Open", M_OPEN, 1); menu_add("Copy", M_COPY, 1); menu_add("-", 0, 0); menu_add("Rename", M_RENAME, can); menu_add("Delete", M_DELETE, can); menu_add("-", 0, 0); menu_add("Copy path to search", M_PATH, 1); }
+  if(e){ menu_add("Open", M_OPEN, 1); menu_add("Copy", M_COPY, 1); menu_add("Add to the desktop", M_DESK, can); menu_add("-", 0, 0); menu_add("Rename", M_RENAME, can); menu_add("Delete", M_DELETE, can); menu_add("-", 0, 0); menu_add("Copy path to search", M_PATH, 1); }
   else { menu_add("New folder", M_NEW, can); menu_add("Paste", M_PASTE, can && !job.on && clip_item(t, sizeof t)); menu_add("Refresh", M_REFRESH, 1); menu_add("-", 0, 0); menu_add("View as list", M_LIST, 1); menu_add("View as grid", M_GRID, 1); menu_add("-", 0, 0); menu_add("Go up a level", M_UP, cwd[1] != 0); }
   int w = 210, h = menu_h(); menu_x = mx + w > cw - 4 ? cw - 4 - w : mx; menu_y = my + h > ch - 4 ? my - h : my; if(menu_y < 4) menu_y = 4; if(menu_x < 4) menu_x = 4;
   menu_open = 1; invalidate();
@@ -486,6 +486,7 @@ static void run_cmd(int cmd){
     case M_OPEN: open_sel(); break; case M_RENAME: start_rename(); break; case M_DELETE: delete_sel(); break;
     case M_NEW: new_folder(); break; case M_COPY: copy_sel(); break; case M_PASTE: paste(); break; case M_REFRESH: { struct entry *e = cur_ent(); char k[260] = ""; if(e) snprintf(k, sizeof k, "%s", e->name); reload(k[0] ? k : 0); } break;
     case M_LIST: view_grid = 0; clamp_scroll(); break; case M_GRID: view_grid = 1; clamp_scroll(); break; case M_UP: go_up(); break;
+    case M_DESK: { struct entry *e = cur_ent(); char p[400]; if(e){ full_path(e->name, p, sizeof p); API(shell32, ShellExecuteA)(hwnd, "willows.desktop", p, 0, 0, 1); } } break;
     case M_PATH: { struct entry *e = cur_ent(); if(e){ edit = E_PATH; char p[400]; full_path(e->name, p, sizeof p); win_path(p, ebuf, sizeof ebuf); elen = (int)strlen(ebuf); } } break;
   }
   invalidate();

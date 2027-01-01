@@ -36,7 +36,7 @@ static void look(int d, int quiet){
     for(int i=0;i<n && !first;i++){ if(p[i].start<=0xFFFFFFFFu-136 && !disk_read(d,(u32)p[i].start,136,b)) parts_name(b,sizeof b,what,sizeof what); if(what[0]) break; } }
   if(first) ksnprintf(t,sizeof t,"%s (%s) is ready: open it in Files",first->label[0]? first->label : "USB drive",first->name);
   else { ksnprintf(t,sizeof t,what[0]? "This USB drive is %s: Willows can't open that yet" : "This USB drive can't be read",what); kdbg("  [usb] %s: nothing on it that can be read (%s)\n",disk_name(d),r? "it does not answer" : what); }
-  if(!quiet) tray_note(t);
+  if(!quiet) tray_note_usb(t);
 }
 void vol_service(void){                                                    /* the main loop */
   static int started;

@@ -50,7 +50,8 @@ void tray_brightness_key(int dir){ int b=backlight_get(); if(b<0) return; backli
 static int power_mode; void power_off(void);
 int power_setting(const char *k, int v){ if(stricmp(k,"power_button")) return 0; power_mode= v==1 || v==2? v : 0; return 1; }
 #define OSD_TIME (osd_kind>=2? 5000 : 1500)
-static char osd_text[128]; void tray_note(const char *t){ cpy(osd_text,t,sizeof osd_text); osd(3); }      /* a USB drive was plugged in */
+static char osd_text[128]; void tray_note(const char *t){ cpy(osd_text,t,sizeof osd_text); osd(4); }
+void tray_note_usb(const char *t){ cpy(osd_text,t,sizeof osd_text); osd(3); }      /* a USB drive was plugged in: with a picture of one */
 void power_button(void){
   static u32 first;                                                  /* the first press (not osd_t: a volume or brightness key in between shows its own message) */
   if(power_mode==2) return;
@@ -165,7 +166,7 @@ static void tray_wheel(int at,int d){                                /* at: from
 static void tray_service(void){
   if(tray_save && !tray_drag && (u32)(ticks-tray_save_t)>1500){ tray_save=0; char v[8]; ksnprintf(v,sizeof v,"%d",audio_master); settings_set("volume",v); }     /* once things calm down: every save writes to the disk */
   settings_service();
-  if(osd_t && (u32)(ticks-osd_t)>OSD_TIME){ osd_t=0; dirty=1; }
+  if(osd_t && (i32)(ticks-osd_t)>OSD_TIME){                            /* (signed: osd_t, which is never 0, can be 1 ms ahead) */ osd_t=0; dirty=1; }
   wifi_ui_poll(); if(tray_seq!=wifi_ui.seq){ tray_seq=wifi_ui.seq; dirty=1; if(tray_sel>=wifi_ui.n) tray_sel=-1; }
   static int link=-1; int l=(net_up()? 1 : 0)|(wifi_link()? 2 : 0); if(l!=link){ link=l; dirty=1; }
   if(tray_typing()){ static u32 bl; if((ticks/500)!=bl){ bl=ticks/500; dirty=1; } }
@@ -181,8 +182,8 @@ static void draw_tray(int by,int H){                                 /* the pill
 }
 static void draw_tray_popups(void){
   if(tray_open) tray_ui(1,-1,-1);
-  if(osd_t && osd_kind>=2){ const char *s= osd_kind==2? "Press the power button again to turn off" : osd_text; const struct font *f=ui(FS_BOLD,15); int n=(int)strlen(s), w=ui_width(f,s,n)+80, h=56, x=((int)gfx_w-w)/2, y=dock_y()-h-14;
-    gfx_shadow(x,y,w,h,16,22,90,6); panel(x,y,w,h,16,190); pic_icon(x+32,y+h/2,28,osd_kind==2? 1 : 2,osd_kind==2? 0xF87171 : 0xF9FAFB); ui_text(f,x+58,y+(h-ui_lineh(f))/2,s,n,0xF9FAFB); return; }
+  if(osd_t && osd_kind>=2){ const char *s= osd_kind==2? "Press the power button again to turn off" : osd_text; const struct font *f=ui(FS_BOLD,15); int pic= osd_kind<4, n=(int)strlen(s), w=ui_width(f,s,n)+(pic? 80 : 48), h=56, x=((int)gfx_w-w)/2, y=dock_y()-h-14;
+    gfx_shadow(x,y,w,h,16,22,90,6); panel(x,y,w,h,16,190); if(pic) pic_icon(x+32,y+h/2,28,osd_kind==2? 1 : 2,osd_kind==2? 0xF87171 : 0xF9FAFB); ui_text(f,x+(pic? 58 : 24),y+(h-ui_lineh(f))/2,s,n,0xF9FAFB); return; }
   if(!osd_t || tray_open) return;
   int w=260, h=48, x=((int)gfx_w-w)/2, y=dock_y()-h-14, v= osd_kind? backlight_get() : volume_now(); char t[8]; const struct font *f=ui(FS_BOLD,13);
   gfx_shadow(x,y,w,h,16,22,90,6); panel(x,y,w,h,16,175); if(osd_kind) sun_icon(x+28,y+h/2,0xF3F4F6); else volume_icon(x+27,y+h/2,v,0xF3F4F6);

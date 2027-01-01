@@ -287,7 +287,8 @@ static BOOL WINAPI k_GetComputerNameA(char *b, DWORD *n){ const char *h="WILLOWS
 static BOOL WINAPI k_GetUserNameA(char *b, DWORD *n){ const char *h="user"; if(!b||!n||*n<5){ if(n) *n=5; return 0; } memcpy(b,h,5); *n=5; return 1; }
 static u64 WINAPI sh_ShellExecuteA(u64 hwnd, const char *verb, const char *file, const char *params, const char *dir, i32 show){
   (void)hwnd;(void)show; if(!file) return 2;
-  if(verb && (!stricmp(verb,"taskbarpin") || !stricmp(verb,"taskbarunpin"))) return wm_pin(file,!stricmp(verb,"taskbarpin"))? 33 : 5;       /* what installers used to pin themselves with */
+  if(verb && !stricmp(verb,"willows.desktop")) return wm_to_desktop(file)? 33 : 2;                         /* (ours: "Add to the desktop" in Files) */
+  if(verb && (!stricmp(verb,"taskbarpin")|| !stricmp(verb,"taskbarunpin"))) return wm_pin(file,!stricmp(verb,"taskbarpin"))? 33 : 5;       /* what installers used to pin themselves with */
   char cmd[600]; unsigned n=0; for(const char *p=file;*p&&n<290;) cmd[n++]=*p++;                    /* the command line is "file params" */
   if(params&&*params){ cmd[n++]=' '; for(const char *p=params;*p&&n<598;) cmd[n++]=*p++; } cmd[n]=0;
   if(!(params&&*params) && shell_open(file)>=0) return 33;

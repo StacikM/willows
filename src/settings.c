@@ -55,6 +55,7 @@ static int WINAPI k_WillowsSetSetting(const char *k, const char *v){
   if(!k||!v) return 0;
   if(ieq(k,"brightness")){ if(backlight_get()<0) return 0; backlight_set(num(v)); wm_dirty(); return 1; }
   if(ieq(k,"cores")){ char b[8]; int n= ieq(v,"all")? ksnprintf(b,sizeof b,"all\n") : ksnprintf(b,sizeof b,"%d\n",num(v)<1? 1 : num(v)&255); put_file("/System/cores.cfg",b,n); return 1; }
+  if(ieq(k,"screen")) return screen_choose(num(v));                        /* (on trial at the next start: screen.c saves it when it is kept) */
   if(ieq(k,"volume")) audio_muted=0;
   settings_set(k,v); return 1;
 }
@@ -67,6 +68,7 @@ static int WINAPI k_WillowsQuery(const char *k, char *out, unsigned n){
   if(ieq(k,"cores")) return ksnprintf(out,n,"%d %d",ncpu_found,ncpu);
   if(ieq(k,"cores_next")){ struct ramfile *f=fs_find("/System/cores.cfg"); if(!f || f->isdir || !fs_load(f) || !f->size) return ksnprintf(out,n,"1");
     return (f->data[0]|32)=='a'? ksnprintf(out,n,"all") : ksnprintf(out,n,"%d",num((const char*)f->data)); }
+  if(ieq(k,"screen")) return screen_query(0)<0? 0 : ksnprintf(out,n,"%d %d",screen_query(0),screen_query(1));
   if(ieq(k,"power_button")) return acpi_power_button()? ksnprintf(out,n,"yes") : 0;
   if(ieq(k,"touchpad")) return tp_name()? ksnprintf(out,n,"%s",tp_name()) : 0;
   if(ieq(k,"sound")) return hda_present()? ksnprintf(out,n,"HD Audio") : 0;

@@ -86,7 +86,7 @@ void kmain(u32 magic, u32 mbi_addr){
   if(net_init()) kprintf("Network: %s found, requesting an address (DHCP)\n",nic_name()); else kputs("Network: no supported network card (Intel e1000 or Realtek RTL8168)\n");
 
   procs[0].used=1; procs[0].pid=0; memcpy(procs[0].name,"System",7);
-  if(gfx_ok){ wm_desktop_start(); splash_on=0; gfx_cursor_show(1); if(mouse) gfx_cursor_enable(mouse_x,mouse_y); kdbg("  [boot] desktop after %u ms\n",ticks); }
+  if(gfx_ok){ wm_desktop_start(); splash_on=0; gfx_cursor_show(1); if(mouse) gfx_cursor_enable(mouse_x,mouse_y); kdbg("  [boot] desktop after %u ms\n",ticks); screen_start(cmd); }
 
   /* programs named in autostart=... start immediately; without a window system, run them one after another */
   int seq=!gfx_ok, next=0;

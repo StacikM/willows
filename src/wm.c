@@ -990,7 +990,7 @@ static void draw_start_menu(void){
   int x0=menu_x(), y0=menu_y(), mh=start_h(), th=sm_th(), n=sm_count();
   gfx_shadow(x0,y0,MW,mh,20,30,120,10); panel(x0,y0,MW,mh,20,175);
   const struct font *hf=ui(FS_BOLD,17), *sf=ui(FS_REGULAR,12), *nf=ui(FS_REGULAR,13);
-  const char *title= demo_open? "Demos & tests" : "Programs", *sub= demo_open? "Small programs that show and test what Willows can do" : "Everything installed on this computer";
+  const char *title= demo_open? "Demos & tests" : "Programs", *sub= demo_open? "Small programs that show and test what Willows can do" : "Right-click a program to add it to the desktop or the dock";
   ui_text(hf,x0+SM_PAD+8,y0+SM_PAD+2,title,strlen(title),0xF9FAFB); ui_text(sf,x0+SM_PAD+8,y0+SM_PAD+4+ui_lineh(hf),sub,strlen(sub),0x94A3B8);
   int gy=y0+SM_PAD+SM_HEAD, is= th>=84? 40 : th>=72? 34 : 28;
   if(!n) ui_text(nf,x0+SM_PAD+8,gy+8,"(no programs)",13,0x94A3B8);
@@ -1262,6 +1262,7 @@ void wm_console_dirty(void){
   dirty=1;
 }
 int wm_desktop_on(void){ return wm_on; }
+void wm_start_menu(void){ start_open=1; start_t0=ticks; demo_open=0; start_hover=-1; dirty=1; }
 void wm_desktop_start(void){ wm_on=1; kb_desktop=1; console_desktop(1); dirty=1; }
 
 /* ---- input -> messages ---- */

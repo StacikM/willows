@@ -321,7 +321,12 @@ else fail "making the Settings test disk" "see $OUT/mktest.log"; fi
 # a program's message, tray icon and its menu, clicked; then pinning it with a right click on its dock tile (Notes, Terminal, Shell test)
 shellvm=; if [ -f apps/shelltest.exe ] && mk "shelltest gui"; then shellvm=shell
   loadvm shell "" 'until:shelltest gui:60' wait0.5 at1100,600 wait0.5 mb1 wait0.2 mb0 wait0.8 at1068,685 mb1 wait0.2 mb0 wait0.8 mb2 wait0.2 mb0 wait0.8 at1000,550 mb1 wait0.2 mb0 wait0.8 \
-    at720,684 mb2 wait0.3 mb0 wait1 shot2 at760,585 mb1 wait0.3 mb0 wait1 shot1 ctrl-shift-t wait2 typeshutdown ret off:30; fi
+    at720,684 mb2 wait0.3 mb0 wait1 shot2 at760,585 mb1 wait0.3 mb0 wait1 at720,684 mb2 wait0.3 mb0 wait1 at760,553 mb1 wait0.3 mb0 wait1 shot1 ctrl-shift-t wait2 typeshutdown ret off:30; fi
+# the screen's size, chosen in Settings (screen.c): on a BIOS PC it is kept and must still be there after another restart; on a UEFI PC nobody
+# answers, so the old one must be back
+screenvms=
+if mk "settings display"; then screenvms=screen; loadvm screen "" 'until:settings display:60' wait3 at891,292 mb1 wait0.2 mb0 wait0.8 by35,62 mb1 wait0.2 mb0 'until:started with size 1:60' wait4 ret wait2 mon:system_reset 'until:(?s)started with size 1.*started with size 1:60' wait2 shot1; fi
+if [ -n "$ovmf" ] && mk "settings display"; then screenvms="$screenvms screenefi"; loadvm screenefi modern 'until:settings display:60' wait4 at788,292 mb1 wait0.2 mb0 wait0.8 by106,62 mb1 wait0.2 mb0 'until:started with size 2:60' wait4 mon:system_reset 'until:(?s)started with size 2.*started with size 0:60' wait1; fi
 # Windows' encryption (Schannel, crypt32) and what git's helpers need, against github.com and a server of our own on this PC
 tlsvm=; if [ -f apps/tlstest.exe ] && command -v openssl >/dev/null && mk "sleep 4" "tlstest local > /Documents/tls.txt" "shutdown"; then tlsvm=tls
   python3 tools/dev/tls_server.py 200 >"$OUT/tls_server.txt" 2>&1 & tlsserver=$!; loadvm tls "" off:90; fi
@@ -344,7 +349,7 @@ for v in $corevms; do case $v in cores4) pc= ;; *) pc=modern ;; esac
 GATES=build/dev/testdata-gates; rm -rf "$GATES"; mkdir -p "$GATES/System"; echo gates >"$GATES/System/cores.cfg"; rm -f build/dev/test.img
 if TESTDATA=$GATES tools/dev/mktest.sh "sleep 2" "apitest > /Documents/g1.txt" "apitest2 > /Documents/g2.txt" "apitest3 > /Documents/g3.txt" "cxxtest > /Documents/g4.txt" "shelltest > /Documents/g5.txt" "wowtest > /Documents/g6.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1
 then loadvm gates "" off:120; else fail "making the disk for the gates" "see $OUT/mktest.log"; fi
-for v in load save msgbox look gates $shellvm $tlsvm $oldvms $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+for v in load save msgbox look gates $shellvm $screenvms $tlsvm $oldvms $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
 for v in $oldvms; do s="$OUT/serial-$v.txt" c="$OUT/disk-$v/Documents"; ok=1
   case $v in old) what="USB 2 and older controllers: start from a stick, save on it, swap keyboards"
       grep -q 'ALL TESTS PASSED' "$c/fstest.txt" 2>/dev/null && grep -q 'ALL TESTS PASSED' "$c/t3.txt" 2>/dev/null && grep -q 'typed on old usb' "$c/u1.txt" 2>/dev/null && grep -q 'high speed' "$c/u2.txt" 2>/dev/null && grep -q 'back again' "$c/u3.txt" 2>/dev/null || ok=0 ;;
@@ -370,8 +375,11 @@ s="$OUT/serial-gates.txt" c="$OUT/disk-gates/Documents"
 if grep -q 'gates on' "$s" && [ "$(cat "$c"/g[1-6].txt 2>/dev/null | grep -c 'ALL TESTS PASSED')" = $((5+wow)) ] && grep -q '^load:' "$c/load.txt" && [ "$(cat "$OUT/off-gates")" = 0 ] && ! grep -q '\*\*\* PANIC\|\[smp!\]' "$s"
 then pass "the kernel's lock and gates: all API suites"; else fail "the kernel's lock and gates" "see $s and $c/g*.txt"; fi
 if [ -n "$shellvm" ]; then cp build/dev/vm-shell/1.png "$OUT/shell.png" 2>/dev/null; c="$OUT/disk-shell"; pins="$c/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar"
-  if [ "$(tr -d '\r' <"$c/Documents/shelltest.txt" 2>/dev/null | tr '\n' ,)" = "tray: added,message: clicked,tray: clicked,menu: 11," ] && [ "$(cat "$OUT/off-shell")" = 0 ] && [ -s "$pins/Notes.lnk" ] && [ "$(ls "$pins" | wc -l)" = 2 ] && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-shell.txt"
-  then pass "a program's tray icon, its message and menu, and pinning to the dock, with the mouse ($OUT/shell.png)"; else fail "tray icon and pinning with the mouse" "see $c/Documents/shelltest.txt, $OUT/shell.png and $OUT/serial-shell.txt"; fi; fi
+  if [ "$(tr -d '\r' <"$c/Documents/shelltest.txt" 2>/dev/null | tr '\n' ,)" = "tray: added,message: clicked,tray: clicked,menu: 11," ] && [ "$(cat "$OUT/off-shell")" = 0 ] && [ -s "$pins/Notes.lnk" ] && [ "$(ls "$pins" | wc -l)" = 2 ] && [ -s "$c/Desktop/Terminal.lnk" ] && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-shell.txt"
+  then pass "a program's tray icon, its message and menu, pinning to the dock and adding to the desktop, with the mouse ($OUT/shell.png)"; else fail "tray icon and pinning with the mouse" "see $c/Documents/shelltest.txt, $OUT/shell.png and $OUT/serial-shell.txt"; fi; fi
+sizes(){ sed -n 's/.*\[screen\] started with size \([0-9]\) (\([0-9]*\) x.*/\1:\2/p' "$OUT/serial-$1.txt" | tr '\n' ' '; }
+for v in $screenvms; do [ $v = screen ] && want="0:1280 1:1920 1:1920 " || want="0:1280 2:1600 0:1280 "
+  if [ "$(sizes $v)" = "$want" ]; then pass "the screen's size chosen in Settings ($v: $want)"; else fail "the screen's size chosen in Settings ($v)" "got $(sizes $v), see $OUT/serial-$v.txt"; fi; done
 pixel(){ ffmpeg -v error -i "$1" -vf "crop=1:1:$2:$3" -f rawvideo -pix_fmt rgb24 - 2>/dev/null | od -An -tu1; }            # pixel PICTURE X Y: "r g b"
 near(){ [ $# = 6 ] && [ $(( ($1-$4)*($1-$4) + ($2-$5)*($2-$5) + ($3-$6)*($3-$6) )) -le 300 ]; }
 c="$OUT/disk-look/System/settings.cfg"

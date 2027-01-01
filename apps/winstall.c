@@ -17,6 +17,7 @@ IMP(kernel32, int, WillowsDisks, (struct disk*, int))
 IMP(kernel32, int, WillowsInstallStart, (int, int, unsigned long long, int, int, const char*))
 IMP(kernel32, int, WillowsInstallStep, (char*, int))
 IMP(kernel32, int, WillowsInstallError, (char*, int))
+IMP(kernel32, unsigned, WillowsDiskTrouble, (void))
 
 enum { CHOOSE, CONFIRM, WORK, FINISHED, FAILED };
 static struct disk D[16]; static int nd, count, page, hover = -1;
@@ -67,6 +68,14 @@ static int can_update(int i, char *say, size_t n){                        /* the
 static int can_erase(int i){ int b = boot(); return b >= 0 && b != i && !(D[i].flags & (F_USB | F_SMALL)); }
 static void look(void){ nd = API(kernel32, WillowsDisks)(D, 16); count = API(kernel32, WillowsDisks)(0, 0); }
 
+static const char *no_drive(void){                                        /* no drive: what to do about it */
+  unsigned t = API(kernel32, WillowsDiskTrouble)();
+  if(t & 3) return t & 2 ?
+    "Willows cannot see the drive inside this PC, because its drive controller is in RAID mode.\nOpen the PC's BIOS settings (often F2 or Del right after turning it on), look for the SATA or drive settings, choose AHCI instead of RAID, save, and come back here. (A Windows that is on the drive may not start any more after that, until it is changed back.)" :
+    "Willows cannot see the drive inside this PC, because its drive controller is in the old IDE mode.\nOpen the PC's BIOS settings (often F2 or Del right after turning it on), look for the SATA or drive settings, choose AHCI instead of IDE, save, and come back here. (A Windows that is on the drive may not start any more after that, until it is changed back.)";
+  if(t & 4) return "The drive inside this PC is an NVMe one, which Willows cannot use yet.";
+  return "No drive inside this PC that Willows can use. It knows SATA and old IDE drives; NVMe drives not yet.";
+}
 static void paint_choose(HANDLE dc){
   int y = 74, shown = 0;
   y = lines(dc, f_ui, 28, y, cw - 56, "Put Willows on a drive inside this PC, so that it starts without the stick, or update the Willows that is already there.", 0x6B7280, 3) + 10;
@@ -86,7 +95,7 @@ static void paint_choose(HANDLE dc){
     }
     y += 140;
   }
-  if(!shown) lines(dc, f_ui, 28, y, cw - 56, "No drive inside this PC that Willows can use. It knows SATA and old IDE drives; NVMe drives not yet.", 0x1F2937, 3);
+  if(!shown) lines(dc, f_ui, 28, y, cw - 56, no_drive(), 0x1F2937, 9);
 }
 static void paint_confirm(HANDLE dc){
   struct disk *t = &D[to]; char b[420], sz[32]; size_text(sz, sizeof sz, t->sectors); int y = 78;

@@ -167,6 +167,7 @@ static void port_init(volatile u32 *r, int num){
   kprintf("SATA: %s, %u GB %s\n",p->name,(u32)(p->sectors/1953125),p->ssd? "SSD" : "hard disk");
   np++;
 }
+int disk_unusable;                                                         /* why a drive may be missing, for the installer: 1 a controller in IDE mode, 2 in RAID mode, 4 NVMe */
 void ahci_init(void){
   for(int b=0;b<256;b++) for(int d=0;d<32;d++){
     if((pci_rd((u8)b,(u8)d,0,0)&0xFFFF)==0xFFFF) continue;
@@ -174,8 +175,9 @@ void ahci_init(void){
     for(int f=0;f<nf;f++){
       u32 id=pci_rd((u8)b,(u8)d,(u8)f,0); if((id&0xFFFF)==0xFFFF) continue;
       u32 cl=pci_rd((u8)b,(u8)d,(u8)f,8)>>8;
-      if(cl>>8==0x0108) kprintf("Disk: this PC has an NVMe drive, which Willows cannot use yet\n");
-      if(cl>>8==0x0104) kprintf("Disk: the drive controller is in RAID mode, which Willows cannot use (AHCI in the BIOS settings works)\n");
+      if(cl>>8==0x0101){ disk_unusable|=1; kdbg("  [disk] %02x:%02x.%d: a drive controller in IDE mode; only the first drive of its first channel can be used (ata.c)\n",b,d,f); }
+      if(cl>>8==0x0108){ disk_unusable|=4; kprintf("Disk: this PC has an NVMe drive, which Willows cannot use yet\n"); }
+      if(cl>>8==0x0104){ disk_unusable|=2; kprintf("Disk: the drive controller is in RAID mode, which Willows cannot use (AHCI in the BIOS settings works)\n"); }
       if(cl!=0x010601) continue;                                           /* mass storage, SATA, AHCI */
       u64 bar=pci_rd((u8)b,(u8)d,(u8)f,0x24)&~0xFull; if(!bar) continue;
       pci_wr((u8)b,(u8)d,(u8)f,4,(pci_rd((u8)b,(u8)d,(u8)f,4)&0xFFFF)|6u|(1u<<10));                  /* memory, bus master; no legacy interrupt */

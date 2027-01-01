@@ -263,7 +263,7 @@ int vol_list(u32 id, const struct vnode *dir, void *ctx, void (*each)(void *ctx,
 /* fat.rs: FAT12/16/32 and exFAT. fat_open: 0 if there is none; fat_list: 1 ok, 0 not read to the end; fat_read: 0 ok, -1 */
 void *fat_open(int disk, u64 base, u64 total, struct vnode *root); void fat_close(void *v); void fat_label(void *v, char *out, u64 max); int fat_read(void *v, const struct vnode *f, u64 pos, void *buf, u64 n);
 int fat_list(void *v, const struct vnode *dir, void *ctx, void (*each)(void *ctx, const char *name, int dir, u64 size, u64 filetime, const struct vnode *node));
-void tray_note(const char *text);                                         /* a short message above the dock */
+void tray_note_usb(const char *text); void tray_note(const char *text);                                        /* a short message above the dock */
 u32 *png_file(const char *path, int *w, int *h); u32 *png_mem(const u8 *p, u32 n, int *w, int *h);       /* png.c: icons */
 /* shell.rs: shortcuts (.lnk) and the icons in programs and .ico files. struct lnk is a shortcut as it is in the file (keep it like Lnk there).
    lnk_read: 1 ok; lnk_write: the size, 0 does not fit; icon_in_file: a picture inside data (index as ExtractIcon counts, want: its size
@@ -281,7 +281,8 @@ int shell_run(const char *target, const char *args, const char *dir); const void
 #define DIR_PINS "C:\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"
 /* wm.c for shellapi.cpp (ITaskbarList) and the shell: 0 when hwnd is not a window */
 int wm_tab(u64 hwnd, int show); int wm_progress(u64 hwnd, int state, u64 done, u64 total); int wm_overlay(u64 hwnd, u64 icon); int wm_activate(u64 hwnd);
-int wm_pin(const char *path, int on);                                     /* a program or shortcut stays in the dock (on=0: no longer) */
+int wm_to_desktop(const char *path); void wm_start_menu(void);             /* a shortcut to it on the desktop, and a message that says so; opens the Start menu */
+int wm_pin(const char *path, int on);                                    /* a program or shortcut stays in the dock (on=0: no longer) */
 /* data is 0 while the contents are only on the disk (sector "disk", fs.c): never use it without fs_load, or fs_data for a pointer that is kept */
 int fs_load(struct ramfile *f); u8 *fs_data(struct ramfile *f); void fs_prepare(struct ramfile *f, int whole); void fs_hprepare(u64 h, int whole); const void *fs_owner(const void *data); void fs_proc_exit(int pid);   /* part, pshift, parts: which pieces of the copy on the disk are out of date (fs.c) */   /* mtime: FILETIME of the last change (0 = unchanged since boot) */
 u64 fs_mtime(const struct ramfile *f);           /* the time programs see as the file's creation/access/write time */   /* heapd: data came from heap_alloc (can be freed/replaced) */   /* name = full path below C:\ */
@@ -296,11 +297,14 @@ int fs_count(void); struct ramfile *fs_get(int i); struct ramfile *fs_find(const
 #define DATA_SECTORS 2097152
 int ata_init(void); u32 ata_sectors(void); int ata_read(u32 lba,u32 n,void *buf); int ata_write(u32 lba,u32 n,const void *buf);
 /* ahci.c: SATA drives */
-void ahci_init(void); void ahci_pump(void); void ahci_drain(void); void ahci_off(void); int ahci_disks(void); int ahci_ok(int i); u64 ahci_sectors(int i); const char *ahci_name(int i); const char *ahci_serial(int i);
+extern int disk_unusable; void ahci_init(void); void ahci_pump(void); void ahci_drain(void); void ahci_off(void); int ahci_disks(void); int ahci_ok(int i); u64 ahci_sectors(int i); const char *ahci_name(int i); const char *ahci_serial(int i);
 u32 ahci_queued(int i); int ahci_failed(int i); int ahci_read(int i, u32 lba, u32 n, void *buf); int ahci_write(int i, u32 lba, u32 n, const void *buf);
 /* disk.c: IDE, SATA and USB disks under one numbering */
 int disk_exists(int d); int disk_next(int d); int disk_is_usb(int d); int disk_read(int d, u32 lba, u32 n, void *b); int disk_write(int d, u32 lba, u32 n, const void *b); u64 disk_sectors(int d);
 const char *disk_name(int d); const char *disk_serial(int d); u32 disk_queued(int d); int disk_busy(int d); int disk_ready(int d); int ahci_busy(int i); int ahci_ready(int i); int usb_write_busy(void); int usb_read_ready(void); int disk_write_failed(int d); void disk_pump(void); void disk_drain(void);
+/* screen.c: the screen's size, chosen in Settings, set by GRUB at the next start; desktop.c: a question with two buttons */
+void screen_start(const char *cmdline); int screen_query(int next); int screen_choose(int size);
+void desktop_ask(const char *title, const char *text, const char *yes, const char *no, void (*cb)(int yes));
 #define DISK_INFO_LBA 2046
 struct disk_info { u32 id; u64 built; char version[64]; }; int disk_info(int d, struct disk_info *o);
 int fs_load_disk(const char *cmdline); int fs_persistence(void); int fs_disk(void); int fs_willows_disk(int d, const char **why); u32 fs_disk_end(void); void fs_hold(int on); int fs_held(void);

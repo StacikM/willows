@@ -70,8 +70,8 @@ To put programs or files from this PC on a stick that already has Willows, witho
 Start the PC from the stick and open **Install Willows** in the Start menu. It lists the drives inside the PC with what is on them.
 Installing **erases the whole drive**: it asks you to type ERASE first, copies Willows (and, if you like, your files, settings and Wi-Fi
 network), and reads everything back to check it. Then shut down, pull the stick out and turn the PC on. Willows uses the whole
-drive (up to 2 TB). It needs a SATA drive (in AHCI mode) or an old IDE one of 1.2 GB or more; NVMe drives do not work yet. Willows cannot share a drive with
-another system.
+drive (up to 2 TB). It needs a SATA drive or an old IDE one of 1.2 GB or more; NVMe drives do not work yet. If it does not find the drive, the
+PC's drive controller is probably in IDE or RAID mode: choose AHCI in the BIOS settings. Willows cannot share a drive with another system.
 
 To update an installed Willows, make a stick with the new version (`make img`, `make usb`), plug it in, and open **Install Willows**
 again, on the running system or started from the stick: **Update** replaces the system and keeps your files. If the power goes out

@@ -272,7 +272,10 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
   shrinks them, `src/png.c` reads them with the browser's PNG code).
 
 ## Desktop and apps
-- The desktop is 1280x720 by default; the GRUB menu (Esc during the first 2 seconds) has one entry per resolution (`tools/patchres.py` patches the Multiboot header).
+- The desktop is 1280x720 by default. Settings > Display chooses another size for the next start (`src/screen.c`): only GRUB can set it, so the
+  choice is kept in sector 2045 of the disk, where GRUB's configuration reads it. A new size is on trial until "Keep" is pressed; without an
+  answer the next start is the old one. The GRUB menu (Esc during the first 2 seconds) has one entry per size too (`tools/patchres.py` patches
+  the Multiboot header).
 - The taskbar is a floating dock: Start button, the pinned programs, one button per window, programs' tray icons, network and clock.
   The Start menu lists the built-in programs, the installed ones, "Get LibreWolf" while it is not installed, and Restart / Shut down.
 - Programs get into them as on Windows (`src/launch.inc`, `src/notify.inc`, `src/shellapi.cpp`):
@@ -286,8 +289,9 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
 - Icons (`src/icons.inc`): `HICON`s are 0x70000 + 4 x their number. `file_icon` finds and keeps the icon of a program or `.ico` file; a window shows
   what it was given (`WM_SETICON`, its class), then its program's icon, then one Willows draws. `src/rust/src/shell.rs` reads `.lnk` files and icon
   resources, as both come from strangers.
-- The desktop shows the `Desktop` folder as icons, with a right-click menu (new folder, new text document, open terminal, rename,
-  delete).
+- The desktop shows the `Desktop` folder as icons, with a right-click menu (add a program, new folder, new text document, open terminal,
+  rename, delete). "Add to the desktop" in the right-click menus of the Start menu, the dock and Files saves a shortcut there (`wm_to_desktop`;
+  Files asks for it with `ShellExecute` and a verb of our own, `willows.desktop`). Shortcuts to folders and documents look like what they open.
 - Built-in apps (all ordinary Windows programs in `apps/`): **Files** (file manager: path bar, search, list/grid views, sorting,
   context menu), **Terminal** (shell with pipes, redirection, history, Tab completion; `help` lists the commands), **Notes**,
   **Settings** (wallpaper, colours, brightness, text, volume, mouse, touchpad, keyboard, clock, power button, CPU cores, system info),

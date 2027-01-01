@@ -2,6 +2,7 @@
 # Build a bootable disk image without root/xorriso, for BIOS and UEFI PCs (and QEMU). The layout (sectors):
 #      0          MBR: GRUB's BIOS boot code, the partition table, the Willows disk ID (label-id, checked by src/fs.c before it saves)
 #      1..2039    GRUB's BIOS core image
+#   2045          the screen's size chosen in Settings, for GRUB (src/screen.c); empty in a new image
 #   2046          this copy's number, build time and version (src/disk.c)
 #   2048..104447  partition 1, ext2: GRUB's configuration, the kernel, programs and files
 # 104448..122879  partition 2, FAT16, type EF: the UEFI system partition, EFI/BOOT/BOOTX64.EFI (GRUB for UEFI)
