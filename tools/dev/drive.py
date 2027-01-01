@@ -66,7 +66,7 @@ accel = ["-enable-kvm", "-cpu", "host"] if os.access("/dev/kvm", os.W_OK) else [
 # Their CPU is from then too (a first Core i7: no RDRAND, no AVX).
 PC = os.environ.get("PC", "")
 if PC.startswith("old"): accel = [*accel[:-1], "Nehalem"]
-assert PC in ("", "uefi", "modern", "modern-hub", "bios-usb", "old", "old-hub", "sata", "sata-uefi"), "PC= uefi, modern, modern-hub, bios-usb, old, old-hub, sata or sata-uefi"
+assert PC in ("", "uefi", "modern", "modern-hub", "bios-usb", "old", "old-hub", "sata", "sata-uefi", "ide"), "PC= uefi, modern, modern-hub, bios-usb, old, old-hub, sata, sata-uefi or ide"
 fw, disk = [], ["-drive", f"file={IMG},format=raw"]
 if PC in ("uefi", "modern", "modern-hub", "sata-uefi"):
     code = next((p for p in ["/usr/share/edk2/x64/OVMF_CODE.4m.fd", "/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/ovmf/x64/OVMF_CODE.fd"] if os.path.exists(p)), None)
@@ -91,9 +91,16 @@ if PC in ("old", "old-hub"):
 if PC in ("sata", "sata-uefi"):
     if os.environ.get("BADDISK"): IMG = f"blkdebug:{os.environ['BADDISK']}:{IMG}"
     disk =["-device", "ich9-ahci,id=ahci", "-drive", f"if=none,id=sata0,file={IMG},format=raw", "-device", "ide-hd,drive=sata0,bus=ahci.0,model=PRETEND SSD,serial=W0,rotation_rate=1,bootindex=0"]
+if PC == "ide": disk = []                                     # (only what IDE= says)
 if os.environ.get("SATA"):
     if PC not in ("sata", "sata-uefi"): disk += ["-device", "ich9-ahci,id=ahci"]
     disk += ["-drive", f"if=none,id=sata1,file={os.environ['SATA']},format=raw", "-device", "ide-hd,drive=sata1,bus=ahci.1,model=PRETEND HARD DISK,serial=W1,rotation_rate=5400"]
+# IDE=2:file.img,1:cd: drives on the old IDE controller (PC= old, bios-usb, modern...; written to!), at places 0-3 (the first channel's master
+# and slave, then the second's); cd: an empty CD drive. What starts is still the stick of PC=, or with PC=ide the first of these.
+for spec in filter(None, os.environ.get("IDE", "").split(",")):
+    at, _, f = spec.partition(":"); n = int(at); bus = f"bus=ide.{n // 2},unit={n % 2}"
+    if f == "cd": disk += ["-device", f"ide-cd,{bus}"]
+    else: disk += ["-drive", f"if=none,id=ide{n},file={f},format=raw", "-device", f"ide-hd,drive=ide{n},{bus},model=PRETEND IDE DISK {n},serial=I{n}"]
 # STICK=file.img: a USB stick with that image plugged into any PC= that has no stick already, e.g. PC=sata, to update from
 if os.environ.get("STICK"):
     disk += ["-device", "qemu-xhci,id=xhci", "-drive", f"if=none,id=stick,file={os.environ['STICK']},format=raw", "-device", "usb-storage,bus=xhci.0,drive=stick"]

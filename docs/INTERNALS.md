@@ -147,8 +147,9 @@ without the file it uses one core and leaves the others asleep. Settings writes 
   programs and DLLs last (`fs_forget`). So a stick must stay plugged in while Willows runs.
 - Changes are saved to a data area on the boot disk (from LBA 122880, behind the partitions, to the end of the disk, at most 2 TB), folders and deletions
   included, so they survive reboots. `C:\Temp` is never saved, and a file bigger than half the area stays in RAM only. `make img`
-  keeps the data area when it rebuilds the image. `src/disk.c` gives IDE disks (`src/ata.c`), SATA drives (`src/ahci.c`) and USB drives
-  (`src/usb.c`) one numbering. Files are only saved to a Willows disk: `fs_willows_disk()` in `src/fs.c` requires Willows' partition table (disk ID `0x574C5753`, the system partition at
+  keeps the data area when it rebuilds the image. `src/disk.c` gives the drives inside the PC (`src/ahci.c`) and USB drives
+  (`src/usb.c`) one numbering. Drives on a controller in IDE mode are found and driven by `src/ata.c`, at every place of every
+  controller; `ahci.c` treats them like its own, so both kinds share the queue for writes and the handling of errors. Files are only saved to a Willows disk: `fs_willows_disk()` in `src/fs.c` requires Willows' partition table (disk ID `0x574C5753`, the system partition at
   sector 2048, no partition reaching into the data area) or an existing saved-data header, so it never writes over another
   system's disk. ISO/CD boots and NVMe drives have no disk driver, so files stay in RAM there.
 - Two Willows disks in one PC (an installed one and a stick): each has a number, 0 on a stick and a random one on an installed drive,
@@ -309,7 +310,7 @@ sends them one step at a time, in order. Waiting for the stick instead froze eve
 The stick is told to empty its own cache at most every 10 seconds; turning off or restarting waits until the queue and that cache are
 empty (`usb_disk_drain`). A new save starts only when the previous one is on the stick, and a write that fails makes the next save write
 everything again. SATA drives work the same way with a small ring of buffers the drive reads by itself (`ahci_pump` in `src/ahci.c`),
-because a sleeping hard disk needs seconds to spin up. IDE disks are still written directly.
+because a sleeping hard disk needs seconds to spin up, and so do IDE ones. Only when an IDE drive's DMA does not work does the CPU carry the data itself, and everything waits.
 
 Reads go before the writes in the queue: a read waits only for the write under way, then takes what is still queued for those sectors
 from memory (a write that has waited a second gets its turn in between). Programs wait for that in `wait_disk` (`src/fs.c`), which asks

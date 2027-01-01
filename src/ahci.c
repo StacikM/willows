@@ -8,7 +8,9 @@
    that has gone to sleep takes seconds to spin up, and everything would stand still meanwhile. Writes reach the drive in the order
    they were made. The drive's own cache is emptied a few seconds after the last write, and before the PC is turned off.
 
-   Only buffers from kmalloc (the low heap) are given to the controller: memory above 4 GB is not mapped one to one (see ata.c). */
+   Drives on a controller in IDE mode (ata.c) get a port here too, with "ide" set: everything but the commands themselves is the same.
+
+   Only buffers from kmalloc (the low heap) are given to the controller: memory above 4 GB is not mapped one to one. */
 static u32 pci_rd(u8 b, u8 d, u8 f, u8 o){ outl(0xCF8,0x80000000u|((u32)b<<16)|((u32)d<<11)|((u32)f<<8)|(o&0xFC)); return inl(0xCFC); }
 static void pci_wr(u8 b, u8 d, u8 f, u8 o, u32 v){ outl(0xCF8,0x80000000u|((u32)b<<16)|((u32)d<<11)|((u32)f<<8)|(o&0xFC)); outl(0xCFC,v); }
 
@@ -25,8 +27,9 @@ enum { CLB=0, CLBU=1, FB=2, FBU=3, IS=4, IE=5, CMD=6, TFD=8, SIG=9, SSTS=10, SCT
 #define WBUF 512                                                           /* sectors per write, at most */
 #define WRING 16384                                                        /* sectors in the ring (8 MB: a time slice of a save, up to 4 MB, always fits) */
 #define NWB 512                                                            /* writes in it: a save makes many small ones */
-#define MAXPORT 8
+#define MAXPORT 15                                                         /* (disk.c has numbers for 15) */
 struct port {
+  int ide; u32 max;                                                        /* ide: 1 + ata.c's number of the drive, 0: a port of an AHCI controller; max: sectors per command */
   volatile u32 *r; u8 *list, *fis, *tab;                                   /* registers; command list, received answers, command table */
   int ok, ssd; u64 sectors; char name[44], serial[24];
   int busy, tries, failed, dirty; u32 t0, wrote;                           /* busy: 1 a queued write, 2 emptying the cache */
@@ -53,6 +56,7 @@ static int port_reset(struct port *p){                                     /* th
   return port_start(p);
 }
 static void cmd_start(struct port *p, u8 op, u64 lba, u32 n, void *buf, u32 bytes, int write){
+  if(p->ide){ p->t0=ticks; ide_start(p->ide-1,op,lba,n,buf); return; }
   u8 *f=p->tab; memset(f,0,0x90);
   f[0]=0x27; f[1]=0x80; f[2]=op; f[7]=0x40;                                /* a command for the drive; 0x40: numbered sectors */
   f[4]=(u8)lba; f[5]=(u8)(lba>>8); f[6]=(u8)(lba>>16); f[8]=(u8)(lba>>24); f[9]=(u8)(lba>>32); f[10]=(u8)(lba>>40);
@@ -62,12 +66,17 @@ static void cmd_start(struct port *p, u8 op, u64 lba, u32 n, void *buf, u32 byte
   p->r[IS]=~0u; p->t0=ticks; __asm__ volatile("mfence":::"memory"); p->r[CI]=1;
 }
 static int cmd_poll(struct port *p, u32 ms){                               /* 1 done, 0 not yet, -1 failed */
+  if(p->ide) return ide_poll(p->ide-1,ms);
   if(p->r[IS]&IS_ERR) return -1;
   if(!(p->r[CI]&1)){ kernel_alive(); __asm__ volatile("":::"memory"); return p->r[TFD]&1? -1 : 1; }
   return (u32)(ticks-p->t0)>ms? -1 : 0;
 }
 static void cmd_failed(struct port *p, const char *what, u32 lba){
-  static int said; if(said<40){ said++; kdbg("  [ahci!] %s: %s at sector %u failed after %u ms (status %x, interrupt %x, link %x, error %x)\n",p->name,what,lba,ticks-p->t0,p->r[TFD],p->r[IS],p->r[SSTS],p->r[SERR]); }
+  static int said;
+  if(p->ide){ if(said<40){ said++; kdbg("  [ide!] %s: %s at sector %u failed after %u ms (state %x)\n",p->name,what,lba,ticks-p->t0,ide_state(p->ide-1)); }
+    if(ide_reset(p->ide-1)){ kdbg("  [ide!] %s does not answer any more\n",p->name); p->ok=0; }
+    return; }
+  if(said<40){ said++; kdbg("  [ahci!] %s: %s at sector %u failed after %u ms (status %x, interrupt %x, link %x, error %x)\n",p->name,what,lba,ticks-p->t0,p->r[TFD],p->r[IS],p->r[SSTS],p->r[SERR]); }
   if(port_stop(p) || (p->r[TFD]&0x88) || (p->r[SSTS]&0xF)!=3 || port_start(p)) if(port_reset(p)){ kdbg("  [ahci!] %s does not answer any more\n",p->name); p->ok=0; }
 }
 static int cmd_wait(struct port *p, const char *what, u8 op, u64 lba, u32 n, void *buf, u32 bytes, int write, u32 ms){
@@ -109,7 +118,7 @@ int ahci_read(int i, u32 lba, u32 n, void *buf){
   if(!ahci_ok(i)) return -1;
   struct port *p=&P[i]; u8 *b=buf; if((u64)lba+n>p->sectors) return -1;
   p->rd_now=1; while(p->ok && p->busy){ pump(p); __asm__ volatile("pause"); }
-  int r=0; for(u32 at=0;at<n && !r;){ u32 k= n-at>RBUF? RBUF : n-at; r=-1;
+  int r=0; for(u32 at=0;at<n && !r;){ u32 k= n-at>p->max? p->max : n-at; r=-1;
     for(int t=0;t<3 && r && p->ok;t++) r=cmd_wait(p,"reading",0x25,lba+at,k,rbuf,k*512,0,15000);     /* READ DMA EXT */
     if(!r) memcpy(b+(u64)at*512,rbuf,(u64)k*512);
     at+=k; }
@@ -130,7 +139,7 @@ int ahci_write(int i, u32 lba, u32 n, const void *buf){
   if(!ahci_ok(i)) return -1;
   struct port *p=&P[i]; const u8 *b=buf; if((u64)lba+n>p->sectors) return -1;
   if(!p->wb && !(p->wb=kmalloc(WRING*512,4096))) return -1;
-  while(n){ u32 k= n>WBUF? WBUF : n; int at;
+  while(n){ u32 most= p->max<WBUF? p->max : WBUF, k= n>most? most : n; int at;
     while(p->ok && (at=ring_room(p,k))<0){ pump(p); __asm__ volatile("pause"); }
     if(!p->ok) return -1;
     if(p->head==p->tail) p->since=ticks;
@@ -140,7 +149,7 @@ int ahci_write(int i, u32 lba, u32 n, const void *buf){
 }
 
 /* ---- finding the drives ---- */
-static void ata_text(char *out, const u16 *w, int nw){                     /* two characters per word, the wrong way round, padded with spaces */
+void ata_text(char *out, const u16 *w, int nw){                     /* two characters per word, the wrong way round, padded with spaces */
   int n=0; for(int i=0;i<nw;i++){ out[n++]=(char)(w[i]>>8); out[n++]=(char)w[i]; }
   while(n && (out[n-1]==' ' || !out[n-1])) n--;
   out[n]=0; for(int i=0;i<n;i++) if(out[i]<' ' || out[i]>'~') out[i]='?';
@@ -148,7 +157,7 @@ static void ata_text(char *out, const u16 *w, int nw){                     /* tw
 }
 static void port_init(volatile u32 *r, int num){
   if(np>=MAXPORT) return;
-  struct port *p=&P[np]; memset(p,0,sizeof *p); p->r=r; ksnprintf(p->name,sizeof p->name,"SATA port %d",num);
+  struct port *p=&P[np]; memset(p,0,sizeof *p); p->r=r; p->max=RBUF; ksnprintf(p->name,sizeof p->name,"SATA port %d",num);
   r[IE]=0;
   if((r[SSTS]&0xF)!=3){ r[CMD]|=SUD|POD; if(until(&r[SSTS],0xF,3,30)) return; }      /* nothing connected */
   if(r[SIG]==0xEB140101){ kdbg("  [ahci] port %d: a CD/DVD drive, not used\n",num); return; }
@@ -167,17 +176,20 @@ static void port_init(volatile u32 *r, int num){
   kprintf("SATA: %s, %u GB %s\n",p->name,(u32)(p->sectors/1953125),p->ssd? "SSD" : "hard disk");
   np++;
 }
-int disk_unusable;                                                         /* why a drive may be missing, for the installer: 1 a controller in IDE mode, 2 in RAID mode, 4 NVMe */
+int disk_unusable;                                                         /* why a drive may be missing, for the installer: 2 a controller in RAID mode, 4 NVMe */
 void ahci_init(void){
+  int ni=ide_init(); if(ni && !rbuf && !(rbuf=kmalloc(RBUF*512,4096))) ni=0;
+  for(int i=0;i<ni && np<MAXPORT;i++){ const struct ide_info *o=ide_get(i); struct port *p=&P[np++]; memset(p,0,sizeof *p);
+    p->ide=i+1; p->max=o->max; p->ok=1; p->ssd=o->ssd; p->sectors=o->sectors; memcpy(p->name,o->name,sizeof p->name); memcpy(p->serial,o->serial,sizeof p->serial);
+    kprintf("IDE: %s, %u GB %s\n",p->name,(u32)(p->sectors/1953125),p->ssd? "SSD" : "hard disk"); }
   for(int b=0;b<256;b++) for(int d=0;d<32;d++){
     if((pci_rd((u8)b,(u8)d,0,0)&0xFFFF)==0xFFFF) continue;
     int nf=(pci_rd((u8)b,(u8)d,0,0x0C)>>16)&0x80? 8 : 1;
     for(int f=0;f<nf;f++){
       u32 id=pci_rd((u8)b,(u8)d,(u8)f,0); if((id&0xFFFF)==0xFFFF) continue;
       u32 cl=pci_rd((u8)b,(u8)d,(u8)f,8)>>8;
-      if(cl>>8==0x0101){ disk_unusable|=1; kdbg("  [disk] %02x:%02x.%d: a drive controller in IDE mode; only the first drive of its first channel can be used (ata.c)\n",b,d,f); }
       if(cl>>8==0x0108){ disk_unusable|=4; kprintf("Disk: this PC has an NVMe drive, which Willows cannot use yet\n"); }
-      if(cl>>8==0x0104){ disk_unusable|=2; kprintf("Disk: the drive controller is in RAID mode, which Willows cannot use (AHCI in the BIOS settings works)\n"); }
+      if(cl>>8==0x0104){ disk_unusable|=2; kprintf("Disk: the drive controller is in RAID mode, which Willows cannot use (AHCI or IDE in the BIOS settings works)\n"); }
       if(cl!=0x010601) continue;                                           /* mass storage, SATA, AHCI */
       u64 bar=pci_rd((u8)b,(u8)d,(u8)f,0x24)&~0xFull; if(!bar) continue;
       pci_wr((u8)b,(u8)d,(u8)f,4,(pci_rd((u8)b,(u8)d,(u8)f,4)&0xFFFF)|6u|(1u<<10));                  /* memory, bus master; no legacy interrupt */

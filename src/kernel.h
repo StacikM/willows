@@ -292,11 +292,15 @@ struct ramfile *fs_create(const char *path); int fs_mkdir(const char *path); int
 int fs_rename(const char *from, const char *to); int fs_isdir(const char *path); int fs_list(const char *dir, struct ramfile **out, int max);
 int fs_chdir(const char *path); const char *fs_cwd(void);
 int fs_count(void); struct ramfile *fs_get(int i); struct ramfile *fs_find(const char *path);
-/* ata.c + fs.c persistence: modified files are saved in a data area of the boot disk (LBA 122880, 1 GB) */
+/* fs.c persistence: modified files are saved in a data area of the boot disk (LBA 122880, 1 GB) */
 #define DATA_LBA 122880
 #define DATA_SECTORS 2097152
-int ata_init(void); u32 ata_sectors(void); int ata_read(u32 lba,u32 n,void *buf); int ata_write(u32 lba,u32 n,const void *buf);
-/* ahci.c: SATA drives */
+/* ata.c: IDE drives, one command at a time, for ahci.c (ide_poll: 1 done, 0 not yet, -1 failed) */
+#define IDE_MAX 12
+struct ide_info { char name[44], serial[24]; u64 sectors; u32 max; int ssd; };                          /* max: sectors per command */
+int ide_init(void); const struct ide_info *ide_get(int n); void ide_start(int n, u8 op, u64 lba, u32 cnt, void *buf); int ide_poll(int n, u32 ms); int ide_reset(int n); u32 ide_state(int n);
+void ata_text(char *out, const u16 *w, int nw);
+/* ahci.c: SATA drives, and the IDE ones of ata.c */
 extern int disk_unusable; void ahci_init(void); void ahci_pump(void); void ahci_drain(void); void ahci_off(void); int ahci_disks(void); int ahci_ok(int i); u64 ahci_sectors(int i); const char *ahci_name(int i); const char *ahci_serial(int i);
 u32 ahci_queued(int i); int ahci_failed(int i); int ahci_read(int i, u32 lba, u32 n, void *buf); int ahci_write(int i, u32 lba, u32 n, const void *buf);
 /* disk.c: IDE, SATA and USB disks under one numbering */

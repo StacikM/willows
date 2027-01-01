@@ -70,11 +70,10 @@ static void look(void){ nd = API(kernel32, WillowsDisks)(D, 16); count = API(ker
 
 static const char *no_drive(void){                                        /* no drive: what to do about it */
   unsigned t = API(kernel32, WillowsDiskTrouble)();
-  if(t & 3) return t & 2 ?
-    "Willows cannot see the drive inside this PC, because its drive controller is in RAID mode.\nOpen the PC's BIOS settings (often F2 or Del right after turning it on), look for the SATA or drive settings, choose AHCI instead of RAID, save, and come back here. (A Windows that is on the drive may not start any more after that, until it is changed back.)" :
-    "Willows cannot see the drive inside this PC, because its drive controller is in the old IDE mode.\nOpen the PC's BIOS settings (often F2 or Del right after turning it on), look for the SATA or drive settings, choose AHCI instead of IDE, save, and come back here. (A Windows that is on the drive may not start any more after that, until it is changed back.)";
+  if(t & 2) return
+    "Willows cannot see the drive inside this PC, because its drive controller is in RAID mode.\nOpen the PC's BIOS settings (often F2 or Del right after turning it on), look for the SATA or drive settings, choose AHCI (or else IDE) instead of RAID, save, and come back here. (A Windows that is on the drive may not start any more after that, until it is changed back.)";
   if(t & 4) return "The drive inside this PC is an NVMe one, which Willows cannot use yet.";
-  return "No drive inside this PC that Willows can use. It knows SATA and old IDE drives; NVMe drives not yet.";
+  return "Willows found no drive inside this PC.\nIf there is one, look whether the PC's BIOS settings list it. If they do not, its power or data cable may be loose, or the drive is broken. If they do, open System log in the Start menu: the lines with [ide] and [ahci] say what Willows found.";
 }
 static void paint_choose(HANDLE dc){
   int y = 74, shown = 0;

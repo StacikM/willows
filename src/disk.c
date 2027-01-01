@@ -1,16 +1,16 @@
 #include "kernel.h"
-/* Every kind of disk under one numbering: 0 the old IDE disk (ata.c), 1-8 SATA drives (ahci.c), 16-23 USB drives (usb.c). Saving
+/* Every kind of disk under one numbering: 1-15 the drives inside the PC, IDE and SATA (ahci.c), 16-23 USB drives (usb.c). Saving
    (fs.c) and installing (install.c) use only these. Writes may still be on their way when disk_write returns; reads see them. */
-#define SATA(d) ((d)>=1 && (d)<=8)
+#define SATA(d) ((d)>=1 && (d)<=15)
 #define USB(d) ((d)>=16 && (d)<24)
-int disk_exists(int d){ return d==0? ata_sectors()>0 : SATA(d)? ahci_ok(d-1) : USB(d)? usb_disk_ok(d-16) : 0; }
+int disk_exists(int d){ return SATA(d)? ahci_ok(d-1) : USB(d)? usb_disk_ok(d-16) : 0; }
 int disk_next(int d){ for(d++;d<24;d++) if(disk_exists(d)) return d; return -1; }          /* start with -1; -1: no more */
 int disk_is_usb(int d){ return USB(d); }
 /* disk_doing: for the log, when something held everything up (stall_check in proc.c) */
-int disk_read(int d, u32 lba, u32 n, void *b){ disk_doing="reading"; int r= d==0? ata_read(lba,n,b) : SATA(d)? ahci_read(d-1,lba,n,b) : usb_disk_read(d-16,lba,n,b); disk_doing=0; return r; }
-int disk_write(int d, u32 lba, u32 n, const void *b){ disk_doing="writing"; int r= d==0? ata_write(lba,n,b) : SATA(d)? ahci_write(d-1,lba,n,b) : usb_disk_write(d-16,lba,n,b); disk_doing=0; return r; }
-u64 disk_sectors(int d){ return d==0? ata_sectors() : SATA(d)? ahci_sectors(d-1) : usb_disk_sectors(d-16); }
-const char *disk_name(int d){ return d==0? "IDE disk" : SATA(d)? ahci_name(d-1) : usb_disk_name(d-16); }
+int disk_read(int d, u32 lba, u32 n, void *b){ disk_doing="reading"; int r= SATA(d)? ahci_read(d-1,lba,n,b) : usb_disk_read(d-16,lba,n,b); disk_doing=0; return r; }
+int disk_write(int d, u32 lba, u32 n, const void *b){ disk_doing="writing"; int r= SATA(d)? ahci_write(d-1,lba,n,b) : usb_disk_write(d-16,lba,n,b); disk_doing=0; return r; }
+u64 disk_sectors(int d){ return SATA(d)? ahci_sectors(d-1) : usb_disk_sectors(d-16); }
+const char *disk_name(int d){ return SATA(d)? ahci_name(d-1) : usb_disk_name(d-16); }
 const char *disk_serial(int d){ return SATA(d)? ahci_serial(d-1) : ""; }
 u32 disk_queued(int d){ return SATA(d)? ahci_queued(d-1) : USB(d)? usb_write_queued() : 0; }       /* bytes on their way */
 int disk_busy(int d){ return SATA(d)? ahci_busy(d-1) : USB(d)? usb_write_busy() : 0; }                  /* writes are queued or under way */

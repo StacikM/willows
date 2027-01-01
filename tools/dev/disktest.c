@@ -24,7 +24,7 @@ void kputc(char c){} int kb_readline(char *b, int n){ return 0; } void splash_st
 static u32 last_err; void win32_set_last_error(u32 e){ last_err=e; } u32 win32_get_last_error(void){ return last_err; }
 int fmap_borrows(const void *d){ return 0; } int fmap_adopt(const void *d){ return 0; } void iocp_forget(u64 h){}
 int pipe_is_path(const char *n){ return 0; } u64 pipe_open_client(const char *n){ return 0; }
-int ata_init(void){ return 0; } void ahci_init(void){}
+void ahci_init(void){}
 /* no USB drives here (usbtest tests them in a VM) */
 const struct vol_drive *vol_drive(int letter){ return 0; } int vol_read(u32 id, const struct vnode *f, u64 pos, void *buf, u64 n){ return -1; }
 int vol_list(u32 id, const struct vnode *dir, void *ctx, void (*each)(void*,const char*,int,u64,u64,const struct vnode*)){ return 0; }

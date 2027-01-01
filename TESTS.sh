@@ -48,7 +48,7 @@ if make -s all >"$OUT/build.log" 2>&1; then pass "build (kernel and apps)"; else
 if echo 'int main(void){ return 0; }' | gcc -fsanitize=address,undefined -x c -o build/dev/asantest - 2>/dev/null; then
   hosttest(){   # hosttest NAME DEFINE [MORE FOR GCC]: exit status 0 passed, 1 failed or did not build
     gcc -D$2 -O1 -fsanitize=address,undefined -Wall -o build/dev/$1 tools/dev/$1.c ${3-} >"$OUT/$1.txt" 2>&1 && build/dev/$1 >>"$OUT/$1.txt" 2>&1; }
-  hosttest hidtest HID_HOST & p1=$!; hosttest rtltest RTL_HOST & p2=$!; hosttest e1000test E1000_HOST -Wno-misleading-indentation & p7=$!; hosttest tptest TP_HOST & p3=$!; hosttest tcptest NET_HOST -Wno-misleading-indentation & p5=$!; p4=""
+  hosttest hidtest HID_HOST & p1=$!; hosttest rtltest RTL_HOST & p2=$!; hosttest e1000test E1000_HOST -Wno-misleading-indentation & p7=$!; hosttest idetest IDE_HOST "-g -w -no-pie -fno-sanitize=alignment" & p8=$!; hosttest tptest TP_HOST & p3=$!; hosttest tcptest NET_HOST -Wno-misleading-indentation & p5=$!; p4=""
   if command -v rustc >/dev/null; then
     { rustc --edition 2021 --crate-type staticlib -O -o build/dev/libwifi_rs.a src/rust/src/wifi.rs >"$OUT/wifitest-rust.txt" 2>&1 &&
       b=third_party/bearssl && hosttest wifitest WIFI_HOST "build/dev/libwifi_rs.a -I$b/inc -I$b/src $b/src/hash/sha1.c $b/src/mac/hmac.c $b/src/symcipher/aes_ct64*.c $b/src/codec/*32?e.c"; } & p4=$!; fi
@@ -57,6 +57,7 @@ if echo 'int main(void){ return 0; }' | gcc -fsanitize=address,undefined -x c -o
   if wait $p1; then pass "USB keyboard/mouse/touchpad descriptions (hidtest)"; else fail "hidtest" "see $OUT/hidtest.txt"; fi
   if wait $p2; then pass "Realtek network driver on a pretend chip (rtltest)"; else fail "rtltest" "see $OUT/rtltest.txt"; fi
   if wait $p7; then pass "Intel network driver on a pretend chipset port (e1000test)"; else fail "e1000test" "see $OUT/e1000test.txt"; fi
+  if wait $p8; then pass "IDE drives on pretend controllers: every place, no DMA, bad sectors, asleep, dying (idetest)"; else fail "idetest" "see $OUT/idetest.txt"; fi
   if wait $p3; then pass "touchpad: moving, tapping, scrolling, dragging on pretend pads (tptest)"; else fail "tptest" "see $OUT/tptest.txt"; fi
   if wait $p6; then pass "saved files on a pretend disk: power cuts, lost writes, a full disk (disktest)"; else fail "disktest" "see $OUT/disktest.txt"; fi
   wait $p5; r=$?
@@ -64,7 +65,7 @@ if echo 'int main(void){ return 0; }' | gcc -fsanitize=address,undefined -x c -o
   elif [ $r = 77 ]; then skip "tcptest (needs unprivileged network namespaces and /dev/net/tun)"; else fail "tcptest" "see $OUT/tcptest.txt"; fi
   if [ -z "$p4" ]; then skip "wifitest (Rust is not installed)"
   elif wait $p4; then pass "Wi-Fi driver with a pretend chip and access point (wifitest)"; else fail "wifitest" "see $OUT/wifitest.txt and wifitest-rust.txt"; fi
-else skip "hidtest, rtltest, e1000test, tptest, tcptest, disktest, wifitest (gcc's address sanitizer is not installed)"; fi
+else skip "hidtest, rtltest, e1000test, idetest, tptest, tcptest, disktest, wifitest (gcc's address sanitizer is not installed)"; fi
 
 if command -v rustc >/dev/null; then
   if rustc --edition 2021 -O --test -o build/dev/partstest src/rust/src/parts.rs >"$OUT/partstest.txt" 2>&1 && build/dev/partstest >>"$OUT/partstest.txt" 2>&1; then pass "reading (damaged) partition tables (parts.rs)"; else fail "parts.rs" "see $OUT/partstest.txt"; fi
@@ -82,7 +83,8 @@ else skip "fat.rs (needs Rust and the pretend sticks)"; fi
 # ---- installing Willows on a drive inside the PC, and updating it. This runs beside the sections below, in machines of its own
 #      (drive.py's VM=), and reports at the end. A stick with files on it is installed, by clicking, on a pretend SATA drive that has a
 #      Linux on it; then, on copies of the result: the drive alone, with a newer stick plugged in to update from, and started from that
-#      stick. Also a drive that cannot be written to, and one that fails once while saving ----
+#      stick. Also a drive that cannot be written to, one that fails once while saving, and an old PC without AHCI: its IDE drive is at
+#      the last of the controller's four places, beside an empty CD drive ----
 INST=build/dev/tests-install; rm -rf "$INST"; mkdir -p "$INST"
 note(){ printf '%s|%s|%s\n' "$1" "$2" "${3-}" >>"$INST/results"; }          # note PASS|FAIL WHAT [DETAIL]
 vm(){ v=$1; shift; VM=$v timeout 200 python3 tools/dev/drive.py --reuse "$@" >>"$INST/drive-$v.log" 2>&1; r=$?; cp "build/dev/vm-$v/serial.txt" "$INST/serial-$v.txt" 2>/dev/null; return $r; }
@@ -99,11 +101,14 @@ install_tests(){
   cp --sparse=always "$INST/linux.img" "$INST/pc.img"; cp --sparse=always "$INST/linux.img" "$INST/badpc.img"
   printf '[inject-error]\nevent = "none"\niotype = "write"\nerrno = "5"\nsector = "50000"\nonce = "off"\n' >"$INST/bad.conf"
   printf '[inject-error]\nevent = "none"\niotype = "write"\nerrno = "5"\nsector = "122880"\nonce = "on"\n' >"$INST/once.conf"
-  disk "$INST/stick1.img" install; disk "$INST/stick1.img" baddrive
+  disk "$INST/stick1.img" install; disk "$INST/stick1.img" baddrive; disk "$INST/stick1.img" ide; cp --sparse=always "$INST/linux.img" "$INST/pc-ide.img"
+  ( PC=old IDE="2:cd,3:$INST/pc-ide.img" vm ide "$UP" wait3 $CLICK typeerase wait0.5 ret 'until:install. done|install!:60' wait1 shot1 at750,587 mb1 off:20; cp "$INST/serial-ide.txt" "$INST/serial-ide1.txt"; PC=ide IDE="2:cd,3:$INST/pc-ide.img" vm ide "$UP" wait4 ) &
   ( PC=modern SATA="$INST/pc.img" vm install "$UP" wait3 $CLICK typeeras ret wait1 shot1 typee wait0.5 ret 'until:install. done|install!:60' wait1 shot2 at750,587 mb1 off:20; echo $? >"$INST/off" ) &
   ( PC=modern SATA="blkdebug:$INST/bad.conf:$INST/badpc.img" vm baddrive "$UP" wait3 $CLICK typeerase ret 'until:install. done|install!:60' wait1 shot1 ) &
   wait
-  L="$INST/serial-install.txt"
+  L="$INST/serial-install.txt"; files "$INST/pc-ide.img" ide
+  if grep -q 'install. done' "$INST/serial-ide1.txt" && grep -q 'started from PRETEND IDE DISK 3' "$INST/serial-ide.txt" && fst ide 2; then note PASS "installing on an IDE drive at the last place, and starting from it"
+  else note FAIL "installing on an IDE drive" "see $INST/serial-ide1.txt and serial-ide.txt"; fi
   if grep -q 'install. done' "$L" && [ "$(cat "$INST/off")" = 0 ]; then note PASS "Install Willows: from a stick to a SATA drive"; else note FAIL "Install Willows" "see $L and build/dev/vm-install/*.png"; return; fi
   if grep -q 'install!. The drive did not take' "$INST/serial-baddrive.txt" && [ -z "$(dd if="$INST/badpc.img" bs=512 count=1 status=none | tr -d '\0')" ]; then note PASS "a broken drive is reported, and nothing starts from it"
   else note FAIL "installing on a broken drive" "see $INST/serial-baddrive.txt"; fi

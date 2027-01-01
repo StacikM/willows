@@ -574,7 +574,7 @@ static const u8 *scan(u32 lba, u32 end){
 }
 int fs_load_disk(const char *cmd){
   u32 want=0; int have=wanted_id(cmd,&want), found=0; struct disk_info di;
-  ata_init(); ahci_init();
+  ahci_init();
   for(int d=disk_next(-1); d>=0 && !found; d=disk_next(d)){ const char *why;
     if(!fs_willows_disk(d,&why)){ kprintf("Disk: %s %s\n",disk_name(d),why); continue; }
     disk_info(d,&di);
