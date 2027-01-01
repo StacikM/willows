@@ -242,7 +242,9 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
 - Vulkan: Willows has no graphics driver, but Google's SwiftShader (`vk_swiftshader.dll`, which draws on the CPU) works when it lies next to a
   program as `vulkan-1.dll`. Tried with PhotoCraft (Rust, egui and wgpu). It shows its pictures with `BitBlt` to a DC it got at the start,
   so a window's DC follows the window's size. Most of the time goes into its generated code, which it spreads over all cores: on one core
-  PhotoCraft falls behind the mouse and fast typing, on 8 it keeps up (in QEMU).
+  PhotoCraft falls behind the mouse and fast typing, on 8 it keeps up (in QEMU). Mesa's Lavapipe (`vulkan_lvp.dll`) is much faster: painting
+  in PhotoCraft at 1280x720 with 8 cores, 34 frames a second instead of 10. It is only a driver, without a `vulkan-1.dll`; the small
+  `tools/dev/vulkan1.c` takes that place, for programs that look every Vulkan function up by name.
 - OpenGL (`src/opengl.inc`): the same way, with Mesa's `opengl32.dll` (llvmpipe, OpenGL 4.6 on the CPU; not part of Willows). It can lie next to
   the program, or serve all of them from `C:\Windows\System32` (64-bit) and `C:\Windows\SysWOW64` (32-bit). As on Windows, gdi32's `ChoosePixelFormat`,
   `SetPixelFormat`, `SwapBuffers` and so on only pass the call on to it. The window's format is remembered by Willows: Mesa asks for it itself while it

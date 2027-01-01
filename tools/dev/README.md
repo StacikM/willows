@@ -39,6 +39,7 @@
   Example: `tools/dev/mktest.sh "apitest -v > /Documents/t1.txt" "/Downloads/librewolf/LibreWolf/librewolf.exe"`
 - `datafs.py IMAGE [list | extract DIR | settings | pack DIR]` reads the saved-data area of an image (read-only on `willows.img`; `pack` refuses it). Seed `testdata/` with `datafs.py willows.img extract build/dev/testdata`.
 - `missing.py app.exe [dll ...]` follows a program's whole DLL tree and lists the Windows functions Willows does not provide yet.
+- `vulkan1.c` is a very small `vulkan-1.dll` that passes everything to Mesa's Lavapipe (Vulkan on the CPU): build it with the command at its top and put it beside the program with `vulkan_lvp.dll` (`mesa-lavapipe-x64` from https://github.com/mmozeiko/build-mesa/releases; not part of Willows, do not commit it).
 - `gltest.c` checks OpenGL (21 checks, then a spinning cube with its frames per second in the title; `gltest check` stops after 5 s). It is not part of the apps,
   since it needs Mesa's `opengl32.dll` (e.g. `mesa-llvmpipe-x64` from https://github.com/mmozeiko/build-mesa/releases), which must not be added to the repository. Build it
   as its first lines say, and put the DLL beside it, or in the test disk's `Windows/System32` (the 32-bit one in `Windows/SysWOW64`).
