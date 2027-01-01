@@ -4,6 +4,7 @@
 //! follows the same rules: no floating point or SSE (the `x86_64-unknown-none` target guarantees that), never block except
 //! through the kernel's wait helpers. `Box`, `Vec`, `String` and friends from `alloc` work on the kernel heap.
 //!
+//! - [`cert`]: reads the certificates servers send (untrusted data from the internet).
 //! - [`fat`]: reads FAT12, FAT16, FAT32 and exFAT, for USB drives (untrusted data from anybody's stick).
 //! - [`kernel`]: the C functions and data Rust calls.
 //! - [`log`]: `kprint!`, `kprintln!` and `kdbg!`.
@@ -19,6 +20,7 @@
 
 extern crate alloc;
 
+pub mod cert;
 pub mod fat;
 pub mod kernel;
 #[macro_use]

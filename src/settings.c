@@ -16,6 +16,7 @@ static void apply(const char *k, const char *v){
   else if(ieq(k,"theme")) wm_set_theme(n);
   else if(ieq(k,"volume")) audio_master= n<0? 0 : n>100? 100 : n;
   else if(ieq(k,"text")) text_sharp=!ieq(v,"soft");
+  else if(ieq(k,"program_notes")) con_notes=n!=0;
   else if(ieq(k,"clock_adjust")) clock_adjust= n<-1440? -1440 : n>1440? 1440 : n;
   else if(!wm_setting(k,n) && !mouse_setting(k,n) && !kb_setting(k,n)) power_setting(k,n);
   wm_dirty();

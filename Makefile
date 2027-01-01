@@ -41,7 +41,7 @@ DLLS    = apps/wdep.dll apps/wlib.dll apps/wdyn.dll
 APPS    = apps/hello32.exe apps/apitest.exe apps/apitest2.exe apps/apitest3.exe apps/dlltest.exe $(DLLS) apps/dlgtest.exe apps/hello.exe apps/exit42.exe apps/echo.exe apps/gfx.exe apps/crt.exe apps/paint.exe apps/ping.exe apps/nettest.exe apps/httpd.exe apps/fetch.exe apps/browser.exe apps/terminal.exe apps/notes.exe apps/files.exe apps/settings.exe apps/jstest.exe apps/fstest.exe apps/ssh.exe apps/sshd.exe apps/soundtest.exe apps/latencytest.exe apps/smptest.exe apps/usbtest.exe apps/wificon.exe apps/winstall.exe
 # cxxtest: C++ exceptions through Windows SEH, built with MinGW-w64 when it is installed (a real compiler-built Windows program); shelltest: Start menu, taskbar, tray and icons
 ifneq ($(shell command -v x86_64-w64-mingw32-g++ 2>/dev/null),)
-APPS   += apps/cxxtest.exe apps/shelltest.exe
+APPS   += apps/cxxtest.exe apps/shelltest.exe apps/tlstest.exe
 endif
 # wowtest: a 32-bit program (and wowdll, a 32-bit DLL) that checks src/wow.c, with the i686 MinGW-w64
 ifneq ($(shell command -v i686-w64-mingw32-g++ 2>/dev/null),)
@@ -72,7 +72,8 @@ src/acpi.o: src/acpi.c src/kernel.h
 	$(CC) $(CFLAGS) $(UAFLAGS) -c $< -o $@
 src/usb.o src/hid.o: src/hid.h
 # the TLS/HTTP glue and the Wi-Fi password code talk to BearSSL, so they need its headers
-src/tls.o src/inet.o src/wpa.o: src/%.o: src/%.c src/kernel.h
+src/tls.o src/schannel.o src/crypt32.o: src/tls.h
+src/tls.o src/schannel.o src/crypt32.o src/inet.o src/wpa.o: src/%.o: src/%.c src/kernel.h
 	$(CC) $(CFLAGS) -isystem $(shell gcc -print-file-name=include) -Ithird_party/shim -Ithird_party/bearssl/inc -c $< -o $@
 src/wow.o: src/wowsig.h
 src/wow.o: CFLAGS += -fno-strict-aliasing
@@ -99,6 +100,8 @@ apps/ssh.exe apps/sshd.exe: apps/%.exe: apps/%.c apps/sshlib.h apps/winui.h apps
 
 apps/cxxtest.exe: apps/cxxtest.cpp
 	x86_64-w64-mingw32-g++ -O2 -static -s -o $@ $<
+apps/tlstest.exe: apps/tlstest.cpp
+	x86_64-w64-mingw32-g++ -O2 -static -s -o $@ $< -lsecur32 -lcrypt32 -lws2_32
 apps/shelltest.exe: apps/shelltest.cpp apps/shelltest.rc apps/shelltest.ico
 	mkdir -p build && x86_64-w64-mingw32-windres -I apps apps/shelltest.rc build/shelltest-res.o
 	x86_64-w64-mingw32-g++ -O2 -static -s -o $@ $< build/shelltest-res.o -lole32 -lshell32 -luuid -lgdi32 -lpropsys

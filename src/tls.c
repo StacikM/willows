@@ -1,5 +1,4 @@
-#include <bearssl.h>
-#include "kernel.h"
+#include "tls.h"
 #include "trust_anchors.h"       /* Mozilla root certificates (tools/mkcerts.sh regenerates this) */
 /* TLS 1.2 client on top of our TCP sockets, using BearSSL. Blocking and cooperative: waiting yields to other processes. */
 
@@ -50,7 +49,9 @@ static int lowread(void *ctx, unsigned char *buf, size_t len){
 static int lowwrite(void *ctx, const unsigned char *buf, size_t len){
   struct tconn *c=ctx; int r=tcp_write(c->sock,buf,len); return r<0? -1 : r;
 }
-static const char *errtxt(int e){
+const br_x509_trust_anchor *tls_anchors(size_t *n){ *n=TAs_NUM; return TAs; }
+void tls_set_time(br_x509_minimal_context *xc){ u64 t=time_now(); br_x509_minimal_set_time(xc,(uint32_t)(t/86400+719528),(uint32_t)(t%86400)); }
+const char *tls_errtxt(int e){
   static char b[40];
   switch(e){
     case BR_ERR_X509_NOT_TRUSTED: return "certificate not trusted (unknown or untrusted issuer)";
@@ -71,7 +72,7 @@ int tls_open(const char *host, int sock){
   if(i==MAXTLS){ tls_last_error="too many TLS connections"; return -1; }
   struct tconn *c=&P[i]; memset(c,0,sizeof *c); c->used=1; c->sock=sock;
   br_ssl_client_init_full(&c->sc,&c->xc,TAs,TAs_NUM);
-  u64 t=time_now(); br_x509_minimal_set_time(&c->xc,(uint32_t)(t/86400+719528),(uint32_t)(t%86400));
+  tls_set_time(&c->xc);
   br_ssl_engine_set_buffer(&c->sc.eng,c->iobuf,sizeof c->iobuf,1);
   br_ssl_client_reset(&c->sc,host,0);                     /* sets SNI and the name the certificate must match */
   br_sslio_init(&c->ioc,&c->sc.eng,lowread,c,lowwrite,c);
@@ -79,7 +80,7 @@ int tls_open(const char *host, int sock){
 }
 int tls_write(int h, const void *d, u32 n){
   if(h<0||h>=MAXTLS||!P[h].used) return -1; struct tconn *c=&P[h];
-  if(br_sslio_write_all(&c->ioc,d,n)<0 || br_sslio_flush(&c->ioc)<0){ tls_last_error=errtxt(br_ssl_engine_last_error(&c->sc.eng)); return -1; }
+  if(br_sslio_write_all(&c->ioc,d,n)<0 || br_sslio_flush(&c->ioc)<0){ tls_last_error=tls_errtxt(br_ssl_engine_last_error(&c->sc.eng)); return -1; }
   return (int)n;
 }
 int tls_read(int h, void *d, u32 n){
@@ -88,7 +89,7 @@ int tls_read(int h, void *d, u32 n){
   if(r>0) return r;
   int e=br_ssl_engine_last_error(&c->sc.eng);
   if(e==BR_ERR_OK||e==BR_ERR_IO) return 0;                /* clean close, or the server just dropped the TCP connection */
-  tls_last_error=errtxt(e); return -1;
+  tls_last_error=tls_errtxt(e); return -1;
 }
 void tls_close(int h){
   if(h<0||h>=MAXTLS||!P[h].used) return; struct tconn *c=&P[h];

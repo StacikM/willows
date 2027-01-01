@@ -128,7 +128,7 @@ static BOOL WINAPI x_GetVolumeInformationA(const char *r, char *vn, DWORD vl, DW
     if(vn&&vl) ksnprintf(vn,vl,"%s",v->label); if(sn) *sn=v->id; if(mc) *mc=255; if(fl) *fl=0x80002; if(fs&&fl2>5) strcpy_(fs,"FAT32"); return 1; }      /* FILE_READ_ONLY_VOLUME */
   if(vn&&vl>7) strcpy_(vn,"Willows"); if(sn) *sn=0x57494C4C; if(mc) *mc=255; if(fl) *fl=0x3; if(fs&&fl2>4) strcpy_(fs,"WFS"); return 1;
 }
-static BOOL WINAPI x_FlushFileBuffers(HANDLE h){ (void)h; return 1; }
+static BOOL WINAPI x_FlushFileBuffers(HANDLE h){ h=std_target(h); return pipe_is_handle(h)? pipe_flush(h) : 1; }
 static BOOL WINAPI x_SetEndOfFile(HANDLE h){ return fs_is_handle(h)? fs_set_eof(h) : 1; }
 
 /* ---- environment: one per process (as on Windows), copied from the parent or taken from CreateProcess's environment block ---- */
@@ -163,11 +163,6 @@ void env_inherit(int child, int parent, const void *block, int wide){
    Networking stays in the main process (MOZ_DISABLE_SOCKET_PROCESS: one process less, and its poll loop busy-waits here). The GPU
    process keeps its sandbox, so its launch fails at once and Firefox composites in the main process: its own GPU process stalls
    during start-up on Willows (not solved yet), and in-process compositing also saves a whole process's memory. */
-/* SSPI (Windows' own sign-in: NTLM, Kerberos, Schannel): a table whose functions all fail. curl, inside git, only starts when it gets one; it brings its own TLS */
-static i32 WINAPI sspi_none(void){ return (i32)0x80090302; }                                          /* SEC_E_UNSUPPORTED_FUNCTION */
-static void *WINAPI x_InitSecurityInterfaceA(void){
-  static u64 t[31]; if(!t[0]){ for(int i=1;i<31;i++) t[i]=(u64)gate_for(sspi_none,0); t[0]=1; } return t; }      /* dwVersion, then the functions */
-static void *WINAPI x_InitSecurityInterfaceW(void){ return x_InitSecurityInterfaceA(); }
 /* what every program finds in its environment (the folders are those of SHGetFolderPath, win32y.c) */
 static const char *const sys_env[][2]={ {"TEMP","C:\\Temp"},{"TMP","C:\\Temp"},{"SystemRoot","C:\\Willows"},{"windir","C:\\Willows"},{"SystemDrive","C:"},{"PATH","C:\\Willows\\System32"},{"COMSPEC","C:\\Willows\\System32\\cmd.exe"},
   {"GIT_PAGER","cat"},      /* git pipes its output through less.exe, an MSYS2 program (a whole Unix layer), which does not run here; "cat" means none */
@@ -652,7 +647,8 @@ static i32 WINAPI x_WillowsReadOutput(u32 pid, char *buf, u32 n){
   if(!buf && !n){ p->cap_on = 0; return 0; }
   u32 avail = p->cap_w - p->cap_r; if(n > avail) n = avail; for(u32 i = 0; i < n; i++) buf[i] = p->cap[(p->cap_r + i) % 32768]; p->cap_r += n; return (i32)n;
 }
-static i32 WINAPI x_WillowsProcessRunning(u32 pid){ if(!(pid > 0 && pid < MAXPROC && procs[pid].used)) return 0; return 1 | (procs[pid].con_in? 2 : 0); }   /* bit 1: it reads console input */
+static i32 WINAPI x_WillowsProcessRunning(u32 pid){ if(!(pid > 0 && pid < MAXPROC && procs[pid].used)) return 0;
+  return 1 | (procs[pid].con_in? 2 : 0) | (procs[pid].img.gui || wm_proc_windows((int)pid)? 4 : 0); }      /* bit 1: it reads console input; bit 2: a program with windows (Willows' own ones are console programs by their header) */
 static BOOL WINAPI x_Beep(DWORD f, DWORD d){ (void)f;(void)d; return 1; }
 static BOOL WINAPI x_SetHandleInformation(HANDLE h, DWORD m, DWORD f){ (void)h;(void)m;(void)f; return 1; }
 static BOOL WINAPI x_IsDBCSLeadByteEx(u32 cp, u8 c){ (void)cp;(void)c; return 0; }
@@ -692,7 +688,7 @@ static BOOL WINAPI x_GetFileNameW(void *c){ (void)c; return 0; }
 static HANDLE WINAPI x_imm0(void){ return 0; }
 
 const struct export x_exports[] = {
-  XD("secur32",InitSecurityInterfaceA), XD("secur32",InitSecurityInterfaceW), XD("secur32",GetUserNameExW), XD("secur32",LsaGetUserName), XD("advapi32",LsaGetUserName), XD("advapi32",LsaFreeMemory), XD("secur32",LsaFreeMemory), X(GetComputerNameExW), X(AreFileApisANSI), X(WillowsReadOutput), X(WillowsProcessRunning), X(Beep), X(SetHandleInformation), X(IsDBCSLeadByteEx), X(LocalFileTimeToFileTime), X(GlobalMemoryStatus), X(ReadConsoleW),  X(FindFirstFileW), X(FindNextFileW), X(FindFirstFileExW), X(GetDateFormatW), X(GetTimeFormatW),
+  XD("secur32",GetUserNameExW), XD("secur32",LsaGetUserName), XD("advapi32",LsaGetUserName), XD("advapi32",LsaFreeMemory), XD("secur32",LsaFreeMemory), X(GetComputerNameExW), X(AreFileApisANSI), X(WillowsReadOutput), X(WillowsProcessRunning), X(Beep), X(SetHandleInformation), X(IsDBCSLeadByteEx), X(LocalFileTimeToFileTime), X(GlobalMemoryStatus), X(ReadConsoleW),  X(FindFirstFileW), X(FindNextFileW), X(FindFirstFileExW), X(GetDateFormatW), X(GetTimeFormatW),
   {"kernel32","GetCommState",x_fail0}, {"kernel32","SetCommState",x_fail0}, {"kernel32","SetCommBreak",x_fail0}, {"kernel32","ClearCommBreak",x_fail0}, {"kernel32","SetCommTimeouts",x_fail0},
 {"ole32","CoCreateInstance",x_CoCreateInstance},
   XD("advapi32",AllocateAndInitializeSid), XD("advapi32",EqualSid), XD("advapi32",GetLengthSid), XD("advapi32",CopySid), XD("advapi32",InitializeSecurityDescriptor), XD("advapi32",SetSecurityDescriptorDacl), XD("advapi32",SetSecurityDescriptorOwner),

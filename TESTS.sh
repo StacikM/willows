@@ -69,7 +69,8 @@ if command -v rustc >/dev/null; then
   if rustc --edition 2021 -O --test -o build/dev/partstest src/rust/src/parts.rs >"$OUT/partstest.txt" 2>&1 && build/dev/partstest >>"$OUT/partstest.txt" 2>&1; then pass "reading (damaged) partition tables (parts.rs)"; else fail "parts.rs" "see $OUT/partstest.txt"; fi
   if rustc --edition 2021 -O --test -o build/dev/shelltest src/rust/src/shell.rs >"$OUT/shelltest.txt" 2>&1 && SHELL_FILES=$(ls apps/shelltest.exe 2>/dev/null) && SHELL_FILES=${SHELL_FILES:-apps/hello.exe} build/dev/shelltest >>"$OUT/shelltest.txt" 2>&1
   then pass "(damaged) shortcuts and icons (shell.rs)"; else fail "shell.rs" "see $OUT/shelltest.txt"; fi
-else skip "parts.rs, shell.rs (Rust is not installed)"; fi
+  if rustc --edition 2021 -O --test -o build/dev/certtest src/rust/src/cert.rs >"$OUT/certtest.txt" 2>&1 && build/dev/certtest >>"$OUT/certtest.txt" 2>&1; then pass "(damaged) certificates (cert.rs)"; else fail "cert.rs" "see $OUT/certtest.txt"; fi
+else skip "parts.rs, shell.rs, cert.rs (Rust is not installed)"; fi
 # pretend USB sticks with FAT12, FAT16, FAT32 and exFAT, written by Linux and QEMU (made once, then kept in build/dev/fat)
 FAT=build/dev/fat; tools/dev/fatimages.sh >"$OUT/fatimages.txt" 2>&1; fats=
 for i in fat12 fat16 fat32 exfat; do if [ -s $FAT/$i.img ] && [ -s $FAT/$i.txt ]; then fats="$fats${fats:+,}$PWD/$FAT/$i.img=$PWD/$FAT/$i.txt"; else skip "$i.img could not be made (see $OUT/fatimages.txt)"; fi; done
@@ -311,7 +312,7 @@ LOOK=build/dev/testdata-look; rm -rf "$LOOK"; mkdir -p "$LOOK/Documents"; rm -f 
 ffmpeg -v error -y -f lavfi -i color=c=0xC8283C:s=1600x450 -f lavfi -i color=c=0x143CB4:s=1600x450 -filter_complex vstack -frames:v 1 "$LOOK/Documents/photo.jpg"
 if TESTDATA=$LOOK tools/dev/mktest.sh "settings" >>"$OUT/mktest.log" 2>&1; then mkdir -p build/dev/vm-look; mv build/dev/test.img build/dev/vm-look/test.img
   ( d="timeout 200 python3 tools/dev/drive.py --reuse"; export VM=look
-    $d 'until:Starting settings:60' wait3 at413,630 mb1 wait0.3 mb0 wait1 typephoto.jpg ret wait3 wheel-1 wheel-1 wheel-1 wheel-1 wheel-1 wheel-1 wheel-1 wheel-1 wheel-1 wheel-1 wait0.5 at771,419 mb1 wait0.3 mb0 wait0.5 shot1 \
+    $d 'until:Starting settings:60' wait3 at413,630 mb1 wait0.3 mb0 wait1 typephoto.jpg ret wait3 $(printf 'wheel-1 %.0s' $(seq 15)) wait0.5 at771,315 mb1 wait0.3 mb0 wait0.5 at921,605 mb1 wait0.3 mb0 wait0.5 shot1 \
       down down down down down wait0.5 at904,300 mb1 wait0.3 mb0 wait0.5 ctrl-shift-t wait2 typeshutdown ret off:30 >>"$OUT/drive-look.log" 2>&1; echo $? >"$OUT/off-look"; cp build/dev/vm-look/serial.txt "$OUT/serial-look1.txt"
     $d 'until:Starting settings:60' wait3 shot2 >>"$OUT/drive-look.log" 2>&1; cp build/dev/vm-look/serial.txt "$OUT/serial-look.txt"; cp build/dev/vm-look/2.png "$OUT/settings.png"
     python3 tools/dev/datafs.py build/dev/vm-look/test.img extract "$OUT/disk-look" >/dev/null 2>&1; rm -f build/dev/vm-look/test.img; : >"$OUT/done-look" ) &
@@ -320,6 +321,9 @@ else fail "making the Settings test disk" "see $OUT/mktest.log"; fi
 shellvm=; if [ -f apps/shelltest.exe ] && mk "shelltest gui"; then shellvm=shell
   loadvm shell "" 'until:shelltest gui:60' wait0.5 at1100,600 wait0.5 mb1 wait0.2 mb0 wait0.8 at1068,685 mb1 wait0.2 mb0 wait0.8 mb2 wait0.2 mb0 wait0.8 at1000,550 mb1 wait0.2 mb0 wait0.8 \
     at720,684 mb2 wait0.3 mb0 wait1 shot2 at760,585 mb1 wait0.3 mb0 wait1 shot1 ctrl-shift-t wait2 typeshutdown ret off:30; fi
+# Windows' encryption (Schannel, crypt32) and what git's helpers need, against github.com and a server of our own on this PC
+tlsvm=; if [ -f apps/tlstest.exe ] && command -v openssl >/dev/null && mk "sleep 4" "tlstest local > /Documents/tls.txt" "shutdown"; then tlsvm=tls
+  python3 tools/dev/tls_server.py 200 >"$OUT/tls_server.txt" 2>&1 & tlsserver=$!; loadvm tls "" off:90; fi
 # more CPU cores (smp.c): all of them start and run programs, on a BIOS PC and on a UEFI one, and everything else works as before
 CORES=build/dev/testdata-cores; rm -rf "$CORES"; mkdir -p "$CORES/System"; echo all >"$CORES/System/cores.cfg"
 cores(){ rm -f build/dev/test.img; TESTDATA=$CORES tools/dev/mktest.sh "sleep 2" "smptest > /Documents/c0.txt" "apitest > /Documents/c1.txt" "apitest2 > /Documents/c2.txt" "apitest3 > /Documents/c3.txt" "cxxtest > /Documents/c4.txt" "shelltest > /Documents/c5.txt" "wowtest > /Documents/c6.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1; }
@@ -330,7 +334,11 @@ for v in $corevms; do case $v in cores4) pc= ;; *) pc=modern ;; esac
 GATES=build/dev/testdata-gates; rm -rf "$GATES"; mkdir -p "$GATES/System"; echo gates >"$GATES/System/cores.cfg"; rm -f build/dev/test.img
 if TESTDATA=$GATES tools/dev/mktest.sh "sleep 2" "apitest > /Documents/g1.txt" "apitest2 > /Documents/g2.txt" "apitest3 > /Documents/g3.txt" "cxxtest > /Documents/g4.txt" "shelltest > /Documents/g5.txt" "wowtest > /Documents/g6.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1
 then loadvm gates "" off:120; else fail "making the disk for the gates" "see $OUT/mktest.log"; fi
-for v in load save msgbox look gates $shellvm $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+for v in load save msgbox look gates $shellvm $tlsvm $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+if [ -n "$tlsvm" ]; then kill $tlsserver 2>/dev/null; c="$OUT/disk-tls/Documents/tls.txt"
+  if grep -q 'ALL TESTS PASSED' "$c" 2>/dev/null && [ "$(cat "$OUT/off-tls")" = 0 ] && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-tls.txt"; then pass "Windows' encryption: every cipher, and bad certificates refused ($(sed -n 's/.*: \([0-9]* of [0-9]* checks\).*/\1/p' "$c"))"
+  else fail "tlstest" "see $c, $OUT/serial-tls.txt and $OUT/tls_server.txt"; fi
+else skip "tlstest (needs MinGW-w64 and openssl)"; fi
 l=$(grep '^load:' "$OUT/disk-load/Documents/load.txt" 2>/dev/null); w=$(echo "$l" | sed -n 's/.*Sleep(10) \([0-9]*\) ms.*/\1/p'); share=$(echo "$l" | sed -n 's/.*between \([0-9]*\) and.*/\1/p')
 if [ -z "$l" ]; then fail "busy threads" "no report: see $OUT/serial-load.txt"
 elif stood load; then fail "busy threads: the desktop stood still" "see $OUT/serial-load.txt"
@@ -350,7 +358,7 @@ if [ -n "$shellvm" ]; then cp build/dev/vm-shell/1.png "$OUT/shell.png" 2>/dev/n
 pixel(){ ffmpeg -v error -i "$1" -vf "crop=1:1:$2:$3" -f rawvideo -pix_fmt rgb24 - 2>/dev/null | od -An -tu1; }            # pixel PICTURE X Y: "r g b"
 near(){ [ $# = 6 ] && [ $(( ($1-$4)*($1-$4) + ($2-$5)*($2-$5) + ($3-$6)*($3-$6) )) -le 300 ]; }
 c="$OUT/disk-look/System/settings.cfg"
-if [ "$(cat "$OUT/off-look")" = 0 ] && [ "$(grep -c '^theme=100$\|^accent=2$\|^clock=12$\|^layout=us$' "$c" 2>/dev/null)" = 4 ] && near $(pixel "$OUT/settings.png" 1200 100) 200 40 60 && near $(pixel "$OUT/settings.png" 1200 600) 20 60 180 \
+if [ "$(cat "$OUT/off-look")" = 0 ] && [ "$(grep -c '^theme=100$\|^accent=2$\|^clock=12$\|^layout=us$\|^program_notes=0$' "$c" 2>/dev/null)" = 5 ] && near $(pixel "$OUT/settings.png" 1200 100) 200 40 60 && near $(pixel "$OUT/settings.png" 1200 600) 20 60 180 \
   && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-look1.txt" "$OUT/serial-look.txt"; then pass "Settings: a picture as wallpaper, colour and clock survive a restart ($OUT/settings.png)"; else fail "Settings" "see $c and $OUT/settings.png"; fi
 for v in save msgbox; do c="$OUT/disk-$v/Documents"; case $v in save) what="a Save window, then \"Save changes?\"" f=box.txt want=hallox ;; *) what="a message box" f=hello.txt want='not reached' ;; esac
   if stood $v; then fail "$what: the desktop stood still" "see $OUT/serial-$v.txt"

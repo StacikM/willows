@@ -71,13 +71,15 @@ static void ov_finish(u64 h, u8 *ov, u32 status, u32 bytes, int post){         /
   if(status==STATUS_PIPE_BROKEN){ struct pipe *p=pp(h); kdbg("  [pipe!] %p (%s) side %d: broken (refs %d/%d, connected %d) in pid %d\n",(void*)h,p->named? p->name : "anon",side(h),p->refs[0],p->refs[1],p->connected,cur->pid); }
   if(pipe_trace()) kdbg("  [pipe] %p: completed (status %x, %u bytes, event %p, %s) in pid %d\n",(void*)h,status,bytes,(void*)ev,queued? "packet queued" : "no port",cur->pid);
 }
-static void pipe_kick(struct pipe *p){                                          /* finish what can be finished */
+/* nobody at the other end (any more): a client is also alone after the server's DisconnectNamedPipe, though the server keeps its handle */
+static int peer_gone(struct pipe *p, int s){ return p->refs[1-s]<=0 || (p->named && s==1 && !p->connected); }
+static void pipe_kick(struct pipe *p){                                      /* finish what can be finished */
   for(int i=0;i<MAXPEND;i++){ struct pend *q=&PD[i]; if(!q->used || !pipe_is_handle(q->h) || pp(q->h)!=p) continue;
     int s=side(q->h);
     if(q->connect){ if(p->connected){ q->used=0; ov_finish(q->h,q->ov,0,0,1); } continue; }
     int rr=rx_ring(p,s);
     if(p->w[rr]!=p->r[rr]){ u32 got=ring_take(p,rr,q->buf,q->n); q->used=0; ov_finish(q->h,q->ov,0,got,1); }
-    else if(p->refs[1-s]<=0 && (!p->named || p->connected || s==1)){ q->used=0; ov_finish(q->h,q->ov,STATUS_PIPE_BROKEN,0,1); }
+    else if(peer_gone(p,s) && (!p->named || p->connected || s==1)){ q->used=0; ov_finish(q->h,q->ov,STATUS_PIPE_BROKEN,0,1); }
   }
 }
 static int pend_add(u64 h, int connect, u8 *buf, u32 n, u8 *ov){
@@ -111,13 +113,13 @@ int pipe_read_ov(u64 h, void *buf, u32 n, u32 *got, u8 *ov){
   if(rr<0){ win32_set_last_error(5); return 0; }                                  /* the write end cannot be read */
   if(ov){
     if(p->r[rr]!=p->w[rr]){ u32 k=ring_take(p,rr,buf,n); if(got) *got=k; ov_finish(h,ov,0,k,1); return 1; }
-    if(p->refs[1-s]<=0 && (!p->named || p->connected || s==1)){ kdbg("  [pipe!] %p (%s) side %d: read, other end closed (refs %d/%d) in pid %d\n",(void*)h,p->named? p->name : "anon",s,p->refs[0],p->refs[1],cur->pid); win32_set_last_error(ERR_BROKEN_PIPE); return 0; }
+    if(peer_gone(p,s) && (!p->named || p->connected || s==1)){ kdbg("  [pipe!] %p (%s) side %d: read, other end closed (refs %d/%d) in pid %d\n",(void*)h,p->named? p->name : "anon",s,p->refs[0],p->refs[1],cur->pid); win32_set_last_error(ERR_BROKEN_PIPE); return 0; }
     if(!pend_add(h,0,buf,n,ov)){ win32_set_last_error(8); return 0; }
     if(pipe_trace()) kdbg("  [pipe] %p: read %u bytes pending (pid %d)\n",(void*)h,n,cur->pid);
     win32_set_last_error(997); return 0;                                          /* ERROR_IO_PENDING */
   }
   while(p->r[rr]==p->w[rr]){
-    if(p->refs[1-s]<=0){ win32_set_last_error(ERR_BROKEN_PIPE); return 0; }       /* every writer is gone: end of file */
+    if(peer_gone(p,s)){ thread_end_wait(); win32_set_last_error(ERR_BROKEN_PIPE); return 0; }       /* every writer is gone: end of file */
     thread_note_wait("ReadFile(pipe)",h,(u64)CALLER()); idle_wait();
   }
   thread_end_wait();
@@ -127,7 +129,7 @@ int pipe_read(u64 h, void *buf, u32 n, u32 *got){ return pipe_read_ov(h,buf,n,go
 int pipe_write_ov(u64 h, const void *buf, u32 n, u32 *wrote, u8 *ov){
   struct pipe *p=pp(h); int s=side(h), tr=tx_ring(p,s); if(wrote) *wrote=0;
   if(tr<0){ win32_set_last_error(5); return 0; }
-  if(p->refs[1-s]<=0 && (!p->named || p->connected || s==1)){ kdbg("  [pipe!] %p (%s) side %d: write %u bytes, other end closed (refs %d/%d) in pid %d\n",(void*)h,p->named? p->name : "anon",s,n,p->refs[0],p->refs[1],cur->pid); win32_set_last_error(ERR_NO_DATA); return 0; }   /* nobody left to read */
+  if(peer_gone(p,s) && (!p->named || p->connected || s==1)){ kdbg("  [pipe!] %p (%s) side %d: write %u bytes, other end closed (refs %d/%d) in pid %d\n",(void*)h,p->named? p->name : "anon",s,n,p->refs[0],p->refs[1],cur->pid); win32_set_last_error(ERR_NO_DATA); return 0; }   /* nobody left to read */
   if(!ring_grow(p,tr,n)){ kdbg("  [pipe!] %p: write %u bytes, out of memory in pid %d\n",(void*)h,n,cur->pid); win32_set_last_error(8); return 0; }
   const u8 *d=buf; for(u32 i=0;i<n;i++) p->buf[tr][(p->w[tr]+i)%p->cap[tr]]=d[i];
   p->w[tr]+=n; if(wrote) *wrote=n;
@@ -143,7 +145,7 @@ static BOOL WINAPI i_CreatePipe(u64 *rd, u64 *wr, void *sa, DWORD size){
 static BOOL WINAPI i_PeekNamedPipe(u64 h, u8 *buf, DWORD n, DWORD *rd, DWORD *avail, DWORD *left){
   h=std_target(h); if(!pipe_is_handle(h)){ win32_set_last_error(ERR_INVALID_HANDLE); return 0; }
   struct pipe *p=pp(h); int rr=rx_ring(p,side(h)); if(rr<0){ win32_set_last_error(5); return 0; }
-  u32 have=p->w[rr]-p->r[rr]; if(have==0 && p->refs[1-side(h)]<=0){ win32_set_last_error(ERR_BROKEN_PIPE); return 0; }
+  u32 have=p->w[rr]-p->r[rr]; if(have==0 && peer_gone(p,side(h))){ win32_set_last_error(ERR_BROKEN_PIPE); return 0; }
   u32 k=have<n? have : n; if(buf) for(u32 i=0;i<k;i++) buf[i]=p->buf[rr][(p->r[rr]+i)%p->cap[rr]];
   if(rd) *rd=buf? k : 0; if(avail) *avail=have; if(left) *left=have>k? have-k : 0; return 1;
 }
@@ -178,7 +180,15 @@ static BOOL WINAPI i_ConnectNamedPipe(u64 h, u8 *ov){
   thread_end_wait(); return 1;
 }
 static BOOL WINAPI i_DisconnectNamedPipe(u64 h){
-  if(!pipe_is_handle(h) || !pp(h)->named) return 0; struct pipe *p=pp(h); p->connected=0; p->refs[1]=0; memset(p->own[1],0,MAXPROC); for(int i=0;i<2;i++) p->r[i]=p->w[i]=0; return 1;
+  if(!pipe_is_handle(h) || !pp(h)->named) return 0; struct pipe *p=pp(h); p->connected=0; p->refs[1]=0; memset(p->own[1],0,MAXPROC); for(int i=0;i<2;i++) p->r[i]=p->w[i]=0;
+  pipe_kick(p); SCHED_WAKE(); return 1;                                         /* (git ends its colour-output thread, a client of its own pipe, this way) */
+}
+/* FlushFileBuffers: wait until the other side has read everything (programs do it before DisconnectNamedPipe, which throws the rest away) */
+int pipe_flush(u64 h){
+  struct pipe *p=pp(h); int s=side(h), tr=tx_ring(p,s); if(tr<0){ win32_set_last_error(5); return 0; }
+  thread_note_wait("FlushFileBuffers(pipe)",h,(u64)CALLER());
+  while(p->r[tr]!=p->w[tr] && !peer_gone(p,s)) idle_wait();
+  thread_end_wait(); return 1;
 }
 /* GetOverlappedResult: the result of an asynchronous operation (any handle: files complete at once, pipes may be pending) */
 static BOOL WINAPI i_GetOverlappedResultEx(u64 h, u8 *ov, DWORD *n, DWORD ms, BOOL al){

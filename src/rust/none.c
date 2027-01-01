@@ -16,4 +16,10 @@ void *fat_open(int d, u64 base, u64 total, struct vnode *root){ (void)d; (void)b
 void fat_close(void *v){ (void)v; } void fat_label(void *v, char *out, u64 max){ (void)v; (void)max; *out=0; }
 int fat_list(void *v, const struct vnode *d, void *c, void (*each)(void*,const char*,int,u64,u64,const struct vnode*)){ (void)v; (void)d; (void)c; (void)each; return 0; }
 int fat_read(void *v, const struct vnode *f, u64 pos, void *b, u64 n){ (void)v; (void)f; (void)pos; (void)b; (void)n; return -1; }
+/* (crypt32 reads no certificates; whether a server can be trusted is BearSSL's work and still is checked) */
+int cert_read(const u8 *p, u32 n, void *out){ (void)p; (void)n; (void)out; return 0; }
+int cert_ext(const u8 *p, u32 n, const void *exts, u32 i, void *out){ (void)p; (void)n; (void)exts; (void)i; (void)out; return 0; }
+int cert_alt_name(const u8 *p, u32 n, u32 i, void *out){ (void)p; (void)n; (void)i; (void)out; return -1; }
+int cert_attribute(const u8 *p, u32 n, u32 kind, void *out){ (void)p; (void)n; (void)kind; (void)out; return 0; }
+u32 cert_oid_text(const u8 *p, u32 n, char *out, u32 max){ (void)p; (void)n; if(max) *out=0; return 0; }
 void rust_test_panic(void){ kernel_panic_regs("test panic (no Rust in this build)",0); }

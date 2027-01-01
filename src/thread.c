@@ -63,6 +63,7 @@ u32 thread_cur_tid(void){ u64 *t=teb_now(); return t? *(u32*)((u8*)t+0x48) : 4; 
 enum { KO_EVENT=1, KO_MUTEX, KO_SEMA, KO_THREAD, KO_IOCP, KO_TIMER };
 struct packet { u64 key, ov; u32 bytes; };
 struct kobj { u8 used, kind, manual, done; i32 refs, count, max; u32 owner, tid, code; int thr; char name[64]; struct packet *q; u32 qh, qt, qcap;   /* q: completion packets (KO_IOCP) */
+  u8 net;                                                            /* KO_EVENT: sockets set it (WSAEventSelect) */
   u8 armed; u32 due, period; u64 apc_fn, apc_arg; struct thread *apc_thr;                                                    /* KO_TIMER: due/period in ticks (ms) */
   u8 own[MAXPROC]; };                                                /* each process's references (released when it exits, as Windows closes a dead process's handles) */
 static struct kobj ko[MAXKO];
@@ -144,7 +145,8 @@ static int sig(HANDLE h, int consume){
   if(h==(HANDLE)-1 || h==(HANDLE)-2) return 0;
   struct kobj *o=ko_get(h); if(!o) return -1;
   switch(o->kind){
-    case KO_EVENT: if(!o->count) return 0; if(consume && !o->manual) o->count=0; return 1;
+    case KO_EVENT: if(o->net && !o->count && ws_event_poll(h)) o->count=1;       /* (looked at when somebody waits, like ws_async_poll) */
+      if(!o->count) return 0; if(consume && !o->manual) o->count=0; return 1;
     case KO_SEMA: if(o->count<=0) return 0; if(consume) o->count--; return 1;
     case KO_MUTEX: { u32 me=thread_cur_tid(); if(o->count && o->owner!=me) return 0; if(consume){ o->owner=me; o->count++; } return 1; }
     case KO_THREAD: return !thr_alive(o);
@@ -218,6 +220,9 @@ static HANDLE make_event(const char *name, BOOL manual, BOOL init){
   if(!ex){ o->manual=manual!=0; o->count=init!=0; set_err(0); } else set_err(183);    /* ERROR_ALREADY_EXISTS */
   return ko_handle(o);
 }
+/* for winsock.c: events that sockets set */
+int kobj_net_event(u64 h){ struct kobj *o=ko_get(h); if(!o || o->kind!=KO_EVENT) return 0; o->net=1; return 1; }
+static HANDLE WINAPI_ t_WSACreateEvent(void){ return make_event(0,1,0); }
 static HANDLE WINAPI_ t_CreateEventA(void *sa, BOOL man, BOOL init, const char *n){ (void)sa; return make_event(n,man,init); }
 static HANDLE WINAPI_ t_CreateEventW(void *sa, BOOL man, BOOL init, const u16 *n){ (void)sa; char a[128]; w2a_(n,a,128); return make_event(n? a : 0,man,init); }
 static HANDLE WINAPI_ t_CreateEventExA(void *sa, const char *n, DWORD fl, DWORD acc){ (void)sa;(void)acc; return make_event(n,fl&1,fl&2); }
@@ -597,6 +602,7 @@ static BOOL WINAPI_ t_DuplicateHandle(HANDLE sp, HANDLE sh, HANDLE tp, HANDLE *t
     pipe_addref_for(sh,tpid); if(opt&1) pipe_close_for(sh,spid); }
   if(map_is_handle(sh)){ map_addref(sh); if(opt&1) map_close(sh); }              /* file mappings are reference-counted too */
   if(fs_is_handle(sh)){ extern void fs_haddref(u64); fs_haddref(sh); if(opt&1) fs_hclose(sh); }   /* and files */
+  if(sh>=0x8000 && sh<0x8000+MAXPROC && !(opt&1)) proc_hold((int)(sh-0x8000),0);
   if(th) *th=sh; return 1;                                         /* other handles are global: a duplicate is the same value */
 }
 /* C runtime thread functions */
@@ -647,6 +653,7 @@ const struct export thread_exports[] = {
   {"ntdll","RtlInitializeConditionVariable",t_InitializeConditionVariable}, {"ntdll","RtlWakeConditionVariable",t_WakeConditionVariable},
   {"ntdll","RtlWakeAllConditionVariable",t_WakeConditionVariable}, TN(RtlSleepConditionVariableCS), TN(RtlSleepConditionVariableSRW), TN(RtlRunOnceExecuteOnce),
   {"ntdll","RtlRunOnceInitialize",t_InitOnceInitialize},
+  {"ws2_32","WSACreateEvent",t_WSACreateEvent}, {"ws2_32","WSASetEvent",t_SetEvent}, {"ws2_32","WSAResetEvent",t_ResetEvent}, {"ws2_32","WSAWaitForMultipleEvents",t_WaitForMultipleObjectsEx},
   TC(_beginthreadex), TC(_beginthread), TC(_endthreadex), TC(_endthread),
 };
 const unsigned thread_nexports = sizeof thread_exports / sizeof *thread_exports;

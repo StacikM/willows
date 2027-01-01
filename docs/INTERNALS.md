@@ -188,7 +188,13 @@ without the file it uses one core and leaves the others asleep.
   runs X with the caller's output and returns its exit code; `cmd` and `cmd /k` open a window. Batch files do not run. A program named
   without a folder is also looked for in the caller's folder and in `PATH`.
 - MSYS2/Cygwin programs (git's `bash`, `less`...) do not run: they need fixed addresses and `fork`. `GIT_PAGER=cat` keeps git away from `less`.
-  Schannel (TLS through SSPI) is missing too, so git cannot reach `https://` addresses.
+  `git clone https://...`, `fetch` and `pull` work (PortableGit's `cmd\git.exe`); git over SSH does not yet.
+- A process handle is the number of its slot in `procs`. A slot whose handle a program still holds is used again only when no other is
+  left (`proc_hold` in `src/proc.c`), so the exit code of a program that has ended can still be asked for.
+- The Terminal waits for a console program until it ends (Ctrl+C gives the prompt back; the program goes on). One that has a window gives
+  the prompt back after a quiet moment, and so does everything started with `run` (`run sshd`).
+- "> Starting ..." and "< ... exited" lines are `knote` (`src/console.c`): always in the serial log, in the Console window unless
+  Settings > Appearance > Program messages is off.
 - Unimplemented Windows APIs are reported by name when called; optional ones return a failure instead of stopping the program.
 - 32-bit (PE32) programs run in the CPU's compatibility mode (`src/wow.c`). Each import is a stub that switches to 64-bit
   mode; `wow_dispatch` reads the function's signature from `src/wowsig.h`, widens the arguments, converts structures whose layout
@@ -322,6 +328,11 @@ from can be installed, erasing needs the word ERASE, and the program asks for th
   (`src/trust_anchors.h`; `tools/mkcerts.sh` regenerates it). Certificates are verified: chain, host name and dates. Programs get it
   through WinINet (`InternetOpenUrl`, `InternetReadFile`, `HttpQueryInfo`; redirects, chunked) and URLMon. Programs that bring their
   own TLS (Firefox) use `BCryptGenRandom` and friends.
+- Windows' own encryption, which git and curl use: Schannel through SSPI (`src/schannel.c`, `secur32`) runs BearSSL's engine on the
+  program's buffers, and `src/crypt32.c` has certificates, stores, chains and the name check. Certificates come from strangers, so
+  their fields are read in Rust (`src/rust/src/cert.rs`); whether one is trusted is BearSSL's decision. An expired, unknown or
+  wrong-name certificate is refused unless the program asked to check by itself. Only TLS 1.2, only the client side, no client
+  certificates, no PFX files, no renegotiation, only for 64-bit programs. Nobody looks up whether a certificate was revoked.
 - Not supported: TLS 1.3 in the built-in client, IPv6, other network and Wi-Fi cards, WPA3, IP fragments, DHCP renewal.
 
 ## Willows' own browser
@@ -351,7 +362,9 @@ ES modules, Web Workers, canvas, media, iframes.
 ## Test programs
 `apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 48
 checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `shelltest` (MinGW-w64 too) checks shortcuts, icons, the
-tray, the taskbar and what installers, git and Firefox Portable need: 40 checks; `shelltest gui` shows the first ones, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 58 checks. `nettest` checks HTTP, `dlltest`
+tray, the taskbar and what installers, git and Firefox Portable need: 40 checks; `shelltest gui` shows the first ones, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 58 checks.
+`tlstest` (MinGW-w64) checks Windows' encryption, certificates, socket events and what git's helpers need, with github.com; `tlstest local` also with
+`tools/dev/tls_server.py` on the PC that runs the VM: 31 checks. `nettest` checks HTTP, `dlltest`
 the DLL loader, `jstest "1+2"` QuickJS.
 
 ## Languages in the kernel

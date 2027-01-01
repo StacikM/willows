@@ -221,14 +221,21 @@ static void release_pipes(struct proc *p){                 /* the child's copies
   for(int k=0;k<p->ninh;k++){ u64 h=p->inh[k]; if(map_is_handle(h)) map_close(h); }   /* inherited mappings (objects: kobj_proc_exit) */
   p->ninh=0;
 }
+/* Whoever started a program can ask how it ended for as long as it keeps the process handle, also after the end (git: OpenProcess on a helper that
+   was quicker than git itself). So a slot, which is the process's id, goes to another program only when nobody holds it, or nothing else is free */
+static u8 held_by[MAXPROC], held_n[MAXPROC];
+void proc_hold(int pid, int first){ if(first){ held_by[pid]=(u8)cur->pid; held_n[pid]=1; } else if(held_n[pid] && held_by[pid]==cur->pid && held_n[pid]<255) held_n[pid]++; }
+void proc_let_go(int pid){ if(held_n[pid] && held_by[pid]==cur->pid) held_n[pid]--; }
+int proc_held(int pid){ return held_n[pid] && held_by[pid]==cur->pid; }
+static void held_exit(int pid){ for(int i=0;i<MAXPROC;i++) if(held_by[i]==pid) held_n[i]=0; }
 void proc_exit(int code){
   struct proc *p=cur; int slot=mine()->slot;
   if(p->killer && p->killer!=slot+1) for(;;) schedule();                 /* another of its threads is ending it already, or somebody else is */
   p->killer=slot+1; sched_stop(p->pid,-1);
   proc_last_exit[p->pid]=code;
   release_pipes(p);
-  p->cap_on=0;                                        /* the exit note belongs on the Console, not in the terminal output */
-  con_quiet++; kprintf("\n< %s exited with code %u (0x%x)\n",p->name,(u32)code,(u32)code); con_quiet--;
+  p->cap_on=0;                                        /* nothing it has left to say belongs in the terminal's output */
+  knote("\n< %s exited with code %u (0x%x)\n",p->name,(u32)code,(u32)code);
   wm_cleanup(p->pid);
   winmm_proc_exit(p->pid); audio_proc_exit(p->pid);   /* its sound devices and streams (before its memory goes) */
   thread_kill_all(p->pid);
@@ -239,7 +246,7 @@ void proc_exit(int code){
   kobj_proc_exit(p->pid);                             /* and the events, mutexes, threads ... it still had handles to */
   { extern void veh_proc_exit(int); veh_proc_exit(p->pid); seh_proc_exit(p->pid); }   /* its exception handlers, function tables and filter */
   pe_unload(p->img.base); if(p->cr3){ p->cr3=0; mm_space_use(0); mm_space_free(p->pid); }
-  p->used=0;
+  held_exit(p->pid); p->used=0;
   for(;;) schedule();                                /* never resumed */
 }
 
@@ -251,8 +258,8 @@ void proc_kill(int pid){                             /* close button on a window
   p->killer=-1; sched_stop(pid,-1);
   if(!p->used || p->killer!=-1) return;                                   /* (it ended by itself meanwhile) */
   release_pipes(p);
-  con_quiet++; kprintf("\n< %s closed\n",p->name); con_quiet--;
-  wm_cleanup(pid); p->used=0; thread_kill_all(pid); dll_cleanup(pid); vmem_cleanup(pid); heap_free_process(pid); pe_proc_exit(pid); kobj_proc_exit(pid); { extern void veh_proc_exit(int); veh_proc_exit(pid); seh_proc_exit(pid); } pe_unload(p->img.base); if(p->cr3){ p->cr3=0; mm_space_free(pid); }
+  knote("\n< %s closed\n",p->name);
+  held_exit(pid); wm_cleanup(pid); p->used=0; thread_kill_all(pid); dll_cleanup(pid); vmem_cleanup(pid); heap_free_process(pid); pe_proc_exit(pid); kobj_proc_exit(pid); { extern void veh_proc_exit(int); veh_proc_exit(pid); seh_proc_exit(pid); } pe_unload(p->img.base); if(p->cr3){ p->cr3=0; mm_space_free(pid); }
 }
 
 static int name_matches(const char *app, const char *want){             /* "notepad" matches "notepad.exe" */
@@ -263,10 +270,11 @@ static char next_exe[FS_PATH];                       /* canonical path of the .e
 void proc_set_next_exe(const char *canon){ unsigned k=0; if(canon) for(;canon[k]&&k<FS_PATH-1;k++) next_exe[k]=canon[k]; next_exe[k]=0; }
 static int spawn_core(const char *display, const void *data, u64 size, const char *cmdline, const char *cwd){
   char exe[FS_PATH]; memcpy(exe,next_exe,sizeof exe); next_exe[0]=0;
-  int slot=-1; for(int i=1;i<MAXPROC;i++) if(!procs[i].used){ slot=i; break; }
+  int slot=-1; for(int i=1;i<MAXPROC;i++) if(!procs[i].used){ if(!held_n[i]){ slot=i; break; } if(slot<0) slot=i; }
+  if(slot>0) held_n[slot]=0;
   if(slot<0){ kdbg("  [proc!] %s cannot start: %d programs are running already\n",display,MAXPROC-1); return -1; }
   struct proc *p=&procs[slot];
-  con_quiet++; kprintf("\n> Starting %s (%u bytes)\n",display,(u32)size);
+  knote("\n> Starting %s (%u bytes)\n",display,(u32)size); con_quiet++;
   struct pe_image img; dll_cleanup(slot); memcpy(procs[slot].exe,exe,sizeof exe); pe_owner=slot;
   u64 mine_=mm_space_use(cur->cr3); int bad=pe_load(data,size,&img); pe_owner=0; con_quiet--;
   u64 cr3=mm_space_use(mine_); if(cr3==mine_) cr3=0;                      /* (a 32-bit program was loaded into page tables of its own) */

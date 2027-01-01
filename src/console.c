@@ -157,6 +157,11 @@ static void WINAPI vfmt(putfn put, void *cx, const char *f, margs ap0){
 static void put_con(char c, void *cx){ (void)cx; kputc(c); }
 static void put_ser(char c, void *cx){ (void)cx; ser_put(c); }
 void WINAPI kdbg(const char *f, ...){ margs ap; __builtin_ms_va_start(ap,f); vfmt(put_ser,0,f,ap); __builtin_ms_va_end(ap); }
+/* "X started", "X ended": the log, and the Console window unless switched off in Settings. Never the running program's own output: git reads
+   what its helpers write through pipes, and such a line in the middle would be taken for data */
+int con_notes=1;
+static void put_note(char c, void *cx){ (void)cx; ser_put(c); if(con_on && con_notes) con_put(c); }
+void WINAPI knote(const char *f, ...){ margs ap; con_quiet++; __builtin_ms_va_start(ap,f); vfmt(put_note,0,f,ap); __builtin_ms_va_end(ap); con_quiet--; }      /* (quiet: no Console window opens for it) */
 void WINAPI kvprintf(const char *f, margs ap){ vfmt(put_con,0,f,ap); }
 void WINAPI kprintf(const char *f, ...){ margs ap; __builtin_ms_va_start(ap,f); vfmt(put_con,0,f,ap); __builtin_ms_va_end(ap); }
 

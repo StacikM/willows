@@ -35,6 +35,8 @@ iphlpapi userenv crypt32 winspool urlmon msimg32 netapi32 mpr wtsapi32 powrprof 
 # structures that no function names, but messages and wow.c's own functions need
 STRUCTS = "CREATESTRUCTW WINDOWPOS NCCALCSIZE_PARAMS DRAWITEMSTRUCT MEASUREITEMSTRUCT DELETEITEMSTRUCT COMPAREITEMSTRUCT COPYDATASTRUCT NMHDR MENUITEMINFOW MDICREATESTRUCTW".split()
 SKIP = {"RtlAddFunctionTable", "RtlUnwind", "RtlUnwindEx", "RtlVirtualUnwind", "RtlLookupFunctionEntry", "RtlCaptureContext"}
+# DLLs with structures inside structures, which only 64-bit programs get (schannel.c, crypt32.c), except for these functions
+ONLY64 = {"crypt32", "secur32"}; BUT = {"CryptStringToBinaryA", "CryptStringToBinaryW", "CryptBinaryToStringA", "CryptBinaryToStringW", "GetUserNameExW", "LsaGetUserName", "LsaFreeMemory"}
 KINDS = dict(v=0, I=1, N=2, L=3, F=4, D=5, P=6, S=7, s=8, C=9, E=10, W=11, V=12, X=13, f=14, A=15)
 """v nothing; I 32 bits; N a number, handle or pointer as wide as an address (sign-extended: programs' memory is below 2 GB); L 64 bits, two words;
 F float, D double; P points at one N; S points at a structure to convert there and back; s the same, only there (const); C a function of the
@@ -166,7 +168,7 @@ class Out:
 def main():
     names = kernel_exports(os.path.join(ROOT, "kernel64.elf")); f32, _t1 = parse("i686-w64-mingw32"); f64, _t2 = parse("x86_64-w64-mingw32"); out = Out(); funcs = {}; left = []
     for n in sorted(names):
-        if n in SKIP or n.startswith("Willows"): continue
+        if n in SKIP or n.startswith("Willows") or (names[n] in ONLY64 and n not in BUT): continue
         a, b = f32.get(n), f64.get(n)
         if n in EXTRA: funcs[n] = list(EXTRA[n]); continue
         try:

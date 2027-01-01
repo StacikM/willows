@@ -512,7 +512,8 @@ static int fd_new(HANDLE h, int text, int app, int dev){
   set_errno(24); return -1;                                          /* EMFILE */
 }
 static void ucrt_proc_reset_startup(int pid); int crt_fmode(void); void crt_fmode_reset(int pid);      /* (the last two: win32.c) */
-void ucrt_proc_reset(int pid){ if(pid>=0 && pid<MAXPROC){ memset(fds[pid],0,sizeof fds[pid]); crt_fmode_reset(pid); ucrt_proc_reset_startup(pid); } }   /* a new process in this slot */
+static void files_reset(int pid);
+void ucrt_proc_reset(int pid){ if(pid>=0 && pid<MAXPROC){ memset(fds[pid],0,sizeof fds[pid]); files_reset(pid); crt_fmode_reset(pid); ucrt_proc_reset_startup(pid); } }   /* a new process in this slot */
 static BOOL rd(HANDLE h, void *b, u32 n, u32 *got){ return KCALL(BOOL (W_*)(HANDLE,void*,u32,u32*,void*),ReadFile)(h,b,n,got,0); }
 static BOOL wr(HANDLE h, const void *b, u32 n, u32 *put){ return KCALL(BOOL (W_*)(HANDLE,const void*,u32,u32*,void*),WriteFile)(h,b,n,put,0); }
 static i64 seek_h(HANDLE h, i64 off, int wh){ i64 np=0; if(!KCALL(BOOL (W_*)(HANDLE,i64,i64*,DWORD),SetFilePointerEx)(h,off,&np,(DWORD)wh)) return -1; return np; }
@@ -571,7 +572,7 @@ static int W_ u__chsize(int fd, i32 sz){ return u__chsize_s(fd,sz)? -1 : 0; }
 static int W_ u__setmode(int fd, int m){ struct fdent *f=fd_get(fd); if(!f){ set_errno(EBADF); return -1; } int old=f->text? O_TEXT : O_BINARY; f->text= !(m&O_BINARY); return old; }
 static int W_ u__isatty(int fd){ struct fdent *f=fd_get(fd); if(!f) return 0; HANDLE t=std_target(f->h); return is_std(t) || t==H_NUL? 0x40 : 0; }
 static HANDLE W_ u__get_osfhandle(int fd){ struct fdent *f=fd_get(fd); if(!f){ set_errno(EBADF); return (HANDLE)-1; } return f->h; }
-static int W_ u__open_osfhandle(HANDLE h, int fl){ return fd_new(h,!(fl&O_BINARY),(fl&O_APPEND)!=0,h==3||h==7||h==11); }
+static int W_ u__open_osfhandle(HANDLE h, int fl){ return fd_new(h,(fl&O_TEXT)!=0,(fl&O_APPEND)!=0,h==3||h==7||h==11); }      /* (binary unless asked for text, whatever _fmode says: git's pipes) */
 static HANDLE dup_h(HANDLE h){ HANDLE n=h; KCALL(BOOL (W_*)(HANDLE,HANDLE,HANDLE,HANDLE*,DWORD,BOOL,DWORD),DuplicateHandle)((HANDLE)-1,h,(HANDLE)-1,&n,0,1,2); return n; }
 static int W_ u__dup(int fd){ struct fdent *f=fd_get(fd); if(!f){ set_errno(EBADF); return -1; } HANDLE h=dup_h(f->h); return fd_new(h,f->text,f->append,is_std(h)); }
 static int W_ u__dup2(int a, int b){
@@ -590,11 +591,14 @@ static int W_ u__setmaxstdio(int n){ return n; }
 struct ufile { char *ptr; char *base; int cnt; int flags; int fd; int bufsiz; char *tmp; int unget[4]; int nunget; u8 used, eof, err, owner_pid; };
 #define MAXFILE 256
 static struct ufile files_[MAXFILE];
-static struct ufile *stdf(int i){ struct ufile *f=&files_[i]; if(!f->used){ f->used=1; f->fd=i; } return f; }
-static int is_file(void *p){ return (u8*)p>=(u8*)files_ && (u8*)p<(u8*)(files_+MAXFILE) && ((struct ufile*)p)->used; }
+static struct ufile std_[MAXPROC][3];                               /* stdin, stdout, stderr: every process has its own ("end of file" on one's stdin once ended git's helpers at their first read) */
+static struct ufile *stdf(int i){ struct ufile *f=&std_[cur? cur->pid : 0][i]; if(!f->used){ f->used=1; f->fd=i; } return f; }
+static int is_stdf(void *p){ return (u8*)p>=(u8*)std_ && (u8*)p<(u8*)(std_+MAXPROC); }
+static int is_file(void *p){ return (is_stdf(p) || ((u8*)p>=(u8*)files_ && (u8*)p<(u8*)(files_+MAXFILE))) && ((struct ufile*)p)->used; }
+static void files_reset(int pid){ memset(std_[pid],0,sizeof std_[pid]); for(int i=0;i<MAXFILE;i++) if(files_[i].used && files_[i].owner_pid==pid) files_[i].used=0; }      /* (programs end without fclose) */
 static struct ufile *W_ u___acrt_iob_func(u32 i){ return stdf((int)(i%3)); }
-static struct ufile *W_ u___iob_func(void){ stdf(0); stdf(1); stdf(2); return files_; }
-static struct ufile *file_from_fd(int fd){ if(fd<0) return 0; for(int i=3;i<MAXFILE;i++) if(!files_[i].used){ struct ufile *f=&files_[i]; memset(f,0,sizeof *f); f->used=1; f->fd=fd; f->owner_pid=(u8)(cur? cur->pid : 0); return f; } set_errno(24); return 0; }
+static struct ufile *W_ u___iob_func(void){ stdf(1); stdf(2); return stdf(0); }
+static struct ufile *file_from_fd(int fd){ if(fd<0) return 0; for(int i=0;i<MAXFILE;i++) if(!files_[i].used){ struct ufile *f=&files_[i]; memset(f,0,sizeof *f); f->used=1; f->fd=fd; f->owner_pid=(u8)(cur? cur->pid : 0); return f; } set_errno(24); return 0; }
 static int mode_flags(const char *m){
   int fl=0; char c=m[0]; int plus=0, bin=0; for(const char *p=m+1;*p;p++){ if(*p=='+') plus=1; else if(*p=='b') bin=O_BINARY; else if(*p=='t') bin=O_TEXT; else if(*p==',') break; }
   if(c=='r') fl= plus? O_RDWR : O_RDONLY; else if(c=='w') fl=(plus? O_RDWR : O_WRONLY)|O_CREAT|O_TRUNC; else if(c=='a') fl=(plus? O_RDWR : O_WRONLY)|O_CREAT|O_APPEND; else return -1;
@@ -613,8 +617,8 @@ static int W_ u__wfopen_s(struct ufile **f, const wc *p, const wc *m){ *f=u__wfo
 static struct ufile *W_ u__wfsopen(const wc *p, const wc *m, int sh){ (void)sh; return u__wfopen(p,m); }
 static struct ufile *W_ u__fdopen(int fd, const char *m){ (void)m; return fd_get(fd)? file_from_fd(fd) : 0; }
 static struct ufile *W_ u__wfdopen(int fd, const wc *m){ (void)m; return fd_get(fd)? file_from_fd(fd) : 0; }
-static int W_ u_fclose(struct ufile *f){ if(!is_file(f)) return -1; int r=u__close(f->fd); if(f-files_>=3) f->used=0; return r; }
-static int W_ u__fcloseall(void){ int n=0; for(int i=3;i<MAXFILE;i++) if(files_[i].used && files_[i].owner_pid==cur->pid){ u_fclose(&files_[i]); n++; } return n; }
+static int W_ u_fclose(struct ufile *f){ if(!is_file(f)) return -1; int r=u__close(f->fd); if(!is_stdf(f)) f->used=0; return r; }
+static int W_ u__fcloseall(void){ int n=0; for(int i=0;i<MAXFILE;i++) if(files_[i].used && files_[i].owner_pid==cur->pid){ u_fclose(&files_[i]); n++; } return n; }
 static struct ufile *W_ u_freopen(const char *p, const char *m, struct ufile *f){ if(!is_file(f)) return 0; u__close(f->fd); int fl=mode_flags(m); int fd=open_a(p,fl<0? 0 : fl); if(fd<0) return 0; f->fd=fd; f->eof=f->err=0; f->nunget=0; return f; }
 static struct ufile *W_ u__wfreopen(const wc *p, const wc *m, struct ufile *f){ WPATH(a,p); char mm[16]; w2a_buf(m,mm,16); return u_freopen(a,mm,f); }
 static int W_ u_freopen_s(struct ufile **o, const char *p, const char *m, struct ufile *f){ *o=u_freopen(p,m,f); return *o? 0 : EINVAL; }

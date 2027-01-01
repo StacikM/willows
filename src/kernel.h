@@ -193,7 +193,7 @@ extern int pe_bits32;                                              /* the proces
 extern int heap_low;                                               /* heap_alloc: memory for a 32-bit program that is being started */
 /* ipc.c: anonymous and named pipes, file mappings (shared memory) */
 struct ramfile; struct export;
-int pipe_is_handle(u64 h); int pipe_read(u64 h, void *buf, u32 n, u32 *got); int pipe_write(u64 h, const void *buf, u32 n, u32 *wrote); void pipe_close(u64 h); void pipe_addref(u64 h);
+int pipe_is_handle(u64 h); int pipe_flush(u64 h); int pipe_read(u64 h, void *buf, u32 n, u32 *got); int pipe_write(u64 h, const void *buf, u32 n, u32 *wrote); void pipe_close(u64 h); void pipe_addref(u64 h);
 void pipe_addref_for(u64 h, int pid); void pipe_close_for(u64 h, int pid);   /* references held by a given process (released when it exits) */
 int pipe_is_path(const char *name); void pipe_proc_exit(int pid); u64 pipe_open_client(const char *name);
 int map_is_handle(u64 h); void map_close(u64 h); void map_addref(u64 h);
@@ -205,7 +205,7 @@ int proc_spawn_cmd(const char *name, const char *cmdline); int proc_spawn_cwd(co
 int proc_spawn_data(const char *name, const void *data, u64 size, const char *cmdline, const char *cwd);
 void proc_set_next_exe(const char *canon);      /* path of the file the next proc_spawn_data runs (GetModuleFileName, DLL search in the program's folder) */
 int shell_open(const char *path);          /* open a file or folder with the right program (double-click behaviour) */   /* name may omit .exe; cmdline is what GetCommandLine returns */
-extern int proc_last_exit[MAXPROC];
+extern int proc_last_exit[MAXPROC]; void proc_hold(int pid, int first); void proc_let_go(int pid); int proc_held(int pid);      /* process handles */
 #define USD_ADDR 0x7FFE0000ull                                       /* KUSER_SHARED_DATA */
 /* Addresses for 32-bit programs (mm.c). WIN: where programs without relocations want to be (0x400000, 0x1000000 ...); every process that needs it
    sees its own memory there (mm_space_new), so many can run at once. The kernel starts at WIN_HI (linker.ld). A32: their heaps, stacks and DLLs,
@@ -237,10 +237,11 @@ void wm_console_dirty(void);
 /* GDI surfaces: a process that calls GetDC gets a window with a backing bitmap */
 u64 wm_get_dc(u64 hwnd);
 void wm_gdi_rect(u64 dc,int x,int y,int w,int h,u32 rgb); void wm_gdi_pixel(u64 dc,int x,int y,u32 rgb);
-void wm_gdi_text(u64 dc,const struct font *f,int x,int y,const char *s,int n,u32 fg,u32 bg,int opaque); int wm_proc_focused(void); int wm_screen_h(void); int wm_screen_w(void); void wm_cursor_pos(int *x,int *y);
+void wm_gdi_text(u64 dc,const struct font *f,int x,int y,const char *s,int n,u32 fg,u32 bg,int opaque); int wm_proc_focused(void); int wm_proc_windows(int pid); int wm_screen_h(void); int wm_screen_w(void); void wm_cursor_pos(int *x,int *y);
 /* console window buffer (console.c) */
 #define CON_COLS 80
 #define CON_ROWS 25
+void WINAPI knote(const char *f, ...); extern int con_notes;   /* console.c: programs starting and ending */
 extern char con_buf[CON_ROWS][CON_COLS]; extern int con_cx, con_cy, con_on, con_quiet;   /* con_quiet: kernel log, don't pop up the window */
 void console_desktop(int on);
 extern volatile int kb_desktop; void kb_inject(char c);
@@ -356,7 +357,8 @@ void kernel_panic_regs(const char *reason, const struct panic_regs *r) __attribu
 void gfx_panic_mode(void); extern const struct export panic_exports[]; extern const unsigned panic_nexports;
 void seh_proc_exit(int pid);
 void ucrt_proc_reset(int pid); void thread_proc_reset(int pid); void com_proc_reset(int pid);   /* per-process tables, cleared when a slot gets a new process */
-extern const struct export net_exports[]; extern const unsigned net_nexports;
+int ws_event_poll(u64 h); int kobj_net_event(u64 h);           /* WSAEventSelect: winsock.c and thread.c */
+extern const struct export net_exports[];extern const unsigned net_nexports;
 
 /* rtc.c */
 u64 rtc_unix(void); u64 time_now(void); void unix_to_civil(u64 t,int *y,int *mo,int *d,int *h,int *mi,int *s,int *wd);

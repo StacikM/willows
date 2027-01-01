@@ -197,14 +197,14 @@ static BOOL WINAPI k_CloseHandle(HANDLE h){
   for(int i=0;i<cur->ninh;i++) if(cur->inh[i]==h){ cur->inh[i]=cur->inh[--cur->ninh]; break; }   /* an inherited handle closed by the child itself: not again at exit */
   if(kobj_close(h)) return 1; if(fs_is_handle(h)) fs_hclose(h);
   else if(pipe_is_handle(h)) pipe_close(h);
-  else if(map_is_handle(h)) map_close(h);
+  else if(map_is_handle(h)) map_close(h); else if(h>=0x8000 && h<0x8000+MAXPROC) proc_let_go((int)(h-0x8000));
   return 1; }
 static BOOL WINAPI k_TerminateProcess(HANDLE h, DWORD c){
   if(h==(HANDLE)-1 || h==0x8000+(HANDLE)cur->pid) exit_note("TerminateProcess",c,CALLER());
   if(h>=0x8000 && h<0x8000+MAXPROC){ int pid=(int)(h-0x8000); if(pid!=cur->pid){ proc_last_exit[pid]=c; proc_kill(pid); return 1; } }
   proc_terminate((int)c);   /* as on Windows: no DllMain(DETACH), so no C runtime exit callbacks (Firefox's ran off the main thread and crashed) */
 }
-static HANDLE WINAPI k_OpenProcess(DWORD acc, BOOL inh, DWORD pid){ (void)acc;(void)inh; return (pid>0&&pid<MAXPROC&&procs[pid].used)? 0x8000+pid : 0; }
+static HANDLE WINAPI k_OpenProcess(DWORD acc, BOOL inh, DWORD pid){ (void)acc;(void)inh; if(pid>0 && pid<MAXPROC && (procs[pid].used || proc_held((int)pid))){ proc_hold((int)pid,0); return 0x8000+pid; } last_error=87; return 0; }
 /* cmd.exe: the Terminal stands in for it. "cmd /c X" runs X with the caller's output and ends, "cmd" and "cmd /k X" open a window (git-cmd.exe:
    its X only makes "git" a doskey macro, and the folder it puts into PATH does the same here). full: the command line, rewritten */
 static int cmd_alias(const char *name, char *full, int max){
@@ -258,7 +258,7 @@ static BOOL WINAPI k_CreateProcessA(const char *app, char *cmd, void *pa, void *
       c->inh[c->ninh++]=h; }
   }
   if(fl&4) procs[pid].main_suspended=1;                                                      /* CREATE_SUSPENDED: runs after ResumeThread(hThread) */
-  if(pi){ memset(pi,0,24); *(u64*)pi=0x8000+pid; *(u64*)((u8*)pi+8)=thread_main_handle(pid); pi[4]=pid; pi[5]=8+pid*4; }   /* hProcess, hThread, ids */
+  if(pi){ proc_hold(pid,1); memset(pi,0,24); *(u64*)pi=0x8000+pid; *(u64*)((u8*)pi+8)=thread_main_handle(pid); pi[4]=pid; pi[5]=8+pid*4; }   /* hProcess, hThread, ids */
   kdbg("  [proc] CreateProcess by %s: pid %d%s (inherit %d, flags %x, %d handles:",cur->name,pid,(fl&4)? " (suspended)" : "",inh,fl,procs[pid].ninh);
   for(int i=0;i<procs[pid].ninh;i++) kdbg(" %p",(void*)procs[pid].inh[i]); kdbg(")\n");
   return 1;
@@ -557,7 +557,7 @@ static const struct export exports[] = {
   K(GetLastError), K(SetLastError), K(GetCommandLineA), K(GetCommandLineW), K(GetModuleHandleA), K(GetModuleHandleW),
   K(GetProcessHeap), K(HeapCreate), K(HeapAlloc), K(HeapFree), K(HeapSize), K(HeapReAlloc),
     K(GetTickCount), K(GetTickCount64),   K(lstrlenA), K(SetConsoleTitleA), K(LoadLibraryA), K(GetProcAddress),
-        K(GetCurrentProcess), K(CloseHandle), K(TerminateProcess), K(OpenProcess), K(CreateProcessA), K(GetExitCodeProcess), K(CreateToolhelp32Snapshot),
+        K(GetCurrentProcess), K(CloseHandle), {"ws2_32","WSACloseEvent",k_CloseHandle}, K(TerminateProcess), K(OpenProcess), K(CreateProcessA), K(GetExitCodeProcess), K(CreateToolhelp32Snapshot),
   K(Process32First), K(Process32Next), K(Process32FirstW), K(Process32NextW), K(GlobalMemoryStatusEx), K(GetComputerNameA),
   {"ntdll","NtClose",n_NtClose},
   {"advapi32","GetUserNameA",k_GetUserNameA}, {"shell32","ShellExecuteA",sh_ShellExecuteA}, {"user32","ExitWindowsEx",u_ExitWindowsEx},
@@ -613,6 +613,8 @@ static const struct export *tab(int t, unsigned *n){
     case 26: *n=wifi_nexports; return wifi_exports;                     /* WillowsWifiScan (wifi.c) */
     case 27: *n=install_nexports; return install_exports;               /* WillowsInstallStart (install.c) */
     case 28: { extern const struct export shellapi_exports[]; extern const unsigned shellapi_nexports; *n=shellapi_nexports; return shellapi_exports; }   /* (shellapi.cpp) */
+    case 29: { extern const struct export schannel_exports[]; extern const unsigned schannel_nexports; *n=schannel_nexports; return schannel_exports; }   /* TLS for programs (schannel.c) */
+    case 30: { extern const struct export crypt32_exports[]; extern const unsigned crypt32_nexports; *n=crypt32_nexports; return crypt32_exports; }   /* certificates (crypt32.c) */
     case 1: *n=sizeof exports/sizeof *exports; return exports;
     case 2: *n=fs_nexports; return fs_exports;
     case 3: *n=net_nexports; return net_exports;
@@ -630,8 +632,8 @@ static const struct export *tab(int t, unsigned *n){
     default: *n=inet_nexports; return inet_exports;
   }
 }
-static const signed char tab_order[29]={0,24,25,22,16,17,19,20,18,21,23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,26,27,28};   /* lookup order: first match wins */
-#define FOR_ALL(e) for(int _o=0,_t;_o<29 &&(_t=tab_order[_o],1);_o++) for(unsigned _n, _i=(tab(_t,&_n),0); _i<_n; _i++) for(const struct export *e=tab(_t,&_n)+_i; e; e=0)
+static const signed char tab_order[31]={0,24,25,22,16,17,19,20,18,21,23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,26,27,28,29,30};   /* lookup order: first match wins */
+#define FOR_ALL(e) for(int _o=0,_t;_o<31 &&(_t=tab_order[_o],1);_o++) for(unsigned _n, _i=(tab(_t,&_n),0); _i<_n; _i++) for(const struct export *e=tab(_t,&_n)+_i; e; e=0)
 static void *resolve_exact(const char *dll, const char *name){
   FOR_ALL(e) if(dll_eq(dll,e->dll) && strcmp(name,e->name)==0) return e->fn;
   return NULL;

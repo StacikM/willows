@@ -16,13 +16,13 @@ static char try_[160]; static int try_len; static const char *note;            /
 static HANDLE f_title;
 
 /* ---- the settings: key in settings.cfg, value when it is not there, range ---- */
-enum { O_ACCENT, O_GLASS, O_SHADOWS, O_ANIM, O_CLOCK, O_ADJUST, O_MSPEED, O_SWAP, O_MREV, O_PSIZE, O_TSPEED, O_TREV, O_TAP, O_KDELAY, O_KRATE, O_POWER, O_THEME,
+enum { O_ACCENT, O_GLASS, O_SHADOWS, O_ANIM, O_CLOCK, O_ADJUST, O_MSPEED, O_SWAP, O_MREV, O_PSIZE, O_TSPEED, O_TREV, O_TAP, O_KDELAY, O_KRATE, O_POWER, O_THEME, O_NOTES,
        O_VOLUME, O_BRIGHT, O_SHARP, O_LAYOUT, O_CORES, NOPT };
 static struct { const char *key; int val, min, max, step; } opt[NOPT] = {
   {"accent", 0, 0, 7, 1}, {"glass", 1, 0, 1, 1}, {"shadows", 1, 0, 1, 1}, {"animations", 1, 0, 1, 1}, {"clock", 24, 12, 24, 12}, {"clock_adjust", 0, -1440, 1440, 30},
   {"mouse_speed", 100, 30, 300, 10}, {"mouse_swap", 0, 0, 1, 1}, {"mouse_reverse", 0, 0, 1, 1}, {"pointer_size", 1, 1, 3, 1},
   {"touchpad_speed", 100, 30, 300, 10}, {"touchpad_reverse", 0, 0, 1, 1}, {"touchpad_tap", 1, 0, 1, 1}, {"key_delay", 500, 200, 1000, 50}, {"key_rate", 30, 2, 30, 1},
-  {"power_button", 0, 0, 2, 1}, {"theme", 0, 0, 100, 1}, {"volume", 100, 0, 100, 1}, {"brightness", 100, 1, 100, 1}, {"text", 1, 0, 1, 1}, {"layout", 0, 0, 1, 1}, {"cores", 0, 0, 1, 1} };
+  {"power_button", 0, 0, 2, 1}, {"theme", 0, 0, 100, 1}, {"program_notes", 1, 0, 1, 1}, {"volume", 100, 0, 100, 1}, {"brightness", 100, 1, 100, 1}, {"text", 1, 0, 1, 1}, {"layout", 0, 0, 1, 1}, {"cores", 0, 0, 1, 1} };
 static char q_[120];
 static const char *query(const char *k){ return API(kernel32, WillowsQuery)(k, q_, sizeof q_) ? q_ : 0; }       /* 0: this PC has no such thing */
 static int has_bright, has_pad, has_sound, cores_found, cores_used;
@@ -193,6 +193,8 @@ static void p_look(void){
   toggle("See-through panels", "The dock and menus let the wallpaper shine through", O_GLASS);
   toggle("Shadows", "Soft shadows around windows; off is a little faster", O_SHADOWS);
   toggle("Animations", "Windows and menus fade in", O_ANIM);
+  head("Console window");
+  toggle("Program messages", "Say when a program starts or closes", O_NOTES);
 }
 static void p_display(void){
   char b[80]; int r = API(kernel32, WillowsGetResolution)();

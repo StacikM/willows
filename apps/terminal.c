@@ -243,11 +243,11 @@ static void c_kill(int argc, char **argv, const char *in){
   HANDLE h = API(kernel32, OpenProcess)(1, 0, (DWORD)atoi(argv[1]));
   if(!h || !API(kernel32, TerminateProcess)(h, 1)) outp(RED "kill: no such process\n" RST); else outp("terminated %s\n", argv[1]);
 }
-static void watch_job(unsigned pid); static int job_capture;
+static void watch_job(unsigned pid); static int job_capture, job_run;      /* job_run: started with `run`, which waits for no program */
 static void c_run(int argc, char **argv, const char *in){
   (void)in; if(argc < 2){ outp("usage: run <program> [arguments]\n"); return; }
   char cmd[300]; int n = 0; for(int i = 1; i < argc && n < 280; i++) n += snprintf(cmd + n, sizeof cmd - n, "%s%s", i > 1 ? " " : "", argv[i]);
-  PROCESS_INFORMATION pi; if(API(kernel32, CreateProcessA)(0, cmd, 0, 0, 0, 0x40000000, 0, 0, 0, &pi)) watch_job(pi.pid); else outp(RED "run: %s: program not found\n" RST, argv[1]);
+  PROCESS_INFORMATION pi; if(API(kernel32, CreateProcessA)(0, cmd, 0, 0, 0, 0x40000000, 0, 0, 0, &pi)){ job_run = 1; watch_job(pi.pid); job_run = 0; } else outp(RED "run: %s: program not found\n" RST, argv[1]);
 }
 static void c_ping(int argc, char **argv, const char *in){
   (void)in; if(argc < 2){ outp("usage: ping <host> [-n count]\n"); return; }
@@ -656,8 +656,9 @@ static int tokenize(char *s, char **argv, int max){
   }
   argv[n] = 0; return n;
 }
-/* A program started from here prints into the terminal: its console output is captured and shown as it arrives. If it stays quiet for
-   a moment (a GUI program, a server) the terminal gives you the prompt back and further output goes to the Console window. */
+/* A program started from here prints into the terminal: its console output is captured and shown as it arrives. A program with windows
+   that stays quiet for a moment gives the prompt back (further output goes to the Console window); a console program keeps the terminal
+   until it ends or Ctrl+C gives the prompt back (`run sshd` starts one in the background). */
 static void repaint(void);
 /* job_capture: the running line is redirected or piped: program output stays in cap */
 static void watch_output(unsigned pid);
@@ -679,8 +680,8 @@ static void watch_output(unsigned pid){
       if(!(st & 1)) break;
       job_reads = (st & 2) && !job_capture;
       if(job_reads && API(kernel32, GetTickCount64)() - blinked >= 530){ blinked = API(kernel32, GetTickCount64)(); blink = !blink; repaint(); }
-      if(!(st & 2) && !job_capture && API(kernel32, GetTickCount64)() - last > 1500){ API(kernel32, WillowsReadOutput)(pid, 0, 0); break; }   /* a program that reads the keyboard keeps the terminal;
-                                                                                    redirected or piped output is waited for to the end (it used to be cut off after 1.5 s of quiet) */
+      if(((st & 4) || job_run) && !(st & 2) && !job_capture && API(kernel32, GetTickCount64)() - last > 1500){ API(kernel32, WillowsReadOutput)(pid, 0, 0); break; }   /* console programs are waited for to the end, as on
+                                                                                    Windows (git clone can be quiet for a while); so are all whose output is redirected or piped, or that read the keyboard */
     }
     MSG msg;
     while(API(user32, PeekMessageA)(&msg, 0, 0, 0, 1)){

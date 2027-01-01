@@ -8,8 +8,10 @@ typedef u64 SOCKET; typedef i32 BOOL;
 enum { WSAEWOULDBLOCK=10035, WSAENOTSOCK=10038, WSAEINVAL=10022, WSAENETDOWN=10050, WSAENETUNREACH=10051, WSAECONNRESET=10054,
        WSAENOTCONN=10057, WSAETIMEDOUT=10060, WSAECONNREFUSED=10061, WSANOTINITIALISED=10093, WSAHOST_NOT_FOUND=11001, WSAEAFNOSUPPORT=10047,
        WSAEOPNOTSUPP=10045, WSAEMFILE=10024 };
-struct wsock { u8 used, type, nb, listening, owner, connecting; u32 bip;   /* connecting: a non-blocking connect in progress; bip: bound address */ int t, u; u16 lport, peer_port; u32 peer_ip; u64 ahwnd; u32 amsg, aevents; u8 rd_armed, close_sent, conn_sent; };
+struct wsock { u8 used, type, nb, listening, owner, connecting; u32 bip;   /* connecting: a non-blocking connect in progress; bip: bound address */ int t, u; u16 lport, peer_port; u32 peer_ip; u64 ahwnd; u32 amsg, aevents; u8 rd_armed, close_sent, conn_sent;
+  u64 ev; u32 ev_mask, ev_armed, ev_got; };                               /* WSAEventSelect: the event, what it is for, what may be told (again), what has happened */
 static struct wsock S[MAXWS]; static int ws_started;
+enum { FD_READ=1, FD_WRITE=2, FD_ACCEPT=8, FD_CONNECT=16, FD_CLOSE=32 };
 static u64 ws_dummy_teb[32];
 #define ws_err (*(int*)((u8*)(cur_teb? cur_teb : ws_dummy_teb)+0x68))    /* WSAGetLastError is the thread's own last error (as on Windows) */
 static inline u16 hs(u16 x){ return (u16)((x>>8)|(x<<8)); }
@@ -86,7 +88,7 @@ static int WINAPI w_listen(SOCKET h, int backlog){
 }
 static SOCKET WINAPI w_accept(SOCKET h, u8 *sa, int *len){
   struct wsock *s=get(h); if(!s||!s->listening){ ws_err=WSAEINVAL; return INVALID_SOCKET; }
-  u32 ip; u16 port; int c=tcp_accept(s->t,s->nb,&ip,&port);
+  s->ev_armed|=FD_ACCEPT; u32 ip; u16 port; int c=tcp_accept(s->t,s->nb,&ip,&port);
   if(c==-2){ ws_err=WSAEWOULDBLOCK; return INVALID_SOCKET; } if(c<0){ ws_err=WSAEINVAL; return INVALID_SOCKET; }
   for(int i=0;i<MAXWS;i++) if(!S[i].used){
     memset(&S[i],0,sizeof S[i]); S[i].used=1; S[i].type=1; S[i].t=c; S[i].u=-1; S[i].peer_ip=ip; S[i].peer_port=port; S[i].owner=(u8)cur->pid; S[i].nb=s->nb;   /* inherits non-blocking mode, as on Windows */
@@ -98,10 +100,10 @@ static int WINAPI w_send(SOCKET h, const void *buf, int n, int flags){
   (void)flags; struct wsock *s=get(h); if(!s) return fail(WSAENOTSOCK);
   if(s->type==2){ if(!s->peer_port) return fail(WSAENOTCONN); if(s->u<0) s->u=udp_open(0); return udp_sendto(s->u,s->peer_ip,s->peer_port,buf,n)<0? fail(WSAENETUNREACH) : n; }
   if(s->t<0) return fail(WSAENOTCONN);
-  int r=tcp_write_nb(s->t,buf,n,s->nb); return r==-3? fail(WSAEWOULDBLOCK) : r<0? fail(tcp_err(r)) : r;
+  int r=tcp_write_nb(s->t,buf,n,s->nb); if(r==-3 || (r>=0 && r<n)) s->ev_armed|=FD_WRITE; return r==-3? fail(WSAEWOULDBLOCK) : r<0? fail(tcp_err(r)) : r;
 }
 static int WINAPI w_recv(SOCKET h, void *buf, int n, int flags){
-  (void)flags; struct wsock *s=get(h); if(!s) return fail(WSAENOTSOCK);
+  (void)flags; struct wsock *s=get(h); if(!s) return fail(WSAENOTSOCK); s->ev_armed|=FD_READ;
   if(s->type==2){ if(s->u<0) return fail(WSAENOTCONN); int r=udp_recvfrom(s->u,buf,n,NULL,NULL,s->nb); return r==-2? fail(WSAEWOULDBLOCK) : r; }
   if(s->t<0) return fail(WSAENOTCONN);
   int r=tcp_read(s->t,buf,n,s->nb); s->rd_armed=1; return r==-3? fail(WSAEWOULDBLOCK) : r<0? fail(tcp_err(r)) : r;
@@ -115,7 +117,7 @@ static int WINAPI w_sendto(SOCKET h, const void *buf, int n, int flags, const u8
 static int WINAPI w_recvfrom(SOCKET h, void *buf, int n, int flags, u8 *sa, int *len){
   (void)flags; struct wsock *s=get(h); if(!s) return fail(WSAENOTSOCK);
   if(s->type==1) return w_recv(h,buf,n,0);
-  if(s->u<0) return fail(WSAENOTCONN);
+  s->ev_armed|=FD_READ; if(s->u<0) return fail(WSAENOTCONN);
   u32 ip=0; u16 port=0; int r=udp_recvfrom(s->u,buf,n,&ip,&port,s->nb);
   if(r==-2) return fail(WSAEWOULDBLOCK); if(r<0) return fail(WSAEINVAL);
   if(sa&&len&&*len>=16){ sa_fill(sa,ip,port); *len=16; } return r;
@@ -162,6 +164,36 @@ static int readable(struct wsock *s){
   if(s->t<0) return 0; int st=tcp_state(s->t);
   return tcp_avail(s->t)>0 || tcp_rst(s->t) || st==0 || st==7;               /* data, reset, closed, or peer closed (FIN) */
 }
+/* WSAEventSelect: the same news as WSAAsyncSelect, through an event. Each kind is told once, and again after the call that deals with it
+   (recv, a send that did not fit, accept). The sockets are looked at when somebody waits for the event (sig in thread.c) */
+static int ev_new(struct wsock *s){
+  u32 now=0; int tcp=s->type==1, up=tcp && s->t>=0 && !s->listening, bad=up && tcp_connect_failed(s->t);
+  if(tcp && !s->listening && s->t<0) return 0;
+  if(s->listening){ if(tcp_pending(s->t)) now=FD_ACCEPT; }
+  else if(!tcp){ now=FD_WRITE; if(readable(s)) now|=FD_READ; }
+  else {
+    if(s->connecting && (bad || tcp_connected(s->t))) now|=FD_CONNECT;
+    if(tcp_avail(s->t)>0) now|=FD_READ; else if(!(s->connecting && bad) && readable(s)) now|=FD_CLOSE;
+    if(tcp_writable(s->t)) now|=FD_WRITE;
+  }
+  now&=s->ev_mask&s->ev_armed; s->ev_armed&=~now; s->ev_got|=now; return now!=0;
+}
+int ws_event_poll(u64 h){
+  int n=0; net_poll(); for(int i=0;i<MAXWS;i++) if(S[i].used && S[i].ev==h && S[i].ev_mask && ev_new(&S[i])) n=1;
+  return n;
+}
+static int WINAPI w_WSAEventSelect(SOCKET h, u64 ev, i32 mask){
+  struct wsock *s=get(h); if(!s) return fail(WSAENOTSOCK);
+  if(mask && !kobj_net_event(ev)) return fail(WSAEINVAL);
+  s->ev= mask? ev : 0; s->ev_mask=(u32)mask; s->ev_armed=0x3F; s->ev_got=0; s->ahwnd=0; s->nb=1; return 0;
+}
+static int WINAPI w_WSAEnumNetworkEvents(SOCKET h, u64 ev, i32 *out){            /* WSANETWORKEVENTS: the kinds, then an error for each */
+  struct wsock *s=get(h); if(!s) return fail(WSAENOTSOCK); if(!out) return fail(10014);
+  if(s->ev_mask) ev_new(s);
+  memset(out,0,44); out[0]=(i32)s->ev_got; s->ev_got=0;
+  if(s->type==1 && s->t>=0 && !s->listening){ int e=tcp_rst(s->t); if(out[0]&FD_CONNECT && tcp_connect_failed(s->t)) out[1+4]= e? WSAECONNREFUSED : WSAETIMEDOUT; if(out[0]&FD_CLOSE && e) out[1+5]=WSAECONNRESET; }
+  if(ev) ((BOOL (WINAPI *)(u64))win32_resolve("kernel32","ResetEvent"))(ev); return 0;
+}
 static int check_set(u8 *fds, int wr){
   if(!fds) return 0; u32 n=*(u32*)fds; u64 *a=(u64*)(fds+8); int out=0;
   for(u32 i=0;i<n;i++){ struct wsock *s=get(a[i]); if(s && (wr? (s->type==2 || s->t<0 || tcp_writable(s->t)) : readable(s))) a[out++]=a[i]; }
@@ -189,6 +221,13 @@ static u16 WINAPI w_htons(u16 x){ return hs(x); }
 static u16 WINAPI w_ntohs(u16 x){ return hs(x); }
 static u32 WINAPI w_htonl(u32 x){ return hl(x); }
 static u32 WINAPI w_ntohl(u32 x){ return hl(x); }
+static u32 WINAPI w_inet_addr(const char *s);
+static int WINAPI w_WSAStringToAddressW(const u16 *w, int af, void *info, u8 *sa, int *len){        /* "1.2.3.4" or "1.2.3.4:80" */
+  (void)info; if(af!=2) return fail(WSAEINVAL); if(!w || !sa || !len) return fail(10014); if(*len<16){ *len=16; return fail(10014); }
+  char t[32]; int i=0; for(;w[i] && i<31;i++) t[i]= w[i]<128? (char)w[i] : '?'; t[i]=0; u32 port=0; char *c=t; while(*c && *c!=':') c++;
+  if(*c){ *c++=0; if(!*c) return fail(WSAEINVAL); for(;*c;c++){ if(*c<'0' || *c>'9' || port>65535) return fail(WSAEINVAL); port=port*10+(u32)(*c-'0'); } if(port>65535) return fail(WSAEINVAL); }
+  u32 ip=w_inet_addr(t); if(ip==0xFFFFFFFF && strcmp(t,"255.255.255.255")) return fail(WSAEINVAL); sa_fill(sa,hl(ip),(u16)port); *len=16; return 0;
+}
 static u32 WINAPI w_inet_addr(const char *s){
   u32 v=0; int parts=0; for(;;){ if(*s<'0'||*s>'9') return 0xFFFFFFFF; u32 x=0; while(*s>='0'&&*s<='9') x=x*10+(*s++-'0'); if(x>255) return 0xFFFFFFFF; v=(v<<8)|x; parts++; if(*s=='.'){ s++; continue; } break; }
   return (parts==4 && !*s)? hl(v) : 0xFFFFFFFF;
@@ -312,6 +351,7 @@ static u32 WINAPI i_IcmpSendEcho(u64 h, u32 dest, void *data, u16 size, void *op
 
 #define W(n) {"ws2_32", #n, w_##n}
 const struct export net_exports[]={
+  W(WSAEventSelect), W(WSAEnumNetworkEvents), W(WSAStringToAddressW),
   W(WSAStartup), W(WSACleanup), W(WSAGetLastError), W(WSASetLastError), W(socket), W(closesocket), W(shutdown), W(connect), W(bind),
   W(listen), W(accept), W(send), W(recv), W(sendto), W(recvfrom), W(ioctlsocket), W(WSAAsyncSelect), W(setsockopt), W(getsockopt), W(getsockname),
   W(getpeername), W(select), W(__WSAFDIsSet), W(htons), W(ntohs), W(htonl), W(ntohl), W(inet_addr), W(inet_ntoa), W(gethostbyname),

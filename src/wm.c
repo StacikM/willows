@@ -1219,6 +1219,7 @@ void wm_cursor_pos(int *x,int *y){
   *x=mouse_x; *y=mouse_y; if(!wm_on) return;
   for(int i=0;i<MAXW;i++) if(W[i].used && W[i].kind==K_SURFACE && W[i].owner==cur->pid){ int cx,cy; client_origin(&W[i],&cx,&cy); *x-=cx; *y-=cy; return; }
 }
+int wm_proc_windows(int pid){ int n=0; for(int i=0;i<MAXW;i++) if(W[i].used && W[i].owner==pid) n++; return n; }
 /* background processes don't see the keyboard/mouse (GetAsyncKeyState semantics) */
 int wm_proc_focused(void){ struct wnd *t=get(top_visible()); return !t || t->owner==cur->pid; }
 
