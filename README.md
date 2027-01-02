@@ -30,7 +30,14 @@ desktop (taskbar, Start menu, file manager, terminal, text editor, settings) and
 
 How each part works is described in [docs/INTERNALS.md](docs/INTERNALS.md).
 
+## Download
+[**willows.zip**](https://github.com/StacikM/willows/releases/latest/download/willows.zip) has an image to write to a USB stick of 8 GB or more
+(with [balenaEtcher](https://etcher.balena.io), for example; **this erases the stick**) or to start in QEMU, and a README with the steps.
+It has no Wi-Fi firmware in it, because that is Qualcomm's; an image you build yourself does. [Website](https://stacikm.github.io/willows/)
+
 ## Quick start
+To build it yourself:
+
 You need a Linux machine with `gcc`/`g++`, `binutils`, `python3`, the GRUB 2 tools (`grub-mkimage`, `grub-bios-setup`,
 `grub-mkrescue`), `sfdisk`, `xorriso` and `qemu-system-x86_64`. Optional: Rust with the `x86_64-unknown-none` target (for the
 kernel's Rust code; `rustup target add x86_64-unknown-none`) and MinGW-w64 (`x86_64-w64-mingw32-g++`, for the C++ exception test).

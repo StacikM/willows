@@ -67,8 +67,10 @@ nav .name{display:flex;align-items:center;gap:12px;font-weight:700;font-size:21p
 .try{background:var(--night);color:#fff}
 .try a{color:var(--mint)}
 .try ol{list-style:none;padding:0;margin:36px 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,3vw,40px)}
-.try li{display:grid;grid-template-rows:subgrid;grid-row:span 3;gap:12px;align-content:start}
-.try li p{color:#cdd8ea;font-size:16px}
+.try li p,.other p{color:#cdd8ea;font-size:16px;margin-top:10px}
+.other{display:grid;grid-template-columns:1fr 1fr;gap:clamp(24px,4vw,56px);margin-top:48px}
+.other>div{display:flex;flex-direction:column}
+.other .code{margin-top:auto;padding-top:16px;align-self:stretch}
 .code{position:relative;align-self:start}
 pre{margin:0;padding:16px;background:#050b1b;border:1px solid #2c3d66;border-radius:10px;overflow-x:auto;font:14px/1.7 Hack,ui-monospace,Consolas,monospace;min-height:82px}
 button{position:absolute;bottom:8px;right:8px;min-height:38px;padding:0 13px;font:inherit;font-size:14px;color:#fff;background:#22335c;border:0;border-radius:7px;cursor:pointer}
@@ -85,9 +87,8 @@ footer span{margin-right:auto}
 @media(max-width:820px){
   .runs>div,.runs>div:nth-child(odd),.tree .in,.cols,.about .in{grid-template-columns:minmax(0,1fr)}
   .runs>div:nth-child(odd) img{order:0}
-  .try ol{grid-template-columns:minmax(0,1fr)}
-  .try li{grid-row:auto;grid-template-rows:none}
-  pre{min-height:0}
+  .try ol,.other{grid-template-columns:minmax(0,1fr)}
+  pre{padding-bottom:58px}
   nav .name{width:100%}
 }
 @media(max-width:480px){nav{font-size:15px;column-gap:16px}}
@@ -103,7 +104,7 @@ footer span{margin-right:auto}
   <div class="say" id="top">
     <h1>It runs Windows programs, and it isn't Windows.</h1>
     <p>Willows is a small operating system with its own kernel, its own desktop, and its own version of the Windows functions that programs need. It's free and open source.</p>
-    <div class="go"><a href="#try">Try it</a><a href="https://github.com/StacikM/willows">See the source</a></div>
+    <div class="go"><a href="#try">Download</a><a href="https://github.com/StacikM/willows">See the source</a></div>
   </div>
   <img class="shot" src="site/desktop.webp" width="1280" height="720" alt="The Willows desktop with a terminal and the file manager open">
 </div></header>
@@ -178,17 +179,23 @@ footer span{margin-right:auto}
 
 <section class="band try" id="try"><div class="in">
   <h2>Try it</h2>
-  <p style="margin-top:14px;color:#cdd8ea">There's no ready-made download yet. You build it on a Linux PC, and <a href="https://github.com/StacikM/willows#quick-start">the README lists what you need</a> for that.</p>
   <ol>
-    <li><h3>Build it</h3><p>Makes willows.img, a disk with Willows on it.</p>
+    <li><h3>Download it</h3><p>Get <a href="https://github.com/StacikM/willows/releases/latest/download/willows.zip">willows.zip</a> and unpack it. It's small, and a README inside has these steps too.</p></li>
+    <li><h3>Put it on a USB stick</h3><p>Write willows.img to a stick of 8 GB or more with <a href="https://etcher.balena.io">balenaEtcher</a>. It runs on Windows, Mac and Linux.</p></li>
+    <li><h3>Start your PC from it</h3><p>Turn Secure Boot off, then press F12, F11, F8 or Esc right after turning the PC on, and pick the stick.</p></li>
+  </ol>
+  <div class="other">
+    <div><h3>Or look around in a virtual PC</h3><p>With QEMU on Linux, in the folder with willows.img. Your own PC stays as it is.</p>
+      <div class="code"><pre>qemu-img resize -f raw willows.img 8G
+qemu-system-x86_64 -enable-kvm -m 6144 \
+  -nic user,model=e1000 \
+  -drive file=willows.img,format=raw</pre><button type="button">Copy</button></div></div>
+    <div><h3>Or build it yourself</h3><p>On Linux. <a href="https://github.com/StacikM/willows#quick-start">The README lists what you need.</a> This is also the way to get Wi-Fi: the download can't include the firmware the card needs.</p>
       <div class="code"><pre>git clone https://github.com/StacikM/willows
 cd willows
-make img</pre><button type="button">Copy</button></div></li>
-    <li><h3>Look around in a window</h3><p>Starts it in QEMU, a virtual PC. Your own PC stays as it is.</p>
-      <div class="code"><pre>make run-img MEM=6144</pre><button type="button">Copy</button></div></li>
-    <li><h3>Put it on a USB stick</h3><p>Then start a real PC from it, with Secure Boot off.</p>
-      <div class="code"><pre>make usb</pre><button type="button">Copy</button></div></li>
-  </ol>
+make img
+make usb</pre><button type="button">Copy</button></div></div>
+  </div>
   <p class="warn"><b>This erases things.</b> Writing the stick erases that stick, and installing Willows on a PC erases the whole drive you pick. It's a hobby project, so don't keep your only copy of anything on it.</p>
 </div></section>
 
