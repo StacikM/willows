@@ -53,9 +53,26 @@ static void static_fit(struct wnd *w){                                       /* 
 }
 
 /* ---- the icons of files ---- */
-static int file_bytes(const char *path,const u8 **p,u64 *n){                 /* a program's file, or a built-in program by its name; not a huge one that would have to be read first */
+/* A huge program (PhotoCraft has 450 MB) is not read for its icon, only its resources are: a small program file is made of its headers and that
+   one section, put right behind them. The last one is kept; good until the next call. */
+static int big_exe(struct ramfile *f,const u8 **p,u64 *n){
+  static struct { char name[FS_PATH]; u64 size, time; u8 *b; u64 n; } k; static u8 h[4096]; u64 time=fs_mtime(f);
+  if(k.b && k.size==f->size && k.time==time && !strcmp(k.name,f->name)){ *p=k.b; *n=k.n; return 1; }
+  if(fs_peek(f,0,h,sizeof h) || h[0]!='M' || h[1]!='Z') return 0;
+  u32 pe=*(const u32*)(h+0x3C); if(pe>2048 || memcmp(h+pe,"PE\0\0",4)) return 0;
+  u32 cnt=*(const u16*)(h+pe+6), sec=pe+24+*(const u16*)(h+pe+20), dir=pe+24+(*(const u16*)(h+pe+24)==0x20B? 112 : 96)+16; if(dir+8>sizeof h) return 0;
+  u32 rva=*(const u32*)(h+dir); if(!rva) return 0;
+  for(u32 i=0;i<cnt && sec+40<=sizeof h;i++,sec+=40){ u32 va=*(const u32*)(h+sec+12), raw=*(const u32*)(h+sec+16), at=*(const u32*)(h+sec+20);
+    if(rva<va || rva-va>=raw) continue;
+    u8 *b= raw<=16u<<20? heap_alloc(sizeof h+(u64)raw) : 0; if(!b) return 0;
+    if(fs_peek(f,at,b+sizeof h,raw)){ heap_free(b); return 0; }
+    *(u32*)(h+sec+20)=sizeof h; memcpy(b,h,sizeof h);
+    heap_free(k.b); cpy(k.name,f->name,sizeof k.name); k.size=f->size; k.time=time; *p=k.b=b; *n=k.n=sizeof h+(u64)raw; return 1; }
+  return 0;
+}
+static int file_bytes(const char *path,const u8 **p,u64 *n){                 /* a program's file, or a built-in program by its name */
   struct ramfile *f=fs_find(path);
-  if(f && !f->isdir){ if(!f->data && f->size>16u<<20) return 0; if(!fs_load(f) || !f->data) return 0; *p=f->data; *n=f->size; return 1; }
+  if(f && !f->isdir){ if(!f->data && f->size>16u<<20) return big_exe(f,p,n); if(!fs_load(f) || !f->data) return 0; *p=f->data; *n=f->size; return 1; }
   const char *l=path; for(const char *q=path;*q;q++) if(*q=='/'||*q=='\\') l=q+1; *p=app_data(l,n); return *p!=0;
 }
 static const u32 *file_icon(const char *path,int index,int sz){              /* ready to draw, 0: it has none */

@@ -165,8 +165,9 @@ without the file it uses one core and leaves the others asleep. Settings writes 
   file over 64 KB only the pieces that changed are written (`changed()`, up to 64 pieces per file). A big file in a new place is
   written first and its record header last, so a power cut in between leaves free space there, not half a file. An `[fs]` line
   in the log names a save that took too long.
-- USB drives are `D:`, `E:` ... (`src/vol.c`, called from the System process's loop): every partition with FAT12, FAT16, FAT32 or exFAT on it, except
-  on Willows disks. They are only read, never written: a drive can be pulled out at any time, and a mistake of ours cannot cost anybody their files.
+- USB drives are `D:`, `E:` ... (`src/vol.c`, called from the System process's loop): every partition with FAT12, FAT16, FAT32 or exFAT on it, and
+  the saved files of a stick that has another Willows on it (`src/rust/src/wfs.rs`; its list is read a little at a time, and `System`, where the Wi-Fi
+  passwords are, is left out). They are only read, never written: a drive can be pulled out at any time, and a mistake of ours cannot cost anybody their files.
   Programs that try get error 19 (`ERROR_WRITE_PROTECT`). `src/rust/src/fat.rs` reads the file systems (untrusted data).
   - Their files are in the same table as those of `C:\`, under names like `D:/Photos/a.jpg`. A folder is read when somebody first
     looks into it (`vol_folder` in `src/fs.c`), and folders nobody has used for a while leave the table when it is full (`vol_evict`).
@@ -308,7 +309,7 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
     `ShellExecute` with the verb `taskbarpin`. `ITaskbarList` 1 to 4: progress bar, a small picture on the button, hidden buttons; `FlashWindow`.
     Not there: thumbnail buttons, a button per document, jump lists.
   - Tray: `Shell_NotifyIcon` with tooltips, mouse messages and balloons, which appear above the clock.
-- Icons (`src/icons.inc`): `HICON`s are 0x70000 + 4 x their number. `file_icon` finds and keeps the icon of a program or `.ico` file; a window shows
+- Icons (`src/icons.inc`): `HICON`s are 0x70000 + 4 x their number. `file_icon` finds and keeps the icon of a program or `.ico` file (of a program over 16 MB only the resources are read, `big_exe`); a window shows
   what it was given (`WM_SETICON`, its class), then its program's icon, then one Willows draws. `src/rust/src/shell.rs` reads `.lnk` files and icon
   resources, as both come from strangers.
 - The desktop shows the `Desktop` folder as icons, with a right-click menu (add a program, new folder, new text document, open terminal,

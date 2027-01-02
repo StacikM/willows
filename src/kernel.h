@@ -264,12 +264,15 @@ struct ramfile { char name[FS_PATH]; u8 *data; u64 size, cap; int used; u8 persi
 int fs_winpath(const char *canon, char *out, int max);                    /* "Desktop/a.txt" -> "C:\Desktop\a.txt", "D:/a" -> "D:\a"; returns the length */
 void fs_mount(const char *drive, u32 vol, const struct vnode *root); void fs_unmount(u32 vol);
 /* vol.c: USB drives, one letter for each partition that can be read. vol_drive: 0 when that letter is not there */
-struct vol_drive { u32 id; int disk; u32 plug; void *v; u64 bytes; char name[4], label[40]; };
+struct vol_drive { u32 id; int disk; u32 plug; u8 wfs; void *v; u64 bytes; char name[4], label[40]; };
 void vol_service(void); const struct vol_drive *vol_drive(int letter); int vol_read(u32 id, const struct vnode *f, u64 pos, void *buf, u64 n);
 int vol_list(u32 id, const struct vnode *dir, void *ctx, void (*each)(void *ctx, const char *name, int dir, u64 size, u64 filetime, const struct vnode *node));
 /* fat.rs: FAT12/16/32 and exFAT. fat_open: 0 if there is none; fat_list: 1 ok, 0 not read to the end; fat_read: 0 ok, -1 */
 void *fat_open(int disk, u64 base, u64 total, struct vnode *root); void fat_close(void *v); void fat_label(void *v, char *out, u64 max); int fat_read(void *v, const struct vnode *f, u64 pos, void *buf, u64 n);
 int fat_list(void *v, const struct vnode *dir, void *ctx, void (*each)(void *ctx, const char *name, int dir, u64 size, u64 filetime, const struct vnode *node));
+/* wfs.rs: the saved files of another copy of Willows; the root folder is the vnode with 0. wfs_scan: looks at one more record, 0 = that was all */
+void *wfs_open(int disk, u64 sectors); int wfs_scan(void *v); void wfs_close(void *v); int wfs_read(void *v, const struct vnode *f, u64 pos, void *buf, u64 n);
+int wfs_list(void *v, const struct vnode *dir, void *ctx, void (*each)(void *ctx, const char *name, int dir, u64 size, u64 filetime, const struct vnode *node));
 void tray_note_usb(const char *text); void tray_note(const char *text);                                        /* a short message above the dock */
 u32 *png_file(const char *path, int *w, int *h); u32 *png_mem(const u8 *p, u32 n, int *w, int *h);       /* png.c: icons */
 /* shell.rs: shortcuts (.lnk) and the icons in programs and .ico files. struct lnk is a shortcut as it is in the file (keep it like Lnk there).
@@ -290,7 +293,8 @@ int shell_run(const char *target, const char *args, const char *dir); const void
 int wm_tab(u64 hwnd, int show); int wm_progress(u64 hwnd, int state, u64 done, u64 total); int wm_overlay(u64 hwnd, u64 icon); int wm_activate(u64 hwnd);
 int wm_to_desktop(const char *path); void wm_start_menu(void);             /* a shortcut to it on the desktop, and a message that says so; opens the Start menu */
 int wm_open(const char *path); void wm_starts_service(void);              /* open a program, shortcut, file or folder; a program's icon bounces in the dock until its window is there (launch.inc) */
-int fs_load_some(struct ramfile *f, u32 ms);                             /* fs.c */
+int fs_peek(struct ramfile *f, u64 pos, void *buf, u64 n);               /* 0, or -1 */
+int fs_load_some(struct ramfile *f, u32 ms);                            /* fs.c */
 int wm_pin(const char *path, int on);                                  /* a program or shortcut stays in the dock (on=0: no longer) */
 /* data is 0 while the contents are only on the disk (sector "disk", fs.c): never use it without fs_load, or fs_data for a pointer that is kept */
 int fs_load(struct ramfile *f); u8 *fs_data(struct ramfile *f); void fs_prepare(struct ramfile *f, int whole); void fs_hprepare(u64 h, int whole); const void *fs_owner(const void *data); void fs_proc_exit(int pid);   /* part, pshift, parts: which pieces of the copy on the disk are out of date (fs.c) */   /* mtime: FILETIME of the last change (0 = unchanged since boot) */

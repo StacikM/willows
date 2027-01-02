@@ -12,6 +12,7 @@
 //! - [`parts`]: what is on a drive (partition tables, file systems), for the installer.
 //! - [`shell`]: reads shortcuts (`.lnk`) and the icons in programs and `.ico` files (untrusted files).
 //! - [`symbols`]: kernel function names for addresses (`C:\System\kernel.sym`).
+//! - [`wfs`]: reads the saved files on a stick that has Willows on it (untrusted data too).
 //! - [`wifi`]: reads the beacons Wi-Fi networks send (untrusted data from the air).
 //!
 //! Add a function: write it in a module as `#[no_mangle] pub extern "C" fn name(...)`, declare it in `src/kernel.h`, and call it
@@ -29,6 +30,7 @@ pub mod panic;
 pub mod parts;
 pub mod shell;
 pub mod symbols;
+pub mod wfs;
 pub mod wifi;
 
 use alloc::{boxed::Box, vec::Vec};

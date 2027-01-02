@@ -143,8 +143,9 @@ static void open_sel(void){
 }
 /* ---- copy and paste ----
    Copy puts the item's path on the clipboard, so that it can be pasted in another Files window too. Paste copies in a thread of its
-   own: the window goes on, and its status bar says how far it is. Nothing is ever replaced: a second copy gets another name. */
-static struct { volatile int on, stop, files, done, failed; volatile DWORD err; char from[400], to[400]; char now[260]; } job;
+   own: the window goes on, and its status bar says how far it is. A file is only replaced when the user says so (job.old), and only once the
+   new one is there completely; otherwise a second copy gets another name. */
+static struct { volatile int on, stop, files, done, failed; volatile DWORD err; char from[400], to[400], old[400]; char now[260]; } job;
 static int job_shown;
 static void copy_sel(void){
   struct entry *e = cur_ent(); if(!e || !API(user32, OpenClipboard)(hwnd)) return; char p[600], w[620]; full_path(e->name, p, sizeof p); win_path(p, w, sizeof w);
@@ -168,7 +169,12 @@ static void copy_tree(const char *from, const char *to, int depth, int count){  
     if(h != (HANDLE)~0ull){ do { if(strcmp(fd->name, ".") && strcmp(fd->name, "..")){ snprintf(p, 600, "%s\\%s", from, fd->name); snprintf(t, 600, "%s\\%s", to, fd->name); copy_tree(p, t, depth + 1, count); } } while(!job.stop && API(kernel32, FindNextFileA)(h, fd)); API(kernel32, FindClose)(h); } }
   free(p); free(fd);
 }
-static DWORD WINAPI copy_thread(void *arg){ (void)arg; copy_tree(job.from, job.to, 0, 1); copy_tree(job.from, job.to, 0, 0); job.on = 2; return 0; }
+static DWORD WINAPI copy_thread(void *arg){ (void)arg; copy_tree(job.from, job.to, 0, 1); copy_tree(job.from, job.to, 0, 0);
+  if(job.old[0]){
+    if(!job.failed && !(API(kernel32, DeleteFileA)(job.old) && API(kernel32, MoveFileA)(job.to, job.old))){ job.err = API(kernel32, GetLastError)(); job.failed++; }
+    if(job.failed && API(kernel32, GetFileAttributesA)(job.old) != 0xFFFFFFFF) API(kernel32, DeleteFileA)(job.to);      /* (the old one is still there: the new one goes, under its makeshift name) */
+    strcpy(job.to, job.old); }
+  job.on = 2; return 0; }
 static void paste(void){
   char from[400], dir[300], name[260], stem[260], ext[32] = ""; if(job.on || on_usb()) return;
   if(!clip_item(from, sizeof from)){ API(user32, MessageBoxA)(hwnd, T("There is nothing to paste. Select a file or folder and choose Copy first."), T("Paste"), 0x40); return; }
@@ -177,6 +183,10 @@ static void paste(void){
   int isdir = (API(kernel32, GetFileAttributesA)(from) & 0x10) != 0; int k = 0; while(k < fl && k <= l && tolower((unsigned char)from[k]) == tolower((unsigned char)dir[k])) k++;
   if(isdir && k == fl && (!dir[k] || dir[k] == '\\')){ API(user32, MessageBoxA)(hwnd, T("A folder can't be copied into itself."), T("Paste"), 0x30); return; }
   snprintf(name, sizeof name, "%s", strrchr(from, '\\') + 1); snprintf(stem, sizeof stem, "%s", name); char *dot = strrchr(stem, '.'); if(!isdir && dot && dot != stem && strlen(dot) < sizeof ext){ strcpy(ext, dot); *dot = 0; }
+  job.old[0] = 0; snprintf(job.to, sizeof job.to, "%s\\%s", dir, name); DWORD there = API(kernel32, GetFileAttributesA)(job.to);
+  if(!isdir && there != 0xFFFFFFFF && !(there & 0x10) && API(kernel32, lstrcmpiA)(job.to, from)){
+    char m[600]; snprintf(m, sizeof m, T("\"%s\" is already in this folder.\n\nYes: replace it with the one you copied.\nNo: keep both."), name); int a = API(user32, MessageBoxA)(hwnd, m, T("Paste"), 0x23);
+    if(a == 6) strcpy(job.old, job.to); else if(a != 7) return; }
   for(int i = 1; i < 1000; i++){ snprintf(job.to, sizeof job.to, "%s\\%s", dir, name); if(API(kernel32, GetFileAttributesA)(job.to) == 0xFFFFFFFF) break;
     int sl = (int)strlen(stem); if(sl > 200) stem[u8_cut(stem, 200)] = 0;
     if(i == 1) snprintf(name, sizeof name, "%s%s%s", stem, T(" - Copy"), ext); else snprintf(name, sizeof name, "%s%s (%d)%s", stem, T(" - Copy"), i, ext); }

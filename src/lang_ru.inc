@@ -53,6 +53,7 @@
 {"%u bytes","%u байт"}, {"%u KB","%u КБ"}, {"%u.%u MB","%u,%u МБ"}, {"%u.%u GB","%u,%u ГБ"},
 {"Name","Имя"}, {"Date modified","Дата изменения"}, {"Type","Тип"}, {"Size","Размер"},
 {"There is nothing to paste. Select a file or folder and choose Copy first.","Вставлять нечего. Сначала выберите файл или папку и нажмите «Копировать»."},
+{"\"%s\" is already in this folder.\n\nYes: replace it with the one you copied.\nNo: keep both.","«%s» уже есть в этой папке.\n\nДа: заменить его скопированным.\nНет: оставить оба."},
 {"A folder can't be copied into itself.","Папку нельзя скопировать в неё саму."}, {" - Copy"," - копия"},
 {"There is not enough room on this computer's disk.","На диске компьютера не хватает места."},
 {"There is not enough memory for a file this big.","Не хватает памяти для такого большого файла."},

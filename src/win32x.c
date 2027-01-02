@@ -113,7 +113,7 @@ static BOOL WINAPI x_GetDiskFreeSpaceExA(const char *p, u64 *a, u64 *t, u64 *f){
 }
 static BOOL WINAPI x_GetVolumeInformationA(const char *r, char *vn, DWORD vl, DWORD *sn, DWORD *mc, DWORD *fl, char *fs, DWORD fl2){
   int l=drive_of(r); if(l!='C'){ const struct vol_drive *v=vol_drive(l); if(!v){ last_error=3; return 0; }
-    if(vn&&vl) ksnprintf(vn,vl,"%s",v->label); if(sn) *sn=v->id; if(mc) *mc=255; if(fl) *fl=0x80002; if(fs&&fl2>5) strcpy_(fs,"FAT32"); return 1; }      /* FILE_READ_ONLY_VOLUME */
+    if(vn&&vl) ksnprintf(vn,vl,"%s",v->label); if(sn) *sn=v->id; if(mc) *mc=255; if(fl) *fl=0x80002; if(fs&&fl2>5) strcpy_(fs,v->wfs? "WFS" : "FAT32"); return 1; }      /* FILE_READ_ONLY_VOLUME */
   if(vn&&vl>7) strcpy_(vn,"Willows"); if(sn) *sn=0x57494C4C; if(mc) *mc=255; if(fl) *fl=0x3; if(fs&&fl2>4) strcpy_(fs,"WFS"); return 1;
 }
 static BOOL WINAPI x_FlushFileBuffers(HANDLE h){ h=std_target(h); return pipe_is_handle(h)? pipe_flush(h) : 1; }

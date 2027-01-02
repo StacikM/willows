@@ -16,6 +16,9 @@ void *fat_open(int d, u64 base, u64 total, struct vnode *root){ (void)d; (void)b
 void fat_close(void *v){ (void)v; } void fat_label(void *v, char *out, u64 max){ (void)v; (void)max; *out=0; }
 int fat_list(void *v, const struct vnode *d, void *c, void (*each)(void*,const char*,int,u64,u64,const struct vnode*)){ (void)v; (void)d; (void)c; (void)each; return 0; }
 int fat_read(void *v, const struct vnode *f, u64 pos, void *b, u64 n){ (void)v; (void)f; (void)pos; (void)b; (void)n; return -1; }
+void *wfs_open(int d, u64 sectors){ (void)d; (void)sectors; return 0; } void wfs_close(void *v){ (void)v; } int wfs_scan(void *v){ (void)v; return 0; }
+int wfs_list(void *v, const struct vnode *d, void *c, void (*each)(void*,const char*,int,u64,u64,const struct vnode*)){ (void)v; (void)d; (void)c; (void)each; return 0; }
+int wfs_read(void *v, const struct vnode *f, u64 pos, void *b, u64 n){ (void)v; (void)f; (void)pos; (void)b; (void)n; return -1; }
 /* (crypt32 reads no certificates; whether a server can be trusted is BearSSL's work and still is checked) */
 int cert_read(const u8 *p, u32 n, void *out){ (void)p; (void)n; (void)out; return 0; }
 int cert_ext(const u8 *p, u32 n, const void *exts, u32 i, void *out){ (void)p; (void)n; (void)exts; (void)i; (void)out; return 0; }

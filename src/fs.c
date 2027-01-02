@@ -737,6 +737,8 @@ static void vol_wait(const char *path){                                     /* f
 }
 static int read_only(const char *path){ char c[FS_PATH]; fs_canon(path,c,sizeof c); if(!on_vol(c)) return 0; win32_set_last_error(vol_drive(c[0])? 19 : 3); return 1; }      /* ERROR_WRITE_PROTECT, or no such drive */
 
+int fs_peek(struct ramfile *f, u64 pos, void *buf, u64 n){ return f->isdir || pos>f->size || n>f->size-pos? -1 : read_at(f,pos,buf,n); }      /* a piece of a file, without reading the rest of a big one */
+
 /* ---- C stdio (msvcrt/ucrt) ---- */
 static void *WINAPI c_fopen(const char *path, const char *mode){
   int w=mode[0]=='w'||mode[0]=='a'||(mode[0]&&mode[1]=='+')||(mode[1]&&mode[2]=='+');

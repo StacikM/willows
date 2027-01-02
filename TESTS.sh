@@ -73,7 +73,8 @@ if command -v rustc >/dev/null; then
   if rustc --edition 2021 -O --test -o build/dev/shelltest src/rust/src/shell.rs >"$OUT/shelltest.txt" 2>&1 && SHELL_FILES=$(ls apps/shelltest.exe 2>/dev/null) && SHELL_FILES=${SHELL_FILES:-apps/hello.exe} build/dev/shelltest >>"$OUT/shelltest.txt" 2>&1
   then pass "(damaged) shortcuts and icons (shell.rs)"; else fail "shell.rs" "see $OUT/shelltest.txt"; fi
   if rustc --edition 2021 -O --test -o build/dev/certtest src/rust/src/cert.rs >"$OUT/certtest.txt" 2>&1 && build/dev/certtest >>"$OUT/certtest.txt" 2>&1; then pass "(damaged) certificates (cert.rs)"; else fail "cert.rs" "see $OUT/certtest.txt"; fi
-else skip "parts.rs, shell.rs, cert.rs (Rust is not installed)"; fi
+  if rustc --edition 2021 -O --test -o build/dev/wfstest src/rust/src/wfs.rs >"$OUT/wfstest.txt" 2>&1 && build/dev/wfstest >>"$OUT/wfstest.txt" 2>&1; then pass "(damaged) sticks with Willows on them (wfs.rs)"; else fail "wfs.rs" "see $OUT/wfstest.txt"; fi
+else skip "parts.rs, shell.rs, cert.rs, wfs.rs (Rust is not installed)"; fi
 # pretend USB sticks with FAT12, FAT16, FAT32 and exFAT, written by Linux and QEMU (made once, then kept in build/dev/fat)
 FAT=build/dev/fat; tools/dev/fatimages.sh >"$OUT/fatimages.txt" 2>&1; fats=
 for i in fat12 fat16 fat32 exfat; do if [ -s $FAT/$i.img ] && [ -s $FAT/$i.txt ]; then fats="$fats${fats:+,}$PWD/$FAT/$i.img=$PWD/$FAT/$i.txt"; else skip "$i.img could not be made (see $OUT/fatimages.txt)"; fi; done
@@ -436,7 +437,17 @@ for d in $slow; do s="$OUT/serial-slow$d.txt" c="$OUT/disk-slow$d/Documents"; sa
 #      plugged in again. The sticks must be unchanged afterwards ----
 echo "USB drives"
 usbs=
-for i in fat32 exfat; do [ -s $FAT/$i.txt ] || continue
+# and a stick with another Willows on it, whose files appear in the same way (wfs.rs), except those in System
+WST=build/dev/testdata-stick; rm -rf "$WST"; mkdir -p "$WST/Programs/Ёлка"; rm -f build/dev/test.img
+python3 - "$WST" >"$FAT/willows.txt" <<'PY'
+import sys
+for name, size in (("note.txt", 300), ("Programs/big.bin", 900001), ("Programs/Ёлка/a file.dat", 4096), ("Programs/" + "long name " * 18 + ".txt", 70000)):
+    b = bytes(i * 7 + i // 256 & 255 for i in range(size)); open(f"{sys.argv[1]}/{name}", "wb").write(b); s = 0xcbf29ce484222325
+    for c in b: s = (s ^ c) * 0x100000001b3 & (1 << 64) - 1
+    print(f"/{name} {size} {s:x}")
+PY
+TESTDATA=$WST tools/dev/mktest.sh "echo" >>"$OUT/mktest.log" 2>&1 && mv build/dev/test.img "$FAT/willows.img" || rm -f "$FAT/willows.txt"
+for i in fat32 exfat willows; do [ -s $FAT/$i.txt ] || continue
   mk "usbtest wait D: 1 30 > /Documents/wait.txt" "usbtest list D: C:\\Documents\\list.txt > /Documents/wait.txt" "usbtest check D: > /Documents/check.txt" "usbtest copy D: C:\\Copies > /Documents/copy.txt" "shutdown" || continue
   usbs="$usbs usb$i"; cp --sparse=always $FAT/$i.img "$OUT/$i.img"; export STICK="$OUT/$i.img"; loadvm usb$i "" off:120; unset STICK; done
 if [ -s $FAT/fat32.txt ] && mk "usbtest wait D: 1 60 > /Documents/wait.txt" "usbtest pull D: last.txt > /Documents/pull.txt" "usbtest wait D: 1 60 > /Documents/wait.txt" "usbtest list D: C:\\Documents\\list.txt > /Documents/wait.txt" "shutdown"; then   # (redirected: the Terminal does not wait for other programs)
@@ -453,6 +464,7 @@ for v in $usbs; do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do slee
   elif [ "$(grep -c '^/' "$c/copy.txt")" != "$(grep -c '^/[^/]*$' "$FAT/$i.txt")" ] || [ -n "$(LC_ALL=C sort "$c/copy.txt" | LC_ALL=C comm -23 - "$OUT/$v.want")" ]; then fail "USB drive ($i): copying from it" "see $c/copy.txt"
   elif ! cmp -s "$FAT/$i.img" "$OUT/$i.img"; then fail "USB drive ($i): something was written to it" "compare $FAT/$i.img and $OUT/$i.img"
   else pass "USB drive with $i: $(wc -l <"$OUT/$v.got") files read, copied, nothing written"; fi; rm -f "$OUT/$i.img"; done
+rm -f "$FAT/willows.img" "$FAT/willows.txt"
 [ -n "$usbs" ] || skip "USB drives (no pretend sticks)"
 
 echo "Installing and updating"
