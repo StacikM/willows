@@ -4,7 +4,7 @@
 # Multiboot 2 (multiboot2/module2): it works with GRUB for BIOS and for UEFI, and passes the ACPI tables' address and the memory
 # map, which UEFI PCs need (src/bootinfo.c). The kernel still accepts Multiboot 1 (QEMU -kernel, make run).
 # OURS_ONLY=1: without the programs in user/ and the Wi-Fi firmware, for what goes online (tools/release.sh).
-OUT=iso/boot/grub/grub.cfg
+OUT=iso/boot/grub/grub.cfg; mkdir -p iso/boot/grub      # (not in a fresh clone)
 MODS=""; USER_DIR=user; FW_DIR=build/firmware; [ -z "$OURS_ONLY" ] || { USER_DIR=/nonexistent; FW_DIR=/nonexistent; }
 for f in $USER_DIR/*.dll; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
 for f in $USER_DIR/*.exe; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
