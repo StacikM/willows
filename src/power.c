@@ -59,7 +59,7 @@ static void acpi_off(void){
 #include "font.h"
 static int card_x, card_y, card_w, card_h;
 static void card_line(const struct font *f, int y, const char *s, u32 c){
-  int n=(int)strlen(s), w=f? ui_width(f,s,n) : n*8;
+  if(f) s=tr(s); int n=(int)strlen(s), w=f? ui_width(f,s,n) : n*8;
   gfx_rect(card_x+12,y,card_w-24,f? ui_lineh(f) : 16,0x1F2937);
   if(f) ui_text(f,card_x+(card_w-w)/2,y,s,n,c); else gfx_text(card_x+(card_w-w)/2,y,s,n,c,0,0);
 }

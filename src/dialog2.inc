@@ -10,8 +10,8 @@ static u64 WINAPI w_CreateWindowExA(u32 ex, const char *cls, const char *name, u
 static u64 WINAPI w_RegisterClassA(const u8 *wc);
 
 /* ---- narrow/wide strings ---- */
-static void wd_to_a(const u16 *w, char *a, int max){ int i = 0; for(; w && w[i] && i < max - 1; i++) a[i] = w[i] < 0x80 ? (char)w[i] : '?'; a[i] = 0; }
-static int a_to_wd(const char *a, u16 *w, int max){ int i = 0; for(; a[i] && i < max - 1; i++) w[i] = (u8)a[i]; w[i] = 0; return i; }
+#define wd_to_a u16to8
+#define a_to_wd u8to16
 
 /* ---- resources (PE .rsrc of the running program) ---- */
 struct rsrc_dir { u32 chars, stamp; u16 major, minor, nnamed, nid; };
@@ -270,8 +270,8 @@ static u64 WINAPI w_GetDlgItem(u64 dlg, i32 id){ struct wnd *c = dlg_item(dlg, i
 static i32 WINAPI w_GetDlgCtrlID(u64 h){ struct wnd *w = get(h); return w ? (i32)w->id : 0; }
 static i32 WINAPI w_SetDlgItemTextA(u64 dlg, i32 id, const char *s){ struct wnd *c = dlg_item(dlg, id); if(!c) return 0; send(hof(c), WM_SETTEXT, 0, (i64)s); return 1; }
 static i32 WINAPI w_SetDlgItemTextW(u64 dlg, i32 id, const u16 *s){ char a[512]; wd_to_a(s, a, sizeof a); return w_SetDlgItemTextA(dlg, id, a); }
-static u32 WINAPI w_GetDlgItemTextA(u64 dlg, i32 id, char *buf, i32 max){ struct wnd *c = dlg_item(dlg, id); if(!c || max <= 0){ if(buf && max > 0) buf[0] = 0; return 0; } u32 n = c->tlen < (u32)max - 1 ? c->tlen : (u32)max - 1; if(c->text) memcpy(buf, c->text, n); buf[n] = 0; return n; }
-static u32 WINAPI w_GetDlgItemTextW(u64 dlg, i32 id, u16 *buf, i32 max){ char a[512]; u32 n = w_GetDlgItemTextA(dlg, id, a, sizeof a); if(max > 0) a_to_wd(a, buf, max); return n; }
+static u32 WINAPI w_GetDlgItemTextA(u64 dlg, i32 id, char *buf, i32 max){ struct wnd *c = dlg_item(dlg, id); if(!c || max <= 0){ if(buf && max > 0) buf[0] = 0; return 0; } u32 n = c->tlen < (u32)max - 1 ? c->tlen : c->text ? (u32)u8cut(c->text, max - 1) : 0; if(c->text) memcpy(buf, c->text, n); buf[n] = 0; return n; }
+static u32 WINAPI w_GetDlgItemTextW(u64 dlg, i32 id, u16 *buf, i32 max){ struct wnd *c = dlg_item(dlg, id); if(max <= 0) return 0; buf[0] = 0; return c && c->text ? (u32)a_to_wd(c->text, buf, max) : 0; }
 static i32 WINAPI w_SetDlgItemInt(u64 dlg, i32 id, u32 v, i32 sgn){ char b[16]; int k = 0; i64 x = sgn ? (i32)v : (i64)v; int neg = x < 0; if(neg) x = -x; char t[16]; int n = 0; do { t[n++] = (char)('0' + x % 10); x /= 10; } while(x); if(neg) b[k++] = '-'; while(n) b[k++] = t[--n]; b[k] = 0; return w_SetDlgItemTextA(dlg, id, b); }
 static u32 WINAPI w_GetDlgItemInt(u64 dlg, i32 id, i32 *ok, i32 sgn){ char b[24]; w_GetDlgItemTextA(dlg, id, b, sizeof b); const char *p = b; int neg = 0; if(*p == '-'){ neg = 1; p++; } i64 v = 0; int any = 0; for(; *p >= '0' && *p <= '9'; p++){ v = v * 10 + (*p - '0'); any = 1; } if(ok) *ok = any; (void)sgn; return (u32)(neg ? -v : v); }
 static i64 WINAPI w_SendDlgItemMessageA(u64 dlg, i32 id, u32 m, u64 wp, i64 lp){ struct wnd *c = dlg_item(dlg, id); return c ? send(hof(c), m, wp, lp) : 0; }
@@ -310,13 +310,26 @@ static u64 WINAPI w_CreateWindowExW(u32 ex, const u16 *cls, const u16 *name, u32
   char c[64], n[300]; const char *cp = class_arg(cls, c, sizeof c);
   wd_to_a(name, n, sizeof n); return w_CreateWindowExA(ex, cp, name ? n : "", style, x, y, cw, ch, parent, menu, inst, param);
 }
-static i32 WINAPI w_SetWindowTextW(u64 h, const u16 *s){ char a[512]; wd_to_a(s, a, sizeof a); return (i32)send(h, WM_SETTEXT, 0, (i64)a); }
-static i32 WINAPI w_GetWindowTextW(u64 h, u16 *buf, i32 max){ char a[512]; i64 n = send(h, WM_GETTEXT, sizeof a, (i64)a); if(max > 0) a_to_wd(a, buf, max); return (i32)n; }
-static i32 WINAPI w_GetWindowTextLengthW(u64 h){ return (i32)send(h, WM_GETTEXTLENGTH, 0, 0); }
+/* text out of a window or a list, or its length, in the program's UTF-16. The length is counted from the text itself */
+static i64 wide_get(u64 h, u32 m, u64 wp, u16 *out){
+  int list = m == LB_GETTEXT || m == LB_GETTEXTLEN ? 1 : m == CB_GETLBTEXT || m == CB_GETLBTEXTLEN ? 2 : 0;
+  i64 n = send(h, list == 1 ? LB_GETTEXTLEN : list == 2 ? CB_GETLBTEXTLEN : WM_GETTEXTLENGTH, list ? wp : 0, 0); if(n < 0) return n; if(n == 0 && !out) return 0;
+  char s[256], *a = n < 127 ? s : heap_alloc_for(cur->pid, (u64)n * 2 + 4); if(!a) return 0; a[0] = 0;      /* (twice as much: a program's own procedure may answer in UTF-16) */
+  send(h, list == 1 ? LB_GETTEXT : list == 2 ? CB_GETLBTEXT : WM_GETTEXT, list ? wp : (u64)n + 1, (i64)a);
+  n = out ? u8to16(a, out, list ? 0x7FFFFFFF : (int)wp) : u8len16(a); if(a != s) heap_free(a); return n;
+}
+/* a text of any length in UTF-8: in b, or on the heap when it is longer (wide_done frees that) */
+static char *wide_in(const u16 *s, char *b, int n){ u64 l = 0; if((u64)s < 0x10000){ b[0] = 0; return b; } while(s[l]) l++; if(l * 3 >= (u64)n){ char *p = heap_alloc_for(cur->pid, l * 3 + 1); if(p){ b = p; n = (int)(l * 3 + 1); } } u16to8(s, b, n); return b; }
+static void wide_done(char *p, const char *b){ if(p != b) heap_free(p); }
+static i32 WINAPI w_SetWindowTextW(u64 h, const u16 *s){ char a[512], *p = wide_in(s, a, sizeof a); i32 r = (i32)send(h, WM_SETTEXT, 0, (i64)p); wide_done(p, a); return r; }
+static i32 WINAPI w_GetWindowTextW(u64 h, u16 *buf, i32 max){ if(max <= 0) return 0; return (i32)wide_get(h, WM_GETTEXT, max, buf); }
+static i32 WINAPI w_GetWindowTextLengthW(u64 h){ return (i32)wide_get(h, WM_GETTEXTLENGTH, 0, 0); }
 static i64 wide_msg(u64 h, u32 m, u64 wp, i64 lp, int post_it){
   char a[600];
-  if(m == WM_SETTEXT || m == LB_ADDSTRING || m == CB_ADDSTRING || m == LB_INSERTSTRING || m == CB_INSERTSTRING || m == EM_REPLACESEL || m == CB_FINDSTRING || m == LB_FINDSTRING || m == CB_SELECTSTRING){ wd_to_a((const u16 *)lp, a, sizeof a); lp = (i64)a; }
-  else if(m == WM_GETTEXT || m == LB_GETTEXT || m == CB_GETLBTEXT){ char t[600]; i64 r = send(h, m, m == WM_GETTEXT ? (wp < 600 ? wp : 599) : wp, (i64)t); if(r >= 0){ a_to_wd(t, (u16 *)lp, m == WM_GETTEXT ? (int)wp : 600); } return r; }
+  if(m == WM_SETTEXT || m == LB_ADDSTRING || m == CB_ADDSTRING || m == LB_INSERTSTRING || m == CB_INSERTSTRING || m == EM_REPLACESEL || m == CB_FINDSTRING || m == LB_FINDSTRING || m == CB_SELECTSTRING){
+    if(post_it){ wd_to_a((const u16 *)lp, a, sizeof a); post(h, m, wp, (i64)a); return 1; }
+    char *p = wide_in((const u16 *)lp, a, sizeof a); i64 r = send(h, m, wp, (i64)p); wide_done(p, a); return r; }
+  else if(!post_it && (m == WM_GETTEXT || m == LB_GETTEXT || m == CB_GETLBTEXT || m == WM_GETTEXTLENGTH || m == LB_GETTEXTLEN || m == CB_GETLBTEXTLEN)){ if(m == WM_GETTEXT && (i32)wp <= 0) return 0; return wide_get(h, m, wp, (u16 *)lp); }
   if(post_it){ post(h, m, wp, lp); return 1; }
   return send(h, m, wp, lp);
 }
@@ -324,7 +337,7 @@ static i64 WINAPI w_SendMessageW(u64 h, u32 m, u64 wp, i64 lp){ return wide_msg(
 static i64 WINAPI w_SendDlgItemMessageW(u64 dlg, i32 id, u32 m, u64 wp, i64 lp){ struct wnd *c = dlg_item(dlg, id); return c ? wide_msg(hof(c), m, wp, lp, 0) : 0; }
 static i32 WINAPI w_PostMessageW(u64 h, u32 m, u64 wp, i64 lp){ return (i32)wide_msg(h, m, wp, lp, 1); }
 static i64 WINAPI w_DefWindowProcW(u64 h, u32 m, u64 wp, i64 lp){                /* text reaching a window procedure is already narrow ... */
-  if(m == WM_SETTEXT && lp && (const char *)lp != narrowed_text){ char a[512]; wd_to_a((const u16 *)lp, a, sizeof a); return def_proc(h, m, wp, (i64)a); }   /* ... unless the program passes its own wide text (Firefox sets its title this way) */
+  if(m == WM_SETTEXT && lp && (const char *)lp != narrowed_text){ char a[512], *p = wide_in((const u16 *)lp, a, sizeof a); i64 r = def_proc(h, m, wp, (i64)p); wide_done(p, a); return r; }   /* ... unless the program passes its own wide text (Firefox sets its title this way) */
   return def_proc(h, m, wp, lp);
 }
 static i32 WINAPI w_PeekMessageW(u8 *msg, u64 h, u32 lo, u32 hi, u32 rm){ return w_PeekMessageA(msg, h, lo, hi, rm); }

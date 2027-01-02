@@ -4,9 +4,13 @@ static int cx, cy, cols=80, rows=25; static const u8 attr = 0x07;
 #define FG 0xC0C0C0
 #define BG 0x000000
 
-char con_buf[CON_ROWS][CON_COLS]; int con_cx, con_cy, con_on, con_quiet, prog_out_silent;
-void console_desktop(int on){ con_on=on; memset(con_buf,' ',sizeof con_buf); con_cx=con_cy=0; }
+u16 con_buf[CON_ROWS][CON_COLS]; int con_cx, con_cy, con_on, con_quiet, prog_out_silent;
+static void blank(int row, int from, int to){ for(int i=from;i<to;i++) con_buf[row][i]=' '; }
+void console_desktop(int on){ con_on=on; for(int r=0;r<CON_ROWS;r++) blank(r,0,CON_COLS); con_cx=con_cy=0; }
 static void con_put(char c){
+  static char part[5]; static int have8;                 /* a UTF-8 character arrives byte by byte; a cell holds one character */
+  u32 ch=(u8)c; if(have8 && (ch&0xC0)!=0x80) have8=0;
+  if(ch>=0x80){ if(!have8 && ch<0xC2) return; part[have8++]=c; part[have8]=0; int want= (u8)part[0]>=0xF0? 4 : (u8)part[0]>=0xE0? 3 : 2; if(have8<want) return; const char *p=part; ch=u8next(&p); have8=0; if(ch>=0x10000) ch=0xFFFD; }
   static int esc, par[4], np, have;                     /* ANSI escapes: cursor moves and erase are honoured, colours and the rest are swallowed */
   static char priv, osc;
   if(esc==0 && c==0x1B){ esc=1; return; }
@@ -24,16 +28,16 @@ static void con_put(char c){
       case 'B': con_cy+=n; if(con_cy>=CON_ROWS) con_cy=CON_ROWS-1; break;
       case 'C': con_cx+=n; if(con_cx>=CON_COLS) con_cx=CON_COLS-1; break;
       case 'D': con_cx-=n; if(con_cx<0) con_cx=0; break;
-      case 'J': if(par[0]==2 || par[0]==3){ memset(con_buf,' ',sizeof con_buf); } else if(par[0]==0){ memset(con_buf[con_cy]+con_cx,' ',CON_COLS-con_cx); for(int r=con_cy+1;r<CON_ROWS;r++) memset(con_buf[r],' ',CON_COLS); } break;
-      case 'K': if(par[0]==0) memset(con_buf[con_cy]+con_cx,' ',CON_COLS-con_cx); else if(par[0]==1) memset(con_buf[con_cy],' ',con_cx+1); else memset(con_buf[con_cy],' ',CON_COLS); break;
+      case 'J': if(par[0]==2 || par[0]==3){ for(int r=0;r<CON_ROWS;r++) blank(r,0,CON_COLS); } else if(par[0]==0){ blank(con_cy,con_cx,CON_COLS); for(int r=con_cy+1;r<CON_ROWS;r++) blank(r,0,CON_COLS); } break;
+      case 'K': blank(con_cy,par[0]? 0 : con_cx,par[0]==1? con_cx+1 : CON_COLS); break;
       default: break;
     }
     (void)have; wm_console_dirty(); return;
   }
   if(c=='\n'){ con_cx=0; con_cy++; } else if(c=='\r') con_cx=0; else if(c=='\b'){ if(con_cx) con_cx--; }
-  else if(c=='\t'){ con_cx=(con_cx+8)&~7; } else if((u8)c>=32){ con_buf[con_cy][con_cx]=c; con_cx++; }
+  else if(c=='\t'){ con_cx=(con_cx+8)&~7; } else if(ch>=32){ con_buf[con_cy][con_cx]=(u16)ch; con_cx++; }
   if(con_cx>=CON_COLS){ con_cx=0; con_cy++; }
-  if(con_cy>=CON_ROWS){ memmove(con_buf,con_buf[1],(CON_ROWS-1)*CON_COLS); memset(con_buf[CON_ROWS-1],' ',CON_COLS); con_cy=CON_ROWS-1; }
+  if(con_cy>=CON_ROWS){ memmove(con_buf,con_buf[1],(CON_ROWS-1)*sizeof con_buf[0]); blank(CON_ROWS-1,0,CON_COLS); con_cy=CON_ROWS-1; }
   wm_console_dirty();
 }
 static void scroll(void){

@@ -14,7 +14,8 @@
 #define SEEK_CUR 1
 #define SEEK_END 2
 static struct ramfile files[MAXFILES]; static int top;               /* top: entries from here on were never used */
-static int strncmp_ci(const char *a,const char *b,int n){ for(;n;n--,a++,b++){ if((*a|32)!=(*b|32)) return 1; if(!*a) return 0; } return 0; }
+static int strncmp_ci(const char *a,const char *b,int n){                 /* the first n bytes of b, capitals or not (a capital takes as many bytes as its small letter) */
+  const char *e=b+n; while(b<e){ u32 x=ch_lower(u8next(&a)), y=ch_lower(u8next(&b)); if(x!=y) return 1; if(!x) return 0; } return 0; }
 int fs_gen;                                             /* bumped on every change; the desktop re-reads when it changes */
 static char tombs[MAXTOMB][FS_PATH]; static int ntomb;      /* boot files the user deleted/renamed away: must stay gone after reboot */
 
@@ -893,7 +894,7 @@ static int WINAPI k_RemoveDirectoryA(const char *p){ if(read_only(p)) return 0; 
 static int glob_ci(const char *p, const char *s){
   if(!*p) return !*s;
   if(*p=='*') return glob_ci(p+1,s) || (*s && glob_ci(p,s+1));
-  return *s && (*p=='?' || (*p|32)==(*s|32)) && glob_ci(p+1,s+1);
+  if(!*s) return 0; u32 x=u8next(&p), y=u8next(&s); return (x=='?' || ch_lower(x)==ch_lower(y)) && glob_ci(p,s);
 }
 /* Directory listings. As on Windows, a folder other than the drive root lists "." and ".." first, so an empty folder is a
    successful listing, not an error (Firefox's storage code treats a failed listing of its empty storage\temporary as fatal). */
@@ -913,18 +914,18 @@ static int find_fill(int h, u8 *fd){
 static u32 WINAPI n_NtQueryDirectoryFile(u64 h, u64 ev, void *apc, void *actx, u64 *iosb, u8 *buf, u32 len, u32 cls, int single, const u16 *mask, int restart){
   (void)ev;(void)apc;(void)actx; int at= cls==1? 64 : cls==2? 68 : cls==3? 94 : cls==12? 12 : cls==37? 104 : cls==38? 80 : 0;      /* where the name is */
   if(!at) return 0xC0000003; if(!fs_is_handle(h)) return 0xC0000008; struct kfile *k=&opens[h-H_FILE]; if(!k->f->isdir) return 0xC000000D;
-  char leaf[260]="*"; if(mask && mask[0] && *(const u16*const*)(mask+4)){ const u16 *m=*(const u16*const*)(mask+4); int n=mask[0]/2; if(n>259) n=259; for(int i=0;i<n;i++) leaf[i]=(char)m[i]; leaf[n]=0; if(!strcmp(leaf,"*.*")) leaf[1]=0; }
+  char leaf[260]="*"; if(mask && mask[0] && *(const u16*const*)(mask+4)){ const u16 *m=*(const u16*const*)(mask+4); int n=mask[0]/2; u16nto8(m,n,leaf,sizeof leaf); if(!strcmp(leaf,"*.*")) leaf[1]=0; }
   char dir[FS_PATH+2]; ksnprintf(dir,sizeof dir,"%s%s",k->f->name[0] && k->f->name[1]==':'? "" : "/",k->f->name); if(restart) k->pos=0;
   vol_wait(dir); struct ramfile **all=heap_alloc(MAXFILES*sizeof *all); if(!all) return 0xC0000017;
   int cnt=fs_list(dir,all,MAXFILES), dots= k->f->name[0]? 2 : 0; u32 o=0, last=0, r=0; int got=0;
   for(;k->pos<(u64)(cnt+dots);k->pos++){
     struct ramfile *f= k->pos<(u64)dots? k->f : all[k->pos-(u64)dots]; const char *nm= k->pos<(u64)dots? (k->pos? ".." : ".") : fs_leaf(f); if(!glob_ci(leaf,nm)) continue;
-    u32 n=(u32)strlen(nm), start= got? (o+7)&~7u : 0; if(start+(u32)at+2*n>len){ if(!got) r=0x80000005; break; }              /* STATUS_BUFFER_OVERFLOW: not even one fits */
+    u16 wn[FS_PATH+1]; u32 n=(u32)u8to16(nm,wn,FS_PATH+1), start= got? (o+7)&~7u : 0; if(start+(u32)at+2*n>len){ if(!got) r=0x80000005; break; }              /* STATUS_BUFFER_OVERFLOW: not even one fits */
     u8 *e=buf+start; memset(e,0,(u64)at); if(got) *(u32*)(buf+last)=start-last;
     if(cls==12) *(u32*)(e+8)=2*n;
     else { u64 t=fs_mtime(f), sz= f->isdir? 0 : f->size; for(int i=8;i<40;i+=8) *(u64*)(e+i)=t; *(u64*)(e+40)=sz; *(u64*)(e+48)=(sz+4095)&~4095ull; *(u32*)(e+56)= f->isdir? 0x10 : f->vol? 0x21 : 0x20; *(u32*)(e+60)=2*n;
       if(cls>=37) *(u64*)(e+at-8)=(u64)(f-files)+1; }
-    for(u32 i=0;i<n;i++) *(u16*)(e+at+2*i)=(u8)nm[i];
+    memcpy(e+at,wn,2*n);
     last=start; o=start+(u32)at+2*n; got++; if(single){ k->pos++; break; }
   }
   heap_free(all); if(!got && !r) r=0x80000006;                                 /* STATUS_NO_MORE_FILES */

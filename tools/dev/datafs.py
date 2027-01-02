@@ -24,7 +24,7 @@ def records(path):
             if len(h) < 512: return
             name = h[:127].split(b"\0")[0]
             if len(name) == 127: name += h[256:].split(b"\0")[0]                    # format 4: the rest of a long path
-            name = name.decode("latin-1"); flags = h[128]; size = struct.unpack_from("<Q", h, 136)[0]
+            name = name.decode("utf-8", "backslashreplace"); flags = h[128]; size = struct.unpack_from("<Q", h, 136)[0]
             alloc = struct.unpack_from("<Q", h, 144)[0] if ver >= 3 else 0          # format 3: sectors reserved for the record's data
             if flags == 0: alloc = max(alloc, (size + 511) // 512)
             if flags == 4: f.seek(alloc * 512, 1); continue                         # free space

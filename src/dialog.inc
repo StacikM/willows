@@ -93,7 +93,8 @@ struct lst { int n, cap, sel, top; char **s; u64 *data; };
 #define MF_GRAYED 1
 #define MF_DISABLED 2
 #define MF_CHECKED 8
-struct menu_item { u32 flags, wid; u64 id, data; char text[64]; };           /* id: the submenu's handle when MF_POPUP is set (wid: its own number then) */
+#define MENU_TEXT 128                                                     /* bytes: 63 Cyrillic letters */
+struct menu_item { u32 flags, wid; u64 id, data; char text[MENU_TEXT]; };           /* id: the submenu's handle when MF_POPUP is set (wid: its own number then) */
 struct menu { u8 used, owner; int n; struct menu_item it[40]; };
 #define MAXMENU 256
 static struct menu menus[MAXMENU];
@@ -114,7 +115,10 @@ static int ctrl_enabled(struct wnd *w){ return !w->disabled; }
 static int strip_amp(const char *s, char *out, int max){
   int k = 0; for(; *s && k < max - 1; s++){ if(*s == '&'){ if(s[1] == '&'){ out[k++] = '&'; s++; } continue; } out[k++] = *s; } out[k] = 0; return k;
 }
-static int menu_letter(const char *s){ for(; *s && *s != '\t'; s++) if(*s == '&'){ if(s[1] == '&'){ s++; continue; } int c = (u8)s[1]; return c >= 'a' && c <= 'z' ? c - 32 : c; } return 0; }
+static int key_of_letter(u32 c){                                        /* the key (virtual-key code) a letter is on: a Cyrillic one by the Russian layout, whichever is in use */
+  c = ch_upper(c); if(c < 0x400) return (int)c; for(int sc = 0x10; sc < 0x36; sc++) if((u32)kb_char_of(2, sc, 1, 0, 0) == c) return kb_vk_of(2, sc); return 0;
+}
+static int menu_letter(const char *s){ for(; *s && *s != '\t'; s++) if(*s == '&'){ if(s[1] == '&'){ s++; continue; } s++; return key_of_letter(u8next(&s)); } return 0; }
 static struct lst *lst_of(struct wnd *w){
   if(!w->ext){ w->ext = kmalloc(sizeof(struct lst), 16); }
   return (struct lst *)w->ext;
@@ -145,26 +149,28 @@ static void edt_delete_sel(struct wnd *w, struct edt *e){
   int a = e->sel0 < e->sel1 ? e->sel0 : e->sel1, b = e->sel0 < e->sel1 ? e->sel1 : e->sel0; if(a == b) return;
   memmove(w->text + a, w->text + b, w->tlen - b + 1); w->tlen -= (u32)(b - a); e->sel0 = e->sel1 = a;
 }
+static int u8chars(const char *s, int n){ int k = 0; for(int i = 0; i < n; i++) k += (s[i] & 0xC0) != 0x80; return k; }      /* places in an edit field: bytes inside, characters for programs */
+static int u8at(const char *s, int n, int k){ int i = 0; while(k-- > 0 && i < n) i = u8fwd(s, i); return i; }
 static void edt_insert(struct wnd *w, struct edt *e, const char *s, int n){
-  edt_delete_sel(w, e); if((int)w->tlen + n > e->limit) n = e->limit - (int)w->tlen; if(n <= 0) return;
+  edt_delete_sel(w, e); n = u8at(s, n, e->limit - (w->text ? u8chars(w->text, (int)w->tlen) : 0)); if(n <= 0) return;
   if(w->tlen + n + 1 > w->tcap){ u32 c = (w->tlen + n + 1) * 2 + 32; char *nb = kmalloc(c, 16); if(!nb) return; if(w->text) memcpy(nb, w->text, w->tlen + 1); else nb[0] = 0; w->text = nb; w->tcap = c; }
   memmove(w->text + e->sel1 + n, w->text + e->sel1, w->tlen - e->sel1 + 1); memcpy(w->text + e->sel1, s, n); w->tlen += n; e->sel1 += n; e->sel0 = e->sel1;
 }
 static int edt_hit(struct wnd *w, struct edt *e, int x){
   const struct font *f = ui(FS_REGULAR, 13); int px = 5 - e->scroll; int best = 0;
-  for(int i = 0; i <= (int)w->tlen; i++){ int cw = e->pw ? ui_width(f, "*", 1) * i : ui_width(f, w->text, i); if(px + cw <= x) best = i; else break; }
+  for(int i = 0; w->text; i = u8fwd(w->text, i)){ int cw = e->pw ? ui_width(f, "*", 1) * u8chars(w->text, i) : ui_width(f, w->text, i); if(px + cw > x) break; best = i; if(i >= (int)w->tlen) break; }
   return best;
 }
 static void edt_key(struct wnd *w, struct edt *e, int vk){
   int shift = wm_key_state(0x10), ctrl = wm_key_state(0x11); int c = e->sel1; int changed = 0;
   if(!w->text) return;
   switch(vk){
-    case 0x25: if(c > 0) c--; if(ctrl) while(c > 0 && w->text[c - 1] != ' ') c--; goto move;
-    case 0x27: if(c < (int)w->tlen) c++; if(ctrl) while(c < (int)w->tlen && w->text[c] != ' ') c++; goto move;
+    case 0x25: c = u8back(w->text, c); if(ctrl) while(c > 0 && w->text[c - 1] != ' ') c--; goto move;
+    case 0x27: c = u8fwd(w->text, c); if(ctrl) while(c < (int)w->tlen && w->text[c] != ' ') c++; goto move;
     case 0x24: c = 0; goto move;
     case 0x23: c = (int)w->tlen; goto move;
     move: e->sel1 = c; if(!shift) e->sel0 = c; dirty = 1; return;
-    case 0x2E: if(e->sel0 == e->sel1){ if(e->sel1 < (int)w->tlen){ e->sel0 = e->sel1; e->sel1++; } } edt_delete_sel(w, e); changed = 1; break;
+    case 0x2E: if(e->sel0 == e->sel1) e->sel1 = u8fwd(w->text, e->sel1); edt_delete_sel(w, e); changed = 1; break;
     case 0x41: if(ctrl){ e->sel0 = 0; e->sel1 = (int)w->tlen; dirty = 1; } return;
   }
   if(changed) edt_notify(w);
@@ -213,7 +219,7 @@ static void draw_wrapped(const struct font *f, int x, int y, int w, int h, const
   int lh = ui_lineh(f); int ly = y; const char *p = s;
   while(*p && ly + lh <= y + h + lh){
     const char *line_end = p; int last_space = -1; int cnt = 0;
-    while(line_end[cnt] && line_end[cnt] != '\n'){ if(line_end[cnt] == ' ') last_space = cnt; if(ui_width(f, p, cnt + 1) > w){ if(last_space > 0) cnt = last_space; break; } cnt++; }
+    while(line_end[cnt] && line_end[cnt] != '\n'){ if(line_end[cnt] == ' ') last_space = cnt; int nx = u8fwd(p, cnt); if(ui_width(f, p, nx) > w){ if(last_space > 0) cnt = last_space; else if(!cnt) cnt = nx; break; } cnt = nx; }
     int len = cnt; while(len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\r')) len--;
     int tw = ui_width(f, p, len); int tx = align == 1 ? x + (w - tw) / 2 : align == 2 ? x + w - tw : x;
     ui_text(f, tx, ly, p, len, col); ly += lh;
@@ -261,15 +267,17 @@ static void ctrl_draw(struct wnd *w, int ox, int oy){
     case CT_EDIT: {
       struct edt *e = edt_of(w);
       gfx_rect(ox, oy, w->w, w->h, focus ? ACCENT : (en ? 0x9CA3AF : 0xD1D5DB)); gfx_rect(ox + 1, oy + 1, w->w - 2, w->h - 2, en && !(w->style & ES_READONLY) ? 0xFFFFFF : 0xF3F4F6);
-      char show[600]; int n = (int)w->tlen; if(n > 590) n = 590; if(e->pw){ for(int i = 0; i < n; i++) show[i] = '*'; } else memcpy(show, w->text ? w->text : "", n); show[n] = 0;
-      int caret = e->sel1; if(caret > n) caret = n; int cx = ui_width(f, show, caret);
+      char show[600]; const char *wt = w->text ? w->text : ""; int n = w->tlen > 590 ? u8cut(wt, 590) : (int)w->tlen, caret = e->sel1, s0 = e->sel0;
+      if(caret > n) caret = n; if(s0 > n) s0 = n; int s1 = caret;
+      if(e->pw){ n = u8chars(wt, n); caret = s1 = u8chars(wt, caret); s0 = u8chars(wt, s0); for(int i = 0; i < n; i++) show[i] = '*'; } else memcpy(show, wt, n); show[n] = 0;
+      int cx = ui_width(f, show, caret);
       if(cx - e->scroll > w->w - 12) e->scroll = cx - (w->w - 12); if(cx - e->scroll < 0) e->scroll = cx;
-      int a = e->sel0 < e->sel1 ? e->sel0 : e->sel1, b = e->sel0 < e->sel1 ? e->sel1 : e->sel0; if(b > n) b = n; if(a > n) a = n;
+      int a = s0 < s1 ? s0 : s1, b = s0 < s1 ? s1 : s0;
       int ty = oy + (w->h - lh) / 2; int x0 = ox + 5 - e->scroll;
       if(a != b && focus){ int xa = ui_width(f, show, a), xb = ui_width(f, show, b); int sx = x0 + xa, sw = xb - xa; if(sx < ox + 2){ sw -= ox + 2 - sx; sx = ox + 2; } if(sx + sw > ox + w->w - 2) sw = ox + w->w - 2 - sx; if(sw > 0) gfx_rect(sx, ty, sw, lh, 0xBFD7FF); }
       /* clip by only drawing the characters that fit */
-      int first = 0; while(first < n && ui_width(f, show, first) < e->scroll) first++; if(first > 0) first--;
-      int last = n; while(last > first && ui_width(f, show, last - 1) - e->scroll > w->w - 8) last--;
+      int first = 0; while(first < n && ui_width(f, show, first) < e->scroll) first = u8fwd(show, first); first = u8back(show, first);
+      int last = n; while(last > first && ui_width(f, show, u8back(show, last)) - e->scroll > w->w - 8) last = u8back(show, last);
       if(last > first) ui_text(f, x0 + ui_width(f, show, first), ty, show + first, last - first, tcol);
       if(focus && ((ticks / 500) & 1) == 0 && en) gfx_rect(x0 + cx, ty, 1, lh, 0x111827);
       return; }
@@ -402,8 +410,8 @@ static i64 ctrl_proc(u64 h, u32 m, u64 wp, i64 lp){
   if(w->ctype == CT_EDIT){
     struct edt *e = edt_of(w);
     switch(m){
-      case EM_SETSEL: { int a = (int)(i32)wp, b = (int)(i32)lp; if(a < 0){ a = b = e->sel1; } if(b < 0 || b > (int)w->tlen) b = (int)w->tlen; if(a > (int)w->tlen) a = (int)w->tlen; e->sel0 = a; e->sel1 = b; dirty = 1; return 0; }
-      case EM_GETSEL: { if(wp) *(u32 *)wp = (u32)(e->sel0 < e->sel1 ? e->sel0 : e->sel1); if(lp) *(u32 *)lp = (u32)(e->sel0 < e->sel1 ? e->sel1 : e->sel0); return 0; }
+      case EM_SETSEL: { int a = (int)(i32)wp, b = (int)(i32)lp, n = (int)w->tlen; if(a < 0){ e->sel0 = e->sel1; dirty = 1; return 0; } const char *t = w->text ? w->text : ""; e->sel0 = u8at(t, n, a); e->sel1 = b < 0 ? n : u8at(t, n, b); dirty = 1; return 0; }
+      case EM_GETSEL: { const char *t = w->text ? w->text : ""; int a = u8chars(t, e->sel0), b = u8chars(t, e->sel1); if(a > b){ int x = a; a = b; b = x; } if(wp) *(u32 *)wp = (u32)a; if(lp) *(u32 *)lp = (u32)b; return (i64)((u32)(a & 0xFFFF) | (u32)b << 16); }
       case EM_LIMITTEXT: e->limit = wp ? (int)wp : 32000; return 0;
       case EM_SETPASSWORDCHAR: e->pw = (char)wp; dirty = 1; return 0;
       case EM_SETREADONLY: if(wp) w->style |= ES_READONLY; else w->style &= ~ES_READONLY; dirty = 1; return 0;
@@ -414,9 +422,8 @@ static i64 ctrl_proc(u64 h, u32 m, u64 wp, i64 lp){
       case WM_KEYDOWN: edt_key(w, e, (int)wp); return 0;
       case WM_CHAR: {
         int c = (int)wp; if(w->style & ES_READONLY) return 0;
-        if(c == 8){ if(e->sel0 == e->sel1 && e->sel1 > 0) e->sel0 = e->sel1 - 1; edt_delete_sel(w, e); edt_notify(w); }
-        else if(c >= 32 && c < 127){ char ch = (char)c; edt_insert(w, e, &ch, 1); edt_notify(w); }
-        else if(c >= 160 && c < 256){ char u[2] = {(char)(0xC0 | (c >> 6)), (char)(0x80 | (c & 0x3F))}; edt_insert(w, e, u, 2); edt_notify(w); }
+        if(c == 8){ if(e->sel0 == e->sel1 && w->text) e->sel0 = u8back(w->text, e->sel1); edt_delete_sel(w, e); edt_notify(w); }
+        else if(c >= 32 && c != 127){ char u[8] = {0}; edt_insert(w, e, u, u8put(u, (u32)c)); edt_notify(w); }
         return 0; }
     }
     return 0;
@@ -492,8 +499,8 @@ static i64 ctrl_proc(u64 h, u32 m, u64 wp, i64 lp){
       case CB_LIMITTEXT: case CB_SETEDITSEL: case CB_GETEDITSEL: case CB_SETDROPPEDWIDTH: return 0;
       case WM_LBUTTONDOWN: set_focus(h); if(w->popup) combo_close_popup(w); else combo_open(w); return 0;
       case WM_KEYDOWN: if(wp == 0x28 || wp == 0x26){ if(drop || 1){ int s = l->sel; if(wp == 0x28 && s < l->n - 1) s++; else if(wp == 0x26 && s > 0) s--; if(s != l->sel && s >= 0){ l->sel = s; if(!drop) settext(w, l->s[s]); notify_parent(w, CBN_SELCHANGE); dirty = 1; } } } return 0;
-      case WM_CHAR: if(!drop){ int c = (int)wp; u32 n = w->tlen; if(c == 8){ if(n){ w->text[n - 1] = 0; w->tlen--; notify_parent(w, CBN_EDITCHANGE); dirty = 1; } } else if(c >= 32 && c < 127){ char s[2] = {(char)c, 0}; if(w->tlen + 2 > w->tcap){ u32 cc = (w->tlen + 2) * 2 + 32; char *nb = kmalloc(cc, 16); if(nb){ if(w->text) memcpy(nb, w->text, w->tlen + 1); else nb[0] = 0; w->text = nb; w->tcap = cc; } } if(w->text){ w->text[w->tlen++] = s[0]; w->text[w->tlen] = 0; notify_parent(w, CBN_EDITCHANGE); dirty = 1; } } }
-        else { int c = (int)wp; if(c >= 32 && c < 127){ char s[2] = {(char)c, 0}; int i = l->n ? lst_find(l, s, 0, l->sel) : -1; if(i >= 0){ l->sel = i; notify_parent(w, CBN_SELCHANGE); dirty = 1; } } } return 0;
+      case WM_CHAR: if(!drop){ int c = (int)wp; u32 n = w->tlen; if(c == 8){ if(n){ w->tlen = (u32)u8back(w->text, (int)n); w->text[w->tlen] = 0; notify_parent(w, CBN_EDITCHANGE); dirty = 1; } } else if(c >= 32 && c != 127){ if(w->tlen + 5 > w->tcap){ u32 cc = (w->tlen + 5) * 2 + 32; char *nb = kmalloc(cc, 16); if(nb){ if(w->text) memcpy(nb, w->text, w->tlen + 1); else nb[0] = 0; w->text = nb; w->tcap = cc; } } if(w->text){ w->tlen += (u32)u8put(w->text + w->tlen, (u32)c); w->text[w->tlen] = 0; notify_parent(w, CBN_EDITCHANGE); dirty = 1; } } }
+        else { int c = (int)wp; if(c >= 32 && c != 127){ char s[8] = {0}; u8put(s, (u32)c); int i = l->n ? lst_find(l, s, 0, l->sel) : -1; if(i >= 0){ l->sel = i; notify_parent(w, CBN_SELCHANGE); dirty = 1; } } } return 0;
     }
     return 0;
   }

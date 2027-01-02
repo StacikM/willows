@@ -26,7 +26,7 @@ static u64 dummy_teb[0x2000/8];
 void win32_init_proc(struct proc *p, const struct pe_image *img, const char *name){
   u64 *teb=kmalloc(0x2000,0x1000), *peb=kmalloc(0x1000,16);
   p->teb=teb; p->peb=peb; p->imagebase=img->base;
-  u32 n=0; while(name[n] && n<sizeof p->cmdline-1){ p->cmdline[n]=name[n]; p->cmdline_w[n]=(u8)name[n]; n++; } p->cmdline[n]=0; p->cmdline_w[n]=0;
+  u32 n=0; while(name[n] && n<sizeof p->cmdline-1){ p->cmdline[n]=name[n]; n++; } p->cmdline[n]=0; u8to16(p->cmdline,p->cmdline_w,sizeof p->cmdline);
   { char *d=p->argbuf; p->argc=0; const char *c=p->cmdline;                      /* split the command line into argv */
     while(*c && p->argc<64){ while(*c==' ') c++; if(!*c) break; char q=(*c=='"')? *c++ : 0; p->argvp[p->argc++]=d; while(*c && (q? *c!=q : *c!=' ')) *d++=*c++; *d++=0; if(q && *c==q) c++; }
     p->argvp[p->argc]=0; }
@@ -44,7 +44,7 @@ void win32_init_proc(struct proc *p, const struct pe_image *img, const char *nam
   *(u16*)((u8*)peb+0x120)=19045; *(u32*)((u8*)peb+0x124)=2;
   {                                    /* RTL_USER_PROCESS_PARAMETERS: image path, command line, current directory, environment */
     u8 *pp=kmalloc(0x800,16); u16 *wbuf=(u16*)(pp+0x200);                    /* wide strings live in the same block */
-    u32 nl=0; const char *nm=p->name; u16 *img_path=wbuf; const char *pre="C:\\Willows\\"; for(;*pre;pre++) img_path[nl++]=(u16)*pre; for(u32 i=0;nm[i]&&nl<120;i++) img_path[nl++]=(u8)nm[i]; img_path[nl]=0;
+    u32 nl=0; const char *nm=p->name; u16 *img_path=wbuf; const char *pre="C:\\Willows\\"; for(;*pre;pre++) img_path[nl++]=(u16)*pre; nl+=(u32)u8to16(nm,img_path+nl,(int)(121-nl));
     u16 *cl=p->cmdline_w; u32 cn=0; while(cl[cn]) cn++;                         /* the full wide command line */
     u16 *cwd=wbuf+256; const char *dir="C:\\"; u32 dn=0; for(;dir[dn];dn++) cwd[dn]=(u16)dir[dn]; cwd[dn]=0;
     u16 *env=wbuf+320; env[0]=0; env[1]=0;
@@ -139,7 +139,7 @@ static BOOL WINAPI k_WriteFile(HANDLE h, const char *buf, DWORD n, DWORD *writte
 static BOOL WINAPI k_WriteConsoleA(HANDLE h, const char *b, DWORD n, DWORD *w, LPVOID r){ (void)r; return k_WriteFile(h,b,n,w,0); }
 static BOOL WINAPI k_WriteConsoleW(HANDLE h, const u16 *b, DWORD n, DWORD *w, LPVOID r){
   (void)r; if((h!=H_STDOUT&&h!=H_STDERR&&h!=H_CONOUT) || std_target(h)!=h){ last_error=6; return 0; }
-  u64 sv=cur->out_h; cur->out_h=0; PROG_OUT(for(DWORD i=0;i<n;i++) kputc(b[i]>127?'?':(char)b[i])); cur->out_h=sv;
+  u64 sv=cur->out_h; cur->out_h=0; PROG_OUT(for(DWORD i=0;i<n;i++){ u32 c=b[i]; if(c>=0xD800 && c<0xDC00 && i+1<n && (b[i+1]&0xFC00)==0xDC00) c=0x10000+((c&0x3FF)<<10)+(b[++i]&0x3FF); char t[4]; int l=u8put(t,c); for(int k=0;k<l;k++) kputc(t[k]); }); cur->out_h=sv;
   if(w) *w=n;
   return 1;
 }
@@ -172,7 +172,7 @@ static int is_self_name(const char *n){                                    /* "l
 }
 static HANDLE WINAPI k_GetModuleHandleA(const char *n){ if(!n || is_self_name(n)) return g_imagebase; u64 r=dll_modhandle(n); if(r) return r; r=win32_fake_module(n); if(!r) last_error=126; return r; }
 static HANDLE WINAPI k_GetModuleHandleW(const u16 *n){
-  if(!n) return g_imagebase; char b[64]; int i=0; for(;n[i]&&i<63;i++) b[i]=n[i]>127?'?':(char)n[i]; b[i]=0; return k_GetModuleHandleA(b);
+  if(!n) return g_imagebase; char b[FS_PATH+8]; u16to8(n,b,sizeof b); return k_GetModuleHandleA(b);
 }
 static HANDLE WINAPI k_GetProcessHeap(void){ return PROCESS_HEAP; }
 static HANDLE WINAPI k_HeapCreate(DWORD f, u64 i, u64 m){ (void)f;(void)i;(void)m; return PROCESS_HEAP; }
@@ -328,8 +328,9 @@ static DWORD WINAPI k_GetModuleFileNameA(HANDLE m, char *b, DWORD n){
 static BOOL WINAPI k_SetConsoleCtrlHandler(LPVOID h, BOOL a){ (void)h;(void)a; return 1; }
 static BOOL WINAPI k_GetConsoleMode(HANDLE h, DWORD *m){ h=std_target(h); if(pipe_is_handle(h) || fs_is_handle(h) || h==H_NUL){ last_error=6; return 0; } if(m) *m=7; return 1; }   /* (how programs tell a console from a pipe or a file) */
 static BOOL WINAPI k_SetConsoleMode(HANDLE h, DWORD m){ (void)h;(void)m; return 1; }
-static DWORD WINAPI k_GetConsoleOutputCP(void){ return 437; }
-static DWORD WINAPI k_GetACP(void){ return 1252; }
+/* The narrow functions' text is UTF-8 here, whatever the language (Windows 10 has this as an option): every name can be written in it */
+static DWORD WINAPI k_GetConsoleOutputCP(void){ return 65001; }
+static DWORD WINAPI k_GetACP(void){ return 65001; }
 static DWORD WINAPI k_GetFileType(HANDLE h){                              /* FILE_TYPE_CHAR / DISK / PIPE */
   h=std_target(h); if(h==H_STDIN||h==H_STDOUT||h==H_STDERR||h==H_NUL||h==H_CONOUT||h==H_CONIN) return 2;
   if(fs_is_handle(h)) return 1; if(pipe_is_handle(h)) return 3;
@@ -339,27 +340,29 @@ static void WINAPI k_GetSystemInfo(u32 *si){
 }
 static LPVOID WINAPI k_EncodePointer(LPVOID p){ return p; }
 static int WINAPI k_MultiByteToWideChar(u32 cp, DWORD fl, const char *s, int n, u16 *w, int wn){
-  (void)fl; if(!s || !n){ last_error=87; return 0; }                     /* ERROR_INVALID_PARAMETER, as Windows (Firefox's audio code passes NULL) */
-  if(n<0) n=strlen(s)+1; int o=0;
+  if(!s || !n){ last_error=87; return 0; }                               /* ERROR_INVALID_PARAMETER, as Windows (Firefox's audio code passes NULL) */
+  if(n<0) n=strlen(s)+1; if(!wn) w=0; int o=0, utf=cp_is_utf8(cp);        /* (no room given: only the length is wanted) */
   for(int i=0;i<n;){
     u32 c=(u8)s[i]; int len=1;
-    if(cp==65001 && c>=0xC0){ int extra= c>=0xF0? 3 : c>=0xE0? 2 : 1; if(i+extra<n+0 && extra<=3){ u32 v= c & (0x3F>>extra); int ok=1; for(int k=1;k<=extra;k++){ u8 cc=(u8)s[i+k]; if((cc&0xC0)!=0x80){ ok=0; break; } v=(v<<6)|(cc&0x3F); } if(ok){ c=v; len=extra+1; } } }
-    if(c>=0x10000){ c-=0x10000; if(w){ if(o+2>wn) return 0; w[o]=(u16)(0xD800|(c>>10)); w[o+1]=(u16)(0xDC00|(c&0x3FF)); } o+=2; }
-    else { if(w){ if(o+1>wn) return 0; w[o]=(u16)c; } o++; }
-    i+=len;
+    if(c>=0x80 && utf){ char t[5]; int k=0; for(;k<4 && i+k<n;k++) t[k]=s[i+k]; t[k]=0; const char *p=t; c=u8next(&p); len=(int)(p-t);
+      if(len==1){ if(fl&8){ last_error=1113; return 0; } if(cp==65001) c=0xFFFD; } }      /* not UTF-8. MB_ERR_INVALID_CHARS: ERROR_NO_UNICODE_TRANSLATION (how editors tell UTF-8 from older text); CP_ACP: an old Western text, see string.c */
+    else if(c>=0x80) c=cp_char(cp,(u8)c);
+    int u= c>=0x10000? 2 : 1; if(w && o+u>wn){ last_error=122; return 0; }
+    if(w){ if(u==2){ c-=0x10000; w[o]=(u16)(0xD800|(c>>10)); w[o+1]=(u16)(0xDC00|(c&0x3FF)); } else w[o]=(u16)c; }
+    o+=u; i+=len;
   }
   return o;
 }
 static int WINAPI k_WideCharToMultiByte(u32 cp, DWORD fl, const u16 *w, int n, char *s, int sn, const char *d, int *u){
-  (void)fl;(void)d;(void)u; if(!w || !n){ last_error=87; return 0; }    /* ERROR_INVALID_PARAMETER, as Windows */
-  if(n<0){ n=0; while(w[n]) n++; n++; } int o=0;
+  if(!w || !n){ last_error=87; return 0; }                                /* ERROR_INVALID_PARAMETER, as Windows */
+  if(n<0){ n=0; while(w[n]) n++; n++; } if(!sn) s=0; if(u) *u=0; int o=0, utf=cp_is_utf8(cp);
   for(int i=0;i<n;i++){
     u32 c=w[i];
     if(c>=0xD800 && c<0xDC00 && i+1<n && w[i+1]>=0xDC00 && w[i+1]<0xE000){ c=0x10000+((c&0x3FF)<<10)+(w[i+1]&0x3FF); i++; }
-    char t[4]; int l;
-    if(cp==65001){ if(c<0x80){ t[0]=(char)c; l=1; } else if(c<0x800){ t[0]=(char)(0xC0|(c>>6)); t[1]=(char)(0x80|(c&63)); l=2; } else if(c<0x10000){ t[0]=(char)(0xE0|(c>>12)); t[1]=(char)(0x80|((c>>6)&63)); t[2]=(char)(0x80|(c&63)); l=3; } else { t[0]=(char)(0xF0|(c>>18)); t[1]=(char)(0x80|((c>>12)&63)); t[2]=(char)(0x80|((c>>6)&63)); t[3]=(char)(0x80|(c&63)); l=4; } }
-    else { t[0]= c>255? '?' : (char)c; l=1; }
-    if(s){ if(o+l>sn) return 0; for(int k=0;k<l;k++) s[o+k]=t[k]; } o+=l;
+    else if(c>=0xD800 && c<0xE000 && utf){ if(fl&0x80){ last_error=1113; return 0; } c=0xFFFD; }       /* half a pair; WC_ERR_INVALID_CHARS */
+    char t[4]; int l=1;
+    if(utf) l=u8put(t,c); else { int b=cp_byte(cp,c); if(b<0){ b= d? (u8)*d : '?'; if(u) *u=1; } t[0]=(char)b; }
+    if(s){ if(o+l>sn){ last_error=122; return 0; } for(int k=0;k<l;k++) s[o+k]=t[k]; } o+=l;
   }
   return o;
 }
@@ -619,6 +622,7 @@ static const struct export *tab(int t, unsigned *n){
     case 28: { extern const struct export shellapi_exports[]; extern const unsigned shellapi_nexports; *n=shellapi_nexports; return shellapi_exports; }   /* (shellapi.cpp) */
     case 29: { extern const struct export schannel_exports[]; extern const unsigned schannel_nexports; *n=schannel_nexports; return schannel_exports; }   /* TLS for programs (schannel.c) */
     case 30: { extern const struct export crypt32_exports[]; extern const unsigned crypt32_nexports; *n=crypt32_nexports; return crypt32_exports; }   /* certificates (crypt32.c) */
+    case 31: { extern const struct export lang_exports[]; extern const unsigned lang_nexports; *n=lang_nexports; return lang_exports; }   /* locales and code pages (lang.c) */
     case 1: *n=sizeof exports/sizeof *exports; return exports;
     case 2: *n=fs_nexports; return fs_exports;
     case 3: *n=net_nexports; return net_exports;
@@ -636,8 +640,8 @@ static const struct export *tab(int t, unsigned *n){
     default: *n=inet_nexports; return inet_exports;
   }
 }
-static const signed char tab_order[31]={0,24,25,22,16,17,19,20,18,21,23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,26,27,28,29,30};   /* lookup order: first match wins */
-#define FOR_ALL(e) for(int _o=0,_t;_o<31 &&(_t=tab_order[_o],1);_o++) for(unsigned _n, _i=(tab(_t,&_n),0); _i<_n; _i++) for(const struct export *e=tab(_t,&_n)+_i; e; e=0)
+static const signed char tab_order[32]={0,24,25,22,16,17,19,20,18,21,23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,26,27,28,29,30,31};   /* lookup order: first match wins */
+#define FOR_ALL(e) for(int _o=0,_t;_o<32&&(_t=tab_order[_o],1);_o++) for(unsigned _n, _i=(tab(_t,&_n),0); _i<_n; _i++) for(const struct export *e=tab(_t,&_n)+_i; e; e=0)
 static void *resolve_exact(const char *dll, const char *name){
   FOR_ALL(e) if(dll_eq(dll,e->dll) && strcmp(name,e->name)==0) return e->fn;
   return NULL;

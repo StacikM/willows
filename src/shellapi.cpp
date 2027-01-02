@@ -19,8 +19,10 @@ const GUID IID_ITaskbarList4={0xC43DC798,0x95D1,0x4BEA,{0x90,0x30,0xBB,0x99,0xE2
 
 /* text in either width: C is char or u16 */
 template<class C, class D> bool put(D *out, int max, const C *s){          /* false: it did not fit */
-  if(!out || max<=0) return false; int i=0; for(;s && s[i] && i<max-1;i++){ u32 c= sizeof(C)==1? (u8)s[i] : (u32)s[i]; out[i]=(D)(sizeof(D)==1 && c>=0x80? '?' : c); }
-  out[i]=0; return !s || !s[i];
+  if(!out || max<=0) return false;
+  if constexpr(sizeof(C)==sizeof(D)){ int i=0; for(;s && s[i] && i<max-1;i++) out[i]=(D)s[i]; out[i]=0; return !s || !s[i]; }
+  else if constexpr(sizeof(C)==1) return !s? (out[0]=0,true) : u8to16((const char*)s,(u16*)out,max)==u8len16((const char*)s);
+  else { int k=u16to8((const u16*)s,(char*)out,max); int n=0, m=0; for(;s && s[n];n++); const char *p=(const char*)out; while(*p) m+= u8next(&p)>=0x10000? 2 : 1; (void)k; return m>=n; }
 }
 
 /* ---- item id lists: here one item with the path in it ---- */

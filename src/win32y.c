@@ -9,8 +9,8 @@ static u64 dummy_teb_y[0x2000/8];
 #define last_error (*(u32*)((u8*)(cur_teb? cur_teb : dummy_teb_y)+0x68))     /* the running thread's last error */
 
 static int wlen(const u16 *s){ int n=0; while(s&&s[n]) n++; return n; }
-static void w2a(const u16 *w, char *a, int n){ int i=0; for(;w&&w[i]&&i<n-1;i++) a[i]= w[i]<0x80? (char)w[i] : '?'; a[i]=0; }
-static int a2w(const char *a, u16 *w, int n){ int i=0; for(;a[i]&&i<n-1;i++) w[i]=(u8)a[i]; w[i]=0; return i; }
+#define w2a u16to8
+#define a2w u8to16
 static void *K32(const char *n){ return win32_resolve("kernel32",n); }
 static void cat_(char *d, const char *s){ while(*d) d++; while((*d++=*s++)); }
 
@@ -302,9 +302,9 @@ static DWORD WINAPI y_SearchPathW(const u16 *path, const u16 *file, const u16 *e
     if(abs) ksnprintf(t,sizeof t,"%s%s",f,e); else ksnprintf(t,sizeof t,"%.*s/%s%s",j-i,dirs+i,f,e);
     struct ramfile *r=fs_find(t);
     if(r && !r->isdir){ char full[300]; int l=fs_winpath(r->name,full,sizeof full);
-      if((DWORD)l+1>n) return (DWORD)l+1;
+      l=u8len16(full); if((DWORD)l+1>n) return (DWORD)l+1;
       a2w(full,buf,(int)n);
-      if(part){ int k=l; while(k>0 && full[k-1]!='\\') k--; *part=buf+k; }
+      if(part){ int k=l; while(k>0 && buf[k-1]!='\\') k--; *part=buf+k; }
       return (DWORD)l; }
     if(abs) break; i=j+1;
   }
@@ -339,9 +339,8 @@ static BOOL WINAPI y_GetDiskFreeSpaceA(const char *p, DWORD *spc, DWORD *bps, DW
 }
 static BOOL WINAPI y_GetDiskFreeSpaceW(const u16 *p, DWORD *a, DWORD *b, DWORD *c, DWORD *d){ char t[260]; w2a(p,t,260); return y_GetDiskFreeSpaceA(p? t : 0,a,b,c,d); }
 static BOOL WINAPI y_GetHandleInformation(HANDLE h, DWORD *fl){ (void)h; if(fl) *fl=0; return 1; }
-static char *WINAPI y_CharPrevA(const char *start, const char *p){ return (char*)(p>start? p-1 : start); }
+static char *WINAPI y_CharPrevA(const char *start, const char *p){ if(p<=start) return (char*)start; p--; for(int i=0;i<3 && p>start && ((u8)*p&0xC0)==0x80;i++) p--; return (char*)p; }      /* (UTF-8: to the start of the character) */
 static u16 *WINAPI y_CharPrevW(const u16 *start, const u16 *p){ return (u16*)(p>start? p-1 : start); }
-static int WINAPI y_GetLocaleInfoEx(const u16 *name, u32 t, u16 *b, int n){ (void)name; int (WINAPI *f)(u32,u32,u16*,int)=K32("GetLocaleInfoW"); return f(0x409,t,b,n); }
 static void WINAPI y_FreeLibraryAndExitThread(HANDLE h, DWORD code){ extern int dll_freelib(u64 h); dll_freelib(h); ((void (WINAPI*)(DWORD))K32("ExitThread"))(code); }
 static char *WINAPI y_PathCombineA(char *out, const char *a, const char *b){ int n=0; if(a && (!b || y_PathIsRelativeA(b))){ for(;a[n]&&n<259;n++) out[n]=a[n]; } out[n]=0; if(b) y_PathAppendA(out,b); return out; }
 static void WINAPI y_PathStripPathW(u16 *p){ const u16 *f=y_PathFindFileNameW(p); if(f!=p){ int i=0; while((p[i]=f[i])) i++; } }
@@ -380,7 +379,7 @@ static DWORD WINAPI y_GetModuleBaseNameW(HANDLE h, HANDLE m, u16 *out, DWORD n){
 static DWORD WINAPI y_GetModuleBaseNameA(HANDLE h, HANDLE m, char *out, DWORD n){ (void)m; int p=pid_of(h); if(p<0||!n) return 0; unsigned i=0; for(;procs[p].name[i]&&i+1<n;i++) out[i]=procs[p].name[i]; out[i]=0; return i; }
 static DWORD WINAPI y_GetModuleFileNameExW(HANDLE h, HANDLE m, u16 *out, DWORD n){ (void)m; int p=pid_of(h); if(p<0||n<12) return 0; char t[80]="C:\\Willows\\"; cat_(t,procs[p].name); return (DWORD)a2w(t,out,(int)n); }
 static DWORD WINAPI y_GetModuleFileNameExA(HANDLE h, HANDLE m, char *out, DWORD n){ (void)m; int p=pid_of(h); if(p<0||n<12) return 0; char t[80]="C:\\Willows\\"; cat_(t,procs[p].name); unsigned i=0; for(;t[i]&&i+1<n;i++) out[i]=t[i]; out[i]=0; return i; }
-static DWORD WINAPI y_QueryFullProcessImageNameW(HANDLE h, DWORD f, u16 *out, DWORD *n){ (void)f; int p=pid_of(h); if(p<0||!n){ last_error=6; return 0; } char t[80]="C:\\Willows\\"; cat_(t,procs[p].name); DWORD l=(DWORD)strlen(t); if(*n<=l){ *n=l+1; last_error=122; return 0; } a2w(t,out,(int)*n); *n=l; return 1; }
+static DWORD WINAPI y_QueryFullProcessImageNameW(HANDLE h, DWORD f, u16 *out, DWORD *n){ (void)f; int p=pid_of(h); if(p<0||!n){ last_error=6; return 0; } char t[80]="C:\\Willows\\"; cat_(t,procs[p].name); DWORD l=(DWORD)u8len16(t); if(*n<=l){ *n=l+1; last_error=122; return 0; } a2w(t,out,(int)*n); *n=l; return 1; }
 static int job_seq;
 static HANDLE WINAPI y_CreateJobObjectW(void *sa, const u16 *name){ (void)sa;(void)name; return 0x7F00+(HANDLE)(job_seq++&0xFF); }
 static HANDLE WINAPI y_CreateJobObjectA(void *sa, const char *name){ (void)sa;(void)name; return 0x7F00+(HANDLE)(job_seq++&0xFF); }
@@ -668,7 +667,7 @@ static long WINAPI y_CoCreateInstanceEx(const u8 *c, void *o, DWORD ctx, void *s
 }
 const struct export y_exports[] = {
   YD("kernelbase",PathCchCombineEx), YD("kernelbase",PathCchCombine), YD("kernelbase",PathCchRemoveFileSpec), YD("kernelbase",PathCchAppend), YD("kernelbase",PathCchSkipRoot), YD("kernel32",GetPhysicallyInstalledSystemMemory), YD("kernel32",GetFileInformationByName),
-  Y(GetPrivateProfileIntW), Y(WritePrivateProfileStringW), Y(GetProfileStringA), Y(GetProfileIntA), Y(GetDiskFreeSpaceA), Y(GetDiskFreeSpaceW), Y(GetHandleInformation), YD("user32",CharPrevA), YD("user32",CharPrevW), Y(GetLocaleInfoEx), Y(FreeLibraryAndExitThread),
+  Y(GetPrivateProfileIntW), Y(WritePrivateProfileStringW), Y(GetProfileStringA), Y(GetProfileIntA), Y(GetDiskFreeSpaceA), Y(GetDiskFreeSpaceW), Y(GetHandleInformation), YD("user32",CharPrevA), YD("user32",CharPrevW), Y(FreeLibraryAndExitThread),
   YD("kernel32",SearchPathW), YD("kernel32",GetBinaryTypeW), YD("kernel32",GetPrivateProfileStringW),
   YD("combase",WindowsCreateString), YD("combase",WindowsCreateStringReference), YD("combase",WindowsDeleteString), YD("combase",WindowsGetStringRawBuffer),
   YD("combase",WindowsGetStringLen), YD("combase",WindowsIsStringEmpty), YD("combase",WindowsDuplicateString), YD("combase",RoInitialize), YD("combase",RoUninitialize),

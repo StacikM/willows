@@ -323,16 +323,18 @@ static u32 reg_atom(const char *n){
 }
 static u32 WINAPI w_RegisterClipboardFormatA(const char *n){ return reg_atom(n); }
 static u32 WINAPI w_RegisterWindowMessageA(const char *n){ return reg_atom(n); }
-static u32 WINAPI w_RegisterClipboardFormatW(const u16 *n){ char a[64]; int i = 0; for(; n && n[i] && i < 63; i++) a[i] = n[i] < 128 ? (char)n[i] : '?'; a[i] = 0; return reg_atom(a); }
+static u32 WINAPI w_RegisterClipboardFormatW(const u16 *n){ char a[64]; u16to8(n, a, 64); return reg_atom(a); }
 static u32 WINAPI w_RegisterWindowMessageW(const u16 *n){ return w_RegisterClipboardFormatW(n); }
 static i32 WINAPI w_GetClipboardFormatNameA(u32 f, char *b, i32 max){ if(f < 0xC000 || f >= 0xC000u + (u32)nreg_names || max <= 0) return 0; cpy(b, reg_names[f - 0xC000], max); return (i32)strlen(b); }
-static i32 WINAPI w_GetClipboardFormatNameW(u32 f, u16 *b, i32 max){ char a[64]; i32 n = w_GetClipboardFormatNameA(f, a, 64); if(!n) return 0; i32 i = 0; for(; i < n && i < max - 1; i++) b[i] = (u8)a[i]; b[i] = 0; return i; }
+static i32 WINAPI w_GetClipboardFormatNameW(u32 f, u16 *b, i32 max){ char a[64]; i32 n = w_GetClipboardFormatNameA(f, a, 64); return n ? u8to16(a, b, max) : 0; }
 static i32 WINAPI w_CreateCaret(u64 h, u64 b, i32 w, i32 hh){ (void)h; (void)b; (void)w; (void)hh; return 1; }
 static i32 WINAPI w_Caret0(void){ return 1; }
 static u32 WINAPI w_GetCaretBlinkTime(void){ return 500; }
 static u32 WINAPI w_GetDoubleClickTime(void){ return 500; }
 static u32 WINAPI w_GetMessageTime(void){ return ticks; }
-static u64 WINAPI w_GetKeyboardLayout(u32 t){ (void)t; return 0x04090409; }
+static const u32 kb_hkl[3] = {0x04090409, 0x040C040C, 0x04190419};           /* by kb_current's number */
+static u64 WINAPI w_GetKeyboardLayout(u32 t){ (void)t; return kb_hkl[kb_current()]; }
+static int hkl_lay(u64 hkl){ u32 l = (u32)hkl & 0xFFFF; return l == 0x419 ? 2 : l == 0x40C ? 1 : l ? 0 : kb_current(); }
 static u64 WINAPI w_GetForegroundWindow(void){ return top_visible(); }
 static i32 WINAPI w_SetForegroundWindow(u64 h){ if(get(h)){ restore_and_focus(h); } return 1; }
 static u64 WINAPI w_SetActiveWindow(u64 h){ u64 o = top_visible(); if(get(h)) restore_and_focus(h); return o; }
@@ -341,16 +343,17 @@ static i32 WINAPI w_IsIconic(u64 h){ struct wnd *w = get(h); return w && w->mini
 static i32 WINAPI w_IsZoomed(u64 h){ struct wnd *w = get(h); return w && w->maximized; }
 static i32 WINAPI w_GetKeyboardState(u8 *st){ memset(st, 0, 256); for(int vk = 1; vk < 256; vk++) if(wm_key_state(vk)) st[vk] = 0x80; return 1; }
 static i32 WINAPI w_SetKeyboardState(const u8 *st){ (void)st; return 1; }
-static i32 WINAPI w_ToAsciiEx(u32 vk, u32 sc, const u8 *st, u16 *out, u32 fl, u64 hkl){
-  (void)sc; (void)fl; (void)hkl; int shift = st[0x10] & 0x80, caps = st[0x14] & 1, ctrl = st[0x11] & 0x80, alt = st[0x12] & 0x80; (void)alt; int c = 0;
-  if(vk >= 0x41 && vk <= 0x5A){ c = (shift ^ caps) ? (int)vk : (int)vk + 32; if(ctrl) c = (int)vk - 0x40; }
-  else if(vk >= 0x30 && vk <= 0x39){ static const char sh[] = ")!@#$%^&*("; c = shift ? sh[vk - 0x30] : (int)vk; }
-  else if(vk == 0x20) c = ' '; else if(vk == 0x0D) c = 13; else if(vk == 0x08) c = 8; else if(vk == 0x09) c = 9; else if(vk == 0x1B) c = 27;
-  else { static const struct { u8 vk; char n, s; } oem[] = {{0xBA,';',':'},{0xBB,'=','+'},{0xBC,',','<'},{0xBD,'-','_'},{0xBE,'.','>'},{0xBF,'/','?'},{0xC0,'`','~'},{0xDB,'[','{'},{0xDC,'\\','|'},{0xDD,']','}'},{0xDE,'\'','"'}};
-    for(unsigned i = 0; i < sizeof oem / sizeof *oem; i++) if(oem[i].vk == vk) c = shift ? oem[i].s : oem[i].n; }
+static i32 WINAPI w_ToUnicodeEx(u32 vk, u32 sc, const u8 *st, u16 *out, i32 cch, u32 fl, u64 hkl){      /* the character a key gives on a layout (keyboard.c has them) */
+  (void)sc; (void)fl; int lay = hkl_lay(hkl), shift = (st[0x10] & 0x80) != 0, ctrl = (st[0x11] & 0x80) != 0, ag = ctrl && (st[0x12] & 0x80), c; if(!vk || cch <= 0) return 0;
+  if(vk >= 0x60 && vk <= 0x69) c = (int)vk - 0x30;
+  else if(vk >= 0x6A && vk <= 0x6F) c = vk == 0x6E && lay == 2 ? ',' : "*+\0-./"[vk - 0x6A];
+  else if(ctrl && !ag && vk >= 0x41 && vk <= 0x5A) c = (int)vk - 0x40;
+  else { int k = kb_key_of(lay, (int)vk); c = k ? kb_char_of(lay, k, shift, ag, st[0x14] & 1) : 0; }
   if(!c) return 0; out[0] = (u16)c; return 1;
 }
-/* MapVirtualKey(Ex): virtual keys <-> scan codes (US layout, set 1). Firefox builds its keyboard tables from it: when it rebuilt them
+static i32 WINAPI w_ToUnicode(u32 vk, u32 sc, const u8 *st, u16 *out, i32 cch, u32 fl){ return w_ToUnicodeEx(vk, sc, st, out, cch, fl, 0); }
+static i32 WINAPI w_ToAsciiEx(u32 vk, u32 sc, const u8 *st, u16 *out, u32 fl, u64 hkl){ u16 c; if(!w_ToUnicodeEx(vk, sc, st, &c, 1, fl, hkl)) return 0; if(c < 0x800){ char b[4] = {0}; int n = u8put(b, c); out[0] = (u16)((u8)b[0] | (u8)b[1] << 8); return n; } return 0; }
+/* MapVirtualKey(Ex): virtual keys <-> scan codes (set 1): this table for the keys that are the same on every layout. Firefox builds its keyboard tables from it: when it rebuilt them
    partway through a session (a new tab) and this failed, typed characters were dropped from then on (shortcuts still worked). */
 static const struct { u8 vk, sc, ext; } vksc[] = {
   {0x41,0x1E,0},{0x42,0x30,0},{0x43,0x2E,0},{0x44,0x20,0},{0x45,0x12,0},{0x46,0x21,0},{0x47,0x22,0},{0x48,0x23,0},{0x49,0x17,0},{0x4A,0x24,0},{0x4B,0x25,0},{0x4C,0x26,0},{0x4D,0x32,0},
@@ -364,23 +367,21 @@ static const struct { u8 vk, sc, ext; } vksc[] = {
   {0x70,0x3B,0},{0x71,0x3C,0},{0x72,0x3D,0},{0x73,0x3E,0},{0x74,0x3F,0},{0x75,0x40,0},{0x76,0x41,0},{0x77,0x42,0},{0x78,0x43,0},{0x79,0x44,0},{0x7A,0x57,0},{0x7B,0x58,0},
   {0xBA,0x27,0},{0xBB,0x0D,0},{0xBC,0x33,0},{0xBD,0x0C,0},{0xBE,0x34,0},{0xBF,0x35,0},{0xC0,0x29,0},{0xDB,0x1A,0},{0xDC,0x2B,0},{0xDD,0x1B,0},{0xDE,0x28,0},{0xE2,0x56,0} };
 static u32 WINAPI w_MapVirtualKeyExW(u32 code, u32 type, u64 hkl){
-  (void)hkl; unsigned n = sizeof vksc / sizeof *vksc;
+  unsigned n = sizeof vksc / sizeof *vksc; int lay = hkl_lay(hkl), k;
   switch(type){
-    case 0: case 4: for(unsigned i = 0; i < n; i++) if(vksc[i].vk == code) return vksc[i].sc | (type == 4 && vksc[i].ext ? 0xE000 : 0); return 0;   /* VK -> scan code */
-    case 1: case 3: { int ext = (code & 0xFF00) == 0xE000 || (code & 0x100); u32 sc = code & 0xFF;                                             /* scan code -> VK */
+    case 0: case 4: if(code && (k = kb_key_of(lay, (int)code)) != 0) return (u32)k; for(unsigned i = 0; i < n; i++) if(vksc[i].vk == code) return vksc[i].sc | (type == 4 && vksc[i].ext ? 0xE000 : 0); return 0;   /* VK -> scan code */
+    case 1: case 3: { int ext = (code & 0xFF00) == 0xE000 || (code & 0x100); u32 sc = code & 0xFF; if(!ext && (k = kb_vk_of(lay, (int)sc)) != 0) return (u32)k;      /* scan code -> VK */
       for(unsigned i = 0; i < n; i++) if(vksc[i].sc == sc && vksc[i].ext == ext){ u8 v = vksc[i].vk;
         if(type == 1){ if(v == 0xA0 || v == 0xA1) return 0x10; if(v == 0xA2 || v == 0xA3) return 0x11; if(v == 0xA4 || v == 0xA5) return 0x12; }
         else if(v == 0x10 || v == 0x11 || v == 0x12) continue;                                                                                    /* (3: left/right versions) */
         return v; }
       return 0; }
-    case 2: { u8 st[256] = {0}; u16 c = 0; if(code >= 0x41 && code <= 0x5A) return code; return w_ToAsciiEx(code, 0, st, &c, 0, 0)? c : 0; }   /* VK -> character */
+    case 2: { u8 st[256] = {0}; u16 c = 0; if(code >= 0x41 && code <= 0x5A) return code; return w_ToUnicodeEx(code, 0, st, &c, 1, 0, hkl)? c : 0; }   /* VK -> character */
   }
   return 0;
 }
 static u32 WINAPI w_MapVirtualKeyW(u32 code, u32 type){ return w_MapVirtualKeyExW(code, type, 0); }
-static i32 WINAPI w_GetKeyboardLayoutList(i32 n, u64 *list){ if(n > 0 && list) list[0] = 0x04090409; return 1; }
-static i32 WINAPI w_ToUnicodeEx(u32 vk, u32 sc, const u8 *st, u16 *out, i32 cch, u32 fl, u64 hkl){ (void)cch; return w_ToAsciiEx(vk, sc, st, out, fl, hkl); }
-static i32 WINAPI w_ToUnicode(u32 vk, u32 sc, const u8 *st, u16 *out, i32 cch, u32 fl){ (void)cch; return w_ToAsciiEx(vk, sc, st, out, fl, 0); }
+static i32 WINAPI w_GetKeyboardLayoutList(i32 n, u64 *list){ int all = kb_russian ? 2 : 1; if(n <= 0 || !list) return all; list[0] = kb_hkl[kb_get_layout()]; if(n > 1 && all > 1) list[1] = kb_hkl[2]; return n < all ? n : all; }
 static i32 WINAPI w_ScreenToClient(u64 h, i32 *pt){ struct wnd *w = get(h); if(!w) return 0; int cx, cy; client_origin(w, &cx, &cy); pt[0] -= cx; pt[1] -= cy; return 1; }
 static i32 WINAPI w_ClientToScreen(u64 h, i32 *pt){ struct wnd *w = get(h); if(!w) return 0; int cx, cy; client_origin(w, &cx, &cy); pt[0] += cx; pt[1] += cy; return 1; }
 /* where the pointer was for the last message, and when (Windows gives the values of the last message; Willows gives now) */
@@ -518,11 +519,11 @@ static i32 menu_insert(u64 h, int pos, u32 flags, u64 id, const char *text){
   struct menu *m = menu_get(h); if(!m || m->n >= 40) return 0; if(pos < 0 || pos > m->n) pos = m->n;
   for(int i = m->n; i > pos; i--) m->it[i] = m->it[i - 1];
   struct menu_item *it = &m->it[pos]; memset(it, 0, sizeof *it); it->flags = flags; it->id = id;
-  if(!(flags & MF_SEPARATOR) && (u64)text > 0x10000){ int k = 0; for(; text[k] && k < 63; k++) it->text[k] = text[k]; it->text[k] = 0; }
+  if(!(flags & MF_SEPARATOR) && (u64)text > 0x10000) cpy(it->text, text, sizeof it->text);
   m->n++; return 1;
 }
 static i32 WINAPI w_AppendMenuA(u64 h, u32 fl, u64 id, const char *text){ return menu_insert(h, -1, fl, id, text); }
-static i32 WINAPI w_AppendMenuW(u64 h, u32 fl, u64 id, const u16 *text){ char a[64]; if((fl & MF_SEPARATOR) || (u64)text < 0x10000) a[0] = 0; else wd_to_a(text, a, sizeof a); return menu_insert(h, -1, fl, id, a); }
+static i32 WINAPI w_AppendMenuW(u64 h, u32 fl, u64 id, const u16 *text){ char a[MENU_TEXT]; if((fl & MF_SEPARATOR) || (u64)text < 0x10000) a[0] = 0; else wd_to_a(text, a, sizeof a); return menu_insert(h, -1, fl, id, a); }
 /* an item by position or by its number; the number is looked for in the submenus too, and *pm becomes the menu it is in */
 static i32 menu_find(struct menu **pm, u64 key, u32 flags){
   struct menu *m = *pm; if(flags & MF_BYPOSITION) return key < (u64)m->n ? (int)key : -1;
@@ -557,7 +558,7 @@ static i32 WINAPI w_TrackPopupMenu(u64 mh_, u32 fl, i32 x, i32 y, i32 r, u64 hwn
   /* a window of its own, not a part of hwnd: a program with only an icon in the tray opens its menu from a window that is not shown */
   struct wnd *p = &W[idx]; memset(p, 0, sizeof *p); p->used = 1; p->owner = cur->pid; p->tid = thread_cur_tid(); p->kind = K_CTRL; p->ctype = CT_LIST; p->proc = B_CTRL; p->style = WS_VISIBLE | 0x80000000u; p->exstyle = 0x80; p->ownerw = hwnd;
   p->x = x; p->y = y; p->w = wd; p->h = hh; p->id = 0xC0DD; p->visible = 1; p->seq = ++g_seq; p->check = (int)(m - menus);
-  struct lst *pl = lst_of(p); pl->sel = -1; for(int i = 0; i < m->n; i++){ char b[80]; strip_amp(m->it[i].text, b, sizeof b); lst_insert(pl, -1, b); }
+  struct lst *pl = lst_of(p); pl->sel = -1; for(int i = 0; i < m->n; i++){ char b[MENU_TEXT]; strip_amp(m->it[i].text, b, sizeof b); lst_insert(pl, -1, b); }
   u64 ph = hof(p), before = g_focus; Z[nz++] = ph; g_menu_result = 0; g_menu_done = 0; g_menu_win = ph; set_focus(ph); dirty = 1;
   while(get(ph)){ u8 msg[48]; if(!w_GetMessageA(msg, 0, 0, 0)){ cur->quit = 1; break; } w_TranslateMessage(msg); w_DispatchMessageA(msg); }
   int left = get(ph) != 0 || g_focus == ph || !g_focus; if(get(ph)) destroy(ph);

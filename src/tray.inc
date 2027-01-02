@@ -5,6 +5,7 @@
    is seen and what can be clicked cannot drift apart. */
 #define TRAY_BAT 78                                               /* the battery's part of the tray, on PCs that have one */
 #define TRAY_ICONS 84                                            /* network and volume */
+#define TRAY_LANG (kb_russian? 34 : 0)                            /* which keyboard layout is in use, when there are two; a click changes it */
 #define TP_W 340                                                  /* the panel */
 #define TP_ROWS 6                                                 /* networks shown at once */
 #define TP_ROW 38
@@ -12,7 +13,8 @@ enum { T_NONE=-1, T_PANEL=0, T_MUTE, T_VOL, T_BRIGHT, T_RESCAN, T_JOIN, T_FORGET
 static int tray_open, tray_drag, tray_hover, tray_scroll, tray_sel=-1, tray_save; static u32 tray_save_t, osd_t; static int osd_kind;
 static char tray_pw[64]; static int tray_pwn; static u32 tray_seq;
 static void pic_icon(int cx,int cy,int s,int i,u32 c); static int isin(int t); static void arc(int cx,int cy,int r,int a0,int a1,int thick16,u32 c);
-static int tray_w(void){ return 104+TRAY_ICONS+(battery.present? TRAY_BAT : 0)+ti_width(); }
+static int tray_w(void){ return 104+TRAY_LANG+TRAY_ICONS+(battery.present? TRAY_BAT : 0)+ti_width(); }
+static int in_lang(int mx,int my){ int x=(int)gfx_w-12-tray_w()+ti_width()+6; return TRAY_LANG && my>=tb_y() && mx>=x && mx<x+TRAY_LANG; }
 static int in_tray(int mx,int my){ return my>=tb_y() && mx>=(int)gfx_w-12-tray_w()+ti_width(); }     /* (programs' own icons, at the left, are notify.inc's) */
 
 /* the icons are drawn four times as large as they are shown (smooth, in wm.c): all sizes here in quarter pixels, 96 x 96 */
@@ -50,7 +52,7 @@ void tray_brightness_key(int dir){ int b=backlight_get(); if(b<0) return; backli
 static int power_mode; void power_off(void);
 int power_setting(const char *k, int v){ if(stricmp(k,"power_button")) return 0; power_mode= v==1 || v==2? v : 0; return 1; }
 #define OSD_TIME (osd_kind>=2? 5000 : 1500)
-static char osd_text[128]; void tray_note(const char *t){ cpy(osd_text,t,sizeof osd_text); osd(4); }
+static char osd_text[200]; void tray_note(const char *t){ cpy(osd_text,tr(t),sizeof osd_text); osd(4); }
 void tray_note_usb(const char *t){ cpy(osd_text,t,sizeof osd_text); osd(3); }      /* a USB drive was plugged in: with a picture of one */
 void power_button(void){
   static u32 first;                                                  /* the first press (not osd_t: a volume or brightness key in between shows its own message) */
@@ -80,13 +82,14 @@ static int button(int draw,int x,int y,int w,const char *s,int main,int code,int
     ui_text(f,x+(w-ui_width(f,s,n))/2,y+(30-ui_lineh(f))/2,s,n,main? 0x052E16 : 0xF3F4F6); }
   return mx>=x && mx<x+w && my>=y && my<y+30? code : T_NONE;
 }
+static void text_tr(const struct font *f,int x,int y,const char *s,u32 c){ s=tr(s); ui_text(f,x,y,s,(int)strlen(s),c); }
 static int text_wrap(const struct font *f,int x,int y,int w,const char *s,u32 c){       /* at most two lines */
   int n=(int)strlen(s), k=fit(f,s,n,w); if(k<n){ int j=k; while(j>0 && s[j]!=' ') j--; if(j) k=j; }
   ui_text(f,x,y,s,k,c); if(k<n){ if(s[k]==' ') k++; int m=fit(f,s+k,n-k,w); ui_text(f,x,y+ui_lineh(f),s+k,m,c); } return 0;
 }
 /* what is at (mx,my): T_NONE outside the panel, T_PANEL on nothing in particular */
 static int tray_ui(int draw,int mx,int my){
-  int h=tray_h(), x0=(int)gfx_w-12-TP_W, y0=dock_y()-8-h, y=y0+16, at=T_PANEL, r, x=x0+18, w=TP_W-36; char t[64]; int n;
+  int h=tray_h(), x0=(int)gfx_w-12-TP_W, y0=dock_y()-8-h, y=y0+16, at=T_PANEL, r, x=x0+18, w=TP_W-36; char t[96]; int n;
   const struct font *f=ui(FS_REGULAR,13), *b=ui(FS_BOLD,13), *sm=ui(FS_REGULAR,12);
   if(!draw && (mx<x0 || mx>=x0+TP_W || my<y0 || my>=y0+h)) return T_NONE;
   if(draw){ gfx_shadow(x0,y0,TP_W,h,18,28,110,8); panel(x0,y0,TP_W,h,18,175); }
@@ -99,15 +102,15 @@ static int tray_ui(int draw,int mx,int my){
     y+=46; }
   if(wifi_present()){
     if(draw){ gfx_rect_alpha(x,y,w,1,0xFFFFFF,28); ui_text(b,x,y+12,"Wi-Fi",5,0xF9FAFB);
-      const char *s= wifi_ui.busy==WIFI_SCAN? "Looking for networks..." : wifi_ui.busy==WIFI_JOIN? "Connecting..." : wifi_ui.busy? "Disconnecting..." : "Refresh"; n=(int)strlen(s);
+      const char *s=tr(wifi_ui.busy==WIFI_SCAN? "Looking for networks..." : wifi_ui.busy==WIFI_JOIN? "Connecting..." : wifi_ui.busy? "Disconnecting..." : "Refresh"); n=(int)strlen(s);
       ui_text(sm,x+w-ui_width(sm,s,n),y+13,s,n,wifi_ui.busy? 0x94A3B8 : tray_hover==T_RESCAN? 0xFFFFFF : 0x4ADE80); }
     if(!wifi_ui.busy && my>=y+6 && my<y+34 && mx>=x+w-70) at=T_RESCAN;
     y+=38; int rows=tray_rows();
-    if(!rows){ if(draw) ui_text(sm,x,y+4,wifi_ui.busy? "This takes a few seconds" : "No networks found",wifi_ui.busy? 24 : 17,0x94A3B8); y+=34; }
+    if(!rows){ if(draw) text_tr(sm,x,y+4,wifi_ui.busy? "This takes a few seconds" : "No networks found",0x94A3B8); y+=34; }
     for(int q=0;q<rows;q++){ int i=tray_scroll+q, ex=net_extra(i), on=net_linked(i), hov=tray_hover==T_NET+i; const u8 *nm=wifi_ui.net[i].name; int l=wifi_ui.net[i].len;
       if(draw){ if(ex) gfx_round_rect_alpha(x-8,y,w+16,TP_ROW+ex-2,10,0xFFFFFF,24); else if(hov) gfx_round_rect_alpha(x-8,y,w+16,TP_ROW-2,10,0xFFFFFF,20);
         int ok=wifi_ui.net[i].usable; wifi_icon(x+11,y+TP_ROW/2-4,wifi_bars(wifi_ui.net[i].signal),on? 0x4ADE80 : ok? 0xE5E7EB : 0x94A3B8,0x475569);
-        const char *s= on? "Connected" : !ok? "Not supported" : net_known(i)? "Saved" : ""; n=(int)strlen(s); int sw=ui_width(sm,s,n), room=w-34-sw-24, k=fit(f,(const char *)nm,l,room);
+        const char *s=tr(on? "Connected" : !ok? "Not supported" : net_known(i)? "Saved" : ""); n=(int)strlen(s); int sw=ui_width(sm,s,n), room=w-34-sw-24, k=fit(f,(const char *)nm,l,room);
         ui_text(f,x+34,y+(TP_ROW-ui_lineh(f))/2-1,(const char *)nm,k,ok? 0xF3F4F6 : 0x94A3B8); ui_text(sm,x+w-sw-(wifi_ui.net[i].locked? 16 : 0),y+(TP_ROW-ui_lineh(sm))/2-1,s,n,on? 0x4ADE80 : 0x94A3B8);
         if(wifi_ui.net[i].locked) lock_icon(x+w-10,y+TP_ROW/2-8,0x94A3B8); }
       if(my>=y && my<y+TP_ROW-2 && mx>=x-8 && mx<x+w+8) at=T_NET+i;
@@ -115,17 +118,17 @@ static int tray_ui(int draw,int mx,int my){
       if(ex){ int yy=y;
         if(net_asks(i)){                                             /* the password: shown as dots, the caret always at the end */
           if(draw){ gfx_round_rect(x,yy,w,32,8,0x4ADE80); gfx_round_rect(x+1,yy+1,w-2,30,7,0x111827); int dots=tray_pwn>30? 30 : tray_pwn;
-            if(!tray_pwn) ui_text(sm,x+12,yy+(32-ui_lineh(sm))/2,"Password",8,0x6B7280);
+            if(!tray_pwn) text_tr(sm,x+12,yy+(32-ui_lineh(sm))/2,"Password",0x6B7280);
             for(int k=0;k<dots;k++) gfx_round_rect(x+12+k*9,yy+13,6,6,3,0xE5E7EB); if((ticks/500)&1) gfx_rect(x+12+dots*9,yy+8,1,16,0xF9FAFB); }
           yy+=38; }
-        if(wifi_ui.busy){ if(draw) ui_text(sm,x,yy+7,"One moment...",13,0x94A3B8); }
-        else if(!wifi_ui.net[i].usable){ if(draw) ui_text(sm,x,yy+7,"Willows cannot use this kind of security yet",44,0x94A3B8); }
-        else { if((r=button(draw,x+w-110,yy,110,on? "Disconnect" : "Connect",!on,on? T_LEAVE : T_JOIN,mx,my))>0) at=r;
-          if((on || net_known(i)) && (r=button(draw,x+w-196,yy,78,"Forget",0,T_FORGET,mx,my))>0) at=r; }
+        if(wifi_ui.busy){ if(draw) text_tr(sm,x,yy+7,"One moment...",0x94A3B8); }
+        else if(!wifi_ui.net[i].usable){ if(draw) text_tr(sm,x,yy+7,"Willows cannot use this kind of security yet",0x94A3B8); }
+        else { if((r=button(draw,x+w-120,yy,120,tr(on? "Disconnect" : "Connect"),!on,on? T_LEAVE : T_JOIN,mx,my))>0) at=r;
+          if((on || net_known(i)) && (r=button(draw,x+w-212,yy,84,tr("Forget"),0,T_FORGET,mx,my))>0) at=r; }
         y+=ex; } }
-    if(wifi_ui.err[0]){ if(draw) text_wrap(sm,x,y+4,w,wifi_ui.err,0xFCA5A5); y+=42; }
+    if(wifi_ui.err[0]){ if(draw) text_wrap(sm,x,y+4,w,tr(wifi_ui.err),0xFCA5A5); y+=42; }
   }
-  if(draw){ gfx_rect_alpha(x,y+2,w,1,0xFFFFFF,28); char ip[20]; if(net_up()){ net_ip_str(net_ip(),ip); n=ksnprintf(t,sizeof t,"%s, address %s",wifi_link()? "Wi-Fi" : "Cable",ip); } else n=ksnprintf(t,sizeof t,"No network"); ui_text(sm,x,y+9,t,n,0x94A3B8); }
+  if(draw){ gfx_rect_alpha(x,y+2,w,1,0xFFFFFF,28); char ip[20]; if(net_up()){ net_ip_str(net_ip(),ip); n=ksnprintf(t,sizeof t,tr("%s, address %s"),tr(wifi_link()? "Wi-Fi" : "Cable"),ip); } else n=ksnprintf(t,sizeof t,"%s",tr("No network")); ui_text(sm,x,y+9,t,n,0x94A3B8); }
   return at;
 }
 static void tray_close(void){ tray_open=0; tray_drag=0; tray_sel=-1; tray_scroll=0; memset(tray_pw,0,sizeof tray_pw); tray_pwn=0; dirty=1; }
@@ -174,6 +177,7 @@ static void tray_service(void){
 static void draw_tray(int by,int H){                                 /* the pill, then whatever is open above it */
   int tw=tray_w(), tx=(int)gfx_w-12-tw, cy=by+H/2;
   gfx_shadow(tx,by,tw,H,18,22,90,6); panel(tx,by,tw,H,18,140); if(tray_open) gfx_round_rect_alpha(tx+5,by+5,tw-10,H-10,13,0xFFFFFF,26); ti_draw(by,H); tx+=ti_width();
+  if(TRAY_LANG){ static const char *const nm[3]={"EN","FR","РУ"}; const struct font *f=ui(FS_BOLD,13); const char *s=nm[kb_current()]; int n=(int)strlen(s), lx=tx+6+(TRAY_LANG-ui_width(f,s,n))/2; ui_text(f,lx,cy-ui_lineh(f)/2,s,n,0xE5E7EB); tx+=TRAY_LANG; }
   int up=net_up();
   if(wifi_present() && (wifi_link() || wifi_ui.linked_len || !up)){ int s=-90, c; u8 nm[32]; if(wifi_status(nm,&c,&s)<=0) s= wifi_ui.linked_len? -50 : -90; wifi_icon(tx+24,cy-4,wifi_link() || wifi_ui.linked_len? wifi_bars(s) : 0,0xE5E7EB,0x64748B); }
   else smooth(tx+13,cy-12,24,24,"",up? 0xE5E7EB : 0x64748B,0,up,cable_draw);
@@ -182,7 +186,7 @@ static void draw_tray(int by,int H){                                 /* the pill
 }
 static void draw_tray_popups(void){
   if(tray_open) tray_ui(1,-1,-1);
-  if(osd_t && osd_kind>=2){ const char *s= osd_kind==2? "Press the power button again to turn off" : osd_text; const struct font *f=ui(FS_BOLD,15); int pic= osd_kind<4, n=(int)strlen(s), w=ui_width(f,s,n)+(pic? 80 : 48), h=56, x=((int)gfx_w-w)/2, y=dock_y()-h-14;
+  if(osd_t && osd_kind>=2){ const char *s= osd_kind==2? tr("Press the power button again to turn off") : osd_text; const struct font *f=ui(FS_BOLD,15); int pic= osd_kind<4, n=(int)strlen(s), w=ui_width(f,s,n)+(pic? 80 : 48), h=56, x=((int)gfx_w-w)/2, y=dock_y()-h-14;
     gfx_shadow(x,y,w,h,16,22,90,6); panel(x,y,w,h,16,190); if(pic) pic_icon(x+32,y+h/2,28,osd_kind==2? 1 : 2,osd_kind==2? 0xF87171 : 0xF9FAFB); ui_text(f,x+(pic? 58 : 24),y+(h-ui_lineh(f))/2,s,n,0xF9FAFB); return; }
   if(!osd_t || tray_open) return;
   int w=260, h=48, x=((int)gfx_w-w)/2, y=dock_y()-h-14, v= osd_kind? backlight_get() : volume_now(); char t[8]; const struct font *f=ui(FS_BOLD,13);

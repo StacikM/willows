@@ -8,43 +8,31 @@ static u64 dummy_teb_x[0x2000/8];
 #define XD(d,n) {d, #n, x_##n}
 
 static int wlen(const u16 *s){ int n=0; while(s&&s[n]) n++; return n; }
-static void w2a(const u16 *w, char *a, int n){ int i=0; for(;w&&w[i]&&i<n-1;i++) a[i]= w[i]<0x80? (char)w[i] : '?'; a[i]=0; }
-static int a2w(const char *a, u16 *w, int n){ int i=0; for(;a[i]&&i<n-1;i++) w[i]=(u8)a[i]; w[i]=0; return i; }
+#define w2a u16to8
+#define a2w u8to16
 static void *K32(const char *n){ return win32_resolve("kernel32",n); }
 static char *strcpy_(char *d, const char *s){ char *r=d; while((*d++=*s++)); return r; }
 static int kvsnprintf_s(char *b, unsigned n, DWORD id){ char t[24]; int l=0; DWORD v=id; do { t[l++]=(char)(0x30+v%10); v/=10; } while(v); char o[48]; int k=0; const char *pre="Error "; while(*pre) o[k++]=*pre++; while(l) o[k++]=t[--l]; o[k++]='.'; o[k]=0; if((unsigned)k+1>n) k=(int)n-1; memcpy(b,o,k); b[k]=0; return k; }
-static int up(int c){ return c>='a'&&c<='z'? c-32 : c; }
-static int lo(int c){ return c>='A'&&c<='Z'? c+32 : c; }
+static int up(int c){ return (int)ch_upper((u32)c); }
+static int lo(int c){ return (int)ch_lower((u32)c); }
+/* a UTF-8 text changed in place: the capitals and small letters of one character take the same room */
+static void u8_case(char *s, u64 n, int upper){ for(const char *p=s;p<s+n;){ char *at=(char*)p; u32 c=u8next(&p), d= upper? ch_upper(c) : ch_lower(c); if(d!=c){ char t[4]; int l=u8put(t,d); if(l==(int)(p-at)) memcpy(at,t,(u64)l); } } }
 
-/* ---- code pages / locale ---- */
-static BOOL WINAPI x_IsValidCodePage(u32 cp){ return cp==1252||cp==437||cp==65001||cp==850||cp==28591||cp==20127; }
-static u32 WINAPI x_GetOEMCP(void){ return 437; }
-static u32 WINAPI x_GetConsoleCP(void){ return 437; }
-static BOOL WINAPI x_SetConsoleCP(u32 cp){ (void)cp; return 1; }
-static BOOL WINAPI x_GetCPInfo(u32 cp, u8 *info){ (void)cp; memset(info,0,20); *(u32*)info= cp==65001? 4 : 1; info[4]='?'; return 1; }
-static u32 WINAPI x_GetUserDefaultLCID(void){ return 0x409; }
-static u16 WINAPI x_GetUserDefaultLangID(void){ return 0x409; }
-static u32 WINAPI x_GetThreadLocale(void){ return 0x409; }
-static BOOL WINAPI x_IsValidLocale(u32 l, DWORD f){ (void)l;(void)f; return 1; }
-static int WINAPI x_GetUserDefaultLocaleName(u16 *b, int n){ static const char s[]="en-US"; if(n<6) return 0; a2w(s,b,n); return 6; }
-static int WINAPI x_GetLocaleInfoA(u32 l, u32 t, char *b, int n){
-  (void)l; const char *s=""; switch(t&0xFFFF){ case 0x0F: s="."; break; case 0x0E: s=","; break; case 0x1: s="English"; break; case 0x59: s="en"; break; case 0x5A: s="US"; break; case 0x4: s="English (United States)"; break; default: s="0"; }
-  int len=(int)strlen(s)+1; if(!n) return len; if(n<len) return 0; memcpy(b,s,len); return len;
-}
-static int WINAPI x_GetLocaleInfoW(u32 l, u32 t, u16 *b, int n){ char tmp[64]; int r=x_GetLocaleInfoA(l,t,tmp,n? (n<64?n:64) : 0); if(!n||!r) return r; a2w(tmp,b,n); return r; }
+/* ---- characters (code pages and locales: lang.c) ---- */
 static BOOL WINAPI x_GetStringTypeW(DWORD t, const u16 *s, int n, u16 *out){
   (void)t; if(n<0) n=wlen(s)+1;
-  for(int i=0;i<n;i++){ u16 c=s[i],f=0; if(c>='A'&&c<='Z') f=0x101; else if(c>='a'&&c<='z') f=0x102; else if(c>='0'&&c<='9') f=0x4|0x80; else if(c==' '||(c>=9&&c<=13)) f=0x8|0x40; else if(c>32&&c<127) f=0x10; else if(c<32) f=0x20; if(c>='a'&&c<='f'||c>='A'&&c<='F') f|=0x80; if(c>=0x80) f=0x100; out[i]=f; }
+  for(int i=0;i<n;i++){ u16 c=s[i],f=0; if(c>='A'&&c<='Z') f=0x101; else if(c>='a'&&c<='z') f=0x102; else if(c>='0'&&c<='9') f=0x4|0x80; else if(c==' '||(c>=9&&c<=13)) f=0x8|0x40; else if(c>32&&c<127) f=0x10; else if(c<32) f=0x20; if(c>='a'&&c<='f'||c>='A'&&c<='F') f|=0x80; if(c>=0x80) f= ch_lower(c)!=c? 0x101 : ch_upper(c)!=c? 0x102 : c==0xA0? 0x48 : c<0xC0 || c==0xD7 || c==0xF7 || (c>=0x2000 && c<0x2C00)? 0x10 : 0x100; out[i]=f; }
   return 1;
 }
 static BOOL WINAPI x_GetStringTypeA(u32 l, DWORD t, const char *s, int n, u16 *out){ (void)l; u16 w[256]; if(n<0) n=(int)strlen(s)+1; if(n>256) n=256; for(int i=0;i<n;i++) w[i]=(u8)s[i]; return x_GetStringTypeW(t,w,n,out); }
 static int WINAPI x_LCMapStringW(u32 l, DWORD f, const u16 *s, int n, u16 *d, int dn){
   (void)l; if(n<0) n=wlen(s)+1; if(!dn) return n; if(dn<n) return 0;
-  for(int i=0;i<n;i++){ u16 c=s[i]; if((f&0x200)&&c<128) c=(u16)up(c); else if((f&0x100)&&c<128) c=(u16)lo(c); d[i]=c; } return n;
+  for(int i=0;i<n;i++){ u16 c=s[i]; if(f&0x200) c=(u16)up(c); else if(f&0x100) c=(u16)lo(c); d[i]=c; } return n;
 }
 static int WINAPI x_LCMapStringA(u32 l, DWORD f, const char *s, int n, char *d, int dn){
   (void)l; if(n<0) n=(int)strlen(s)+1; if(!dn) return n; if(dn<n) return 0;
-  for(int i=0;i<n;i++){ int c=(u8)s[i]; if(f&0x200) c=up(c); else if(f&0x100) c=lo(c); d[i]=(char)c; } return n;
+  memmove(d,s,(u64)n); if((f&0x300) && !d[n-1]) u8_case(d,(u64)n,(f&0x200)!=0);
+  else for(int i=0;i<n;i++) if((u8)d[i]<0x80) d[i]=(char)(f&0x200? up(d[i]) : f&0x100? lo(d[i]) : d[i]); return n;            /* (without its end: only English letters, so nothing past n is read) */
 }
 static int cmp_core(const u16 *a,int an,const u16 *b,int bn,int ic){
   if(an<0) an=wlen(a); if(bn<0) bn=wlen(b); int i=0;
@@ -53,8 +41,8 @@ static int cmp_core(const u16 *a,int an,const u16 *b,int bn,int ic){
 }
 static int WINAPI x_CompareStringW(u32 l, DWORD f, const u16 *a, int an, const u16 *b, int bn){ (void)l; return cmp_core(a,an,b,bn,f&1); }
 static int WINAPI x_CompareStringA(u32 l, DWORD f, const char *a, int an, const char *b, int bn){
-  (void)l; u16 x[260],y[260]; if(an<0) an=(int)strlen(a); if(bn<0) bn=(int)strlen(b); if(an>259) an=259; if(bn>259) bn=259;
-  for(int i=0;i<an;i++) x[i]=(u8)a[i]; for(int i=0;i<bn;i++) y[i]=(u8)b[i]; return cmp_core(x,an,y,bn,f&1);
+  (void)l; u16 x[260],y[260]; char s[780],t[780]; if(an<0) an=(int)strlen(a); if(bn<0) bn=(int)strlen(b); if(an>779) an=779; if(bn>779) bn=779;
+  memcpy(s,a,(u64)an); s[an]=0; memcpy(t,b,(u64)bn); t[bn]=0; an=a2w(s,x,260); bn=a2w(t,y,260); return cmp_core(x,an,y,bn,f&1);
 }
 
 /* ---- strings ---- */
@@ -69,11 +57,11 @@ static int WINAPI x_CompareStringEx(const u16 *loc, DWORD f, const u16 *a, int a
 static int WINAPI x_CompareStringOrdinal(const u16 *a, int an, const u16 *b, int bn, BOOL ic){ return cmp_core(a,an,b,bn,ic); }   /* code-unit order (py.exe) */
 static int WINAPI x_lstrcmpW(const u16 *a, const u16 *b){ return cmp_core(a,-1,b,-1,0)-2; }
 static int WINAPI x_lstrcmpiW(const u16 *a, const u16 *b){ return cmp_core(a,-1,b,-1,1)-2; }
-static char *WINAPI x_CharUpperA(char *s){ if((u64)s<0x10000) return (char*)(u64)up((int)(u64)s); for(char *p=s;*p;p++) *p=(char)up(*p); return s; }
-static char *WINAPI x_CharLowerA(char *s){ if((u64)s<0x10000) return (char*)(u64)lo((int)(u64)s); for(char *p=s;*p;p++) *p=(char)lo(*p); return s; }
+static char *WINAPI x_CharUpperA(char *s){ if((u64)s<0x10000) return (char*)(u64)up((int)(u64)s); u8_case(s,strlen(s),1); return s; }
+static char *WINAPI x_CharLowerA(char *s){ if((u64)s<0x10000) return (char*)(u64)lo((int)(u64)s); u8_case(s,strlen(s),0); return s; }
 static u16 *WINAPI x_CharUpperW(u16 *s){ if((u64)s<0x10000) return (u16*)(u64)up((int)(u64)s); for(u16 *p=s;*p;p++) *p=(u16)up(*p); return s; }
 static u16 *WINAPI x_CharLowerW(u16 *s){ if((u64)s<0x10000) return (u16*)(u64)lo((int)(u64)s); for(u16 *p=s;*p;p++) *p=(u16)lo(*p); return s; }
-static char *WINAPI x_CharNextA(char *s){ return *s? s+1 : s; }
+static char *WINAPI x_CharNextA(char *s){ const char *p=s; if(*s) u8next(&p); return (char*)p; }
 static u16 *WINAPI x_CharNextW(u16 *s){ return *s? s+1 : s; }
 static BOOL WINAPI x_IsCharAlphaA(char c){ return (c>='a'&&c<='z')||(c>='A'&&c<='Z'); }
 int ucrt_wsprintf(int wide, void *buf, const void *fmt, void *ap);                       /* ucrt.c */
@@ -84,9 +72,9 @@ static int WINAPI x_wvsprintfW(u16 *b, const u16 *f, margs ap){ return ucrt_wspr
 
 /* ---- paths, files (wide forms forward to the ANSI implementations) ---- */
 typedef DWORD (WINAPI *f_gmfn)(HANDLE,char*,DWORD);
-static DWORD WINAPI x_GetModuleFileNameW(HANDLE m, u16 *b, DWORD n){ char t[260]; f_gmfn f=K32("GetModuleFileNameA"); DWORD r=f? f(m,t,260):0; if(!n) return r; a2w(t,b,(int)n); return (DWORD)strlen(t); }
+static DWORD WINAPI x_GetModuleFileNameW(HANDLE m, u16 *b, DWORD n){ char t[260]; f_gmfn f=K32("GetModuleFileNameA"); DWORD r=f? f(m,t,260):0; if(!r || !n) return r; return (DWORD)a2w(t,b,(int)n); }
 typedef DWORD (WINAPI *f_gcd)(DWORD,char*);
-static DWORD WINAPI x_GetCurrentDirectoryW(DWORD n, u16 *b){ char t[260]; f_gcd f=K32("GetCurrentDirectoryA"); if(!f) return 0; DWORD r=f(260,t); if(!r) return 0; if(r+1>n) return r+1; a2w(t,b,(int)n); return r; }
+static DWORD WINAPI x_GetCurrentDirectoryW(DWORD n, u16 *b){ char t[260]; f_gcd f=K32("GetCurrentDirectoryA"); if(!f) return 0; DWORD r=f(260,t); if(!r) return 0; r=(DWORD)u8len16(t); if(r+1>n) return r+1; a2w(t,b,(int)n); return r; }
 typedef BOOL (WINAPI *f_pa)(const char*);
 static BOOL WINAPI x_SetCurrentDirectoryW(const u16 *p){ char t[520]; w2a(p,t,520); f_pa f=K32("SetCurrentDirectoryA"); return f? f(t):0; }
 static BOOL WINAPI x_DeleteFileW(const u16 *p){ char t[520]; w2a(p,t,520); f_pa f=K32("DeleteFileA"); return f? f(t):0; }
@@ -101,7 +89,7 @@ static HANDLE WINAPI x_CreateFileW(const u16 *p, DWORD a, DWORD sh, void *sa, DW
 }
 static DWORD WINAPI x_GetFullPathNameW(const u16 *p, DWORD n, u16 *b, u16 **fp){
   char t[520],o[300]; w2a(p,t,520); DWORD (WINAPI *f)(const char*,DWORD,char*,char**)=K32("GetFullPathNameA"); if(!f) return 0; char *leaf=0; DWORD r=f(t,300,o,&leaf);
-  if(!r||r+1>n) return r? r+1 : 0; a2w(o,b,(int)n); if(fp) *fp= leaf? b+(leaf-o) : 0; return r;
+  if(r) r=(DWORD)u8len16(o); if(!r||r+1>n) return r? r+1 : 0; a2w(o,b,(int)n); if(fp){ *fp=0; if(leaf) *fp=b+r-u8len16(leaf); } return r;
 }
 static void ensure_temp(void){ if(!fs_isdir("C:\\Temp")) fs_mkdir("C:\\Temp"); }
 static DWORD WINAPI x_GetTempPathA(DWORD n, char *b){ const char *s="C:\\Temp\\"; if(n<10) return 10; ensure_temp(); strcpy_(b,s); return 8; }
@@ -153,7 +141,7 @@ void env_inherit(int child, int parent, const void *block, int wide){
   if(child<=0 || child>=MAXPROC) return; struct penv *e=&penv_[child];
   if(!block){ if(parent>=0 && parent<MAXPROC && parent!=child) *e=penv_[parent]; return; }
   memset(e,0,sizeof *e);
-  if(wide){ const u16 *p=block; while(*p){ char t[400]; int n=0; const u16 *q=p; while(*q && n<399){ t[n++]= *q<0x80? (char)*q : '?'; q++; } t[n]=0; while(*q) q++;
+  if(wide){ const u16 *p=block; while(*p){ char t[400]; const u16 *q=p; w2a(p,t,400); while(*q) q++;
       const char *eq= t[0]=='='? 0 : strchr_(t,'='); if(eq) env_set_in(e,t,(int)(eq-t),eq+1); p=q+1; } }
   else { const char *p=block; while(*p){ const char *eq= p[0]=='='? 0 : strchr_(p,'='); if(eq) env_set_in(e,p,(int)(eq-p),eq+1); p+=strlen(p)+1; } }
 }
@@ -178,7 +166,7 @@ static DWORD WINAPI x_GetEnvironmentVariableA(const char *k, char *b, DWORD n){
   int i=env_find(k); const char *v= i>=0? envv[i] : sys_default_env(k);
   if(!v){ last_error=203; return 0; } DWORD l=(DWORD)strlen(v); if(l+1>n) return l+1; memcpy(b,v,l+1); return l;
 }
-static DWORD WINAPI x_GetEnvironmentVariableW(const u16 *k, u16 *b, DWORD n){ char kk[64],t[400]; w2a(k,kk,64); DWORD r=x_GetEnvironmentVariableA(kk,t,400); if(!r) return 0; if(r+1>n) return r+1; a2w(t,b,(int)n); return r; }      /* (too small: the room it takes with its end, git-cmd.exe allocates just that) */
+static DWORD WINAPI x_GetEnvironmentVariableW(const u16 *k, u16 *b, DWORD n){ char kk[64],t[400]; w2a(k,kk,64); DWORD r=x_GetEnvironmentVariableA(kk,t,400); if(!r) return 0; r=(DWORD)u8len16(t); if(r+1>n) return r+1; a2w(t,b,(int)n); return r; }      /* (too small: the room it takes with its end, git-cmd.exe allocates just that) */
 static BOOL WINAPI x_SetEnvironmentVariableA(const char *k, const char *v){
   if(!k || !*k || strchr_(k,'=')){ last_error=87; return 0; }
   if(!v){ int i=env_find(k); if(i>=0) envk[i][0]=0; return 1; }
@@ -217,7 +205,7 @@ static DWORD WINAPI x_ExpandEnvironmentStringsA(const char *s, char *d, DWORD n)
     if(*p=='%'){ const char *e=p+1; while(*e&&*e!='%') e++; if(*e=='%'&&e>p+1){ char k[40]; int kl=(int)(e-p-1); if(kl<40){ memcpy(k,p+1,kl); k[kl]=0; char v[160]; DWORD r=x_GetEnvironmentVariableA(k,v,160); if(r&&r<160){ for(DWORD j=0;j<r&&o<500;j++) out[o++]=v[j]; p=e+1; continue; } } } }
     out[o++]=*p++; } out[o]=0; if((DWORD)o+1>n) return (DWORD)o+1; memcpy(d,out,o+1); return (DWORD)o+1;
 }
-static DWORD WINAPI x_ExpandEnvironmentStringsW(const u16 *s, u16 *d, DWORD n){ char a[300],t[512]; w2a(s,a,300); DWORD r=x_ExpandEnvironmentStringsA(a,t,512); if(r>n) return r; a2w(t,d,(int)n); return r; }
+static DWORD WINAPI x_ExpandEnvironmentStringsW(const u16 *s, u16 *d, DWORD n){ char a[300],t[512]; w2a(s,a,300); DWORD r=x_ExpandEnvironmentStringsA(a,t,512); if(r<=512) r=(DWORD)u8len16(t)+1; if(r>n) return r; a2w(t,d,(int)n); return r; }
 
 /* ---- events, mutexes, waiting and threads: see thread.c ---- */
 /* ---- memory ---- */
@@ -328,13 +316,14 @@ static int table_message(const void *mod, DWORD id, u16 *o, int max){          /
 }
 static DWORD format_message(DWORD fl, const void *src, DWORD id, void *b, DWORD n, void *args, int wide){
   enum { MAX=2048 }; u16 *in=heap_alloc(4*MAX), *o=in+MAX; if(!in){ last_error=8; return 0; } int l=-1; char t[300];
-  if(fl&0x400){ l=0; if(src) for(;l<MAX-1;l++){ u32 c= wide? ((const u16*)src)[l] : ((const u8*)src)[l]; if(!c) break; in[l]=(u16)c; } in[l]=0; }      /* FROM_STRING */
+  if(fl&0x400){ l=0; if(src && !wide) l=a2w(src,in,MAX); else if(src) for(;l<MAX-1 && ((const u16*)src)[l];l++) in[l]=((const u16*)src)[l]; in[l]=0; }      /* FROM_STRING */
   else {
     if(fl&0x800) l=table_message(src,id,in,MAX);                                                                                  /* FROM_HMODULE */
     if(l<0 && (fl&0x1000)){ const char *m=sys_message(id); if(m) ksnprintf(t,sizeof t,"%s\r\n",m); else { int k=kvsnprintf_s(t,sizeof t-3,id); strcpy_(t+k,"\r\n"); } l=a2w(t,in,MAX); }     /* FROM_SYSTEM (one that is not in the list: at least its number) */
     if(l<0){ heap_free(in); last_error=317; return 0; } }                                                                         /* ERROR_MR_MID_NOT_FOUND */
   const u64 *av= args? (fl&0x2000? (const u64*)args : *(const u64**)args) : 0; int k=0, cr=(fl&0xFF)!=0;
   #define OUT(c) do{ if(k<MAX-1) o[k++]=(u16)(c); }while(0)
+  #define OUTS(s) k+=a2w(s,o+k,MAX-k)
   for(int i=0;i<l;i++){ u32 c=in[i];
     if(cr && (c=='\r' || c=='\n')){ if(c=='\r' && in[i+1]=='\n') i++; OUT(' '); continue; }                                     /* a width was given: the text's own line ends do not count */
     if(c!='%'){ OUT(c); continue; } c=in[++i]; if(!c) break;
@@ -343,16 +332,17 @@ static DWORD format_message(DWORD fl, const void *src, DWORD id, void *b, DWORD 
       u32 a=c-'0'; if(in[i+1]>='0' && in[i+1]<='9') a=10*a+in[++i]-'0'; char f[24]="%"; int fn=1, narrow=!wide;
       if(in[i+1]=='!'){ i+=2; for(;i<l && in[i]!='!';i++){ u32 q=in[i]; if(q=='w') narrow=0; else if(q=='h') narrow=1; else if(q!='l' && fn<20 && q<0x80) f[fn++]=(char)q; } } if(fn==1) f[fn++]='s';
       if(!av){ OUT('%'); OUT('0'+a%10); continue; } u64 v=av[a-1]; if(f[fn-1]=='S'){ f[fn-1]='s'; narrow=!narrow; } f[fn]=0;
-      if(f[fn-1]=='s' && fn==2){ if(!v) v= narrow? (u64)"(null)" : (u64)u"(null)"; if(narrow) for(const u8 *s=(const u8*)v;*s;s++) OUT(*s); else for(const u16 *s=(const u16*)v;*s;s++) OUT(*s); continue; }
+      if(f[fn-1]=='s' && fn==2){ if(!v) v= narrow? (u64)"(null)" : (u64)u"(null)"; if(narrow) OUTS((const char*)v); else for(const u16 *s=(const u16*)v;*s;s++) OUT(*s); continue; }
       char s[200]; if(f[fn-1]=='s'){ if(!narrow && v) w2a((const u16*)v,s,200); else ksnprintf(s,sizeof s,"%s",v? (const char*)v : "(null)"); ksnprintf(t,sizeof t,f,s); } else ksnprintf(t,sizeof t,f,(DWORD)v);
-      for(const char *q=t;*q;q++) OUT((u8)*q); continue; }
+      OUTS(t); continue; }
     if(c=='n'){ OUT('\r'); OUT('\n'); } else if(c=='r') OUT('\r'); else if(c=='t') OUT('\t'); else if(c=='b') OUT(' '); else OUT(c);
   }
   #undef OUT
-  o[k]=0; void *d=b; DWORD r=(DWORD)k; u64 w= wide? 2 : 1;
+  #undef OUTS
+  o[k]=0; void *d=b; DWORD r=(DWORD)k; u64 w= wide? 2 : 1; if(!wide){ char c4[4]; k=0; for(DWORD i=0;i<r;i++) k+= (o[i]&0xF800)==0xD800? 2 : u8put(c4,o[i]); r=(DWORD)k; }      /* (the length as UTF-8) */
   if(fl&0x100){ u64 z= (DWORD)k+1>n? (u64)k+1 : n; d=heap_alloc_prog(z*w); if(!d){ heap_free(in); last_error=8; return 0; } *(void**)b=d; }   /* ALLOCATE_BUFFER: the program LocalFree()s it */
   else if((DWORD)k+1>n){ heap_free(in); last_error=122; return 0; }
-  if(wide) memcpy(d,o,2*(u64)k+2); else for(int i=0;i<=k;i++) ((char*)d)[i]= o[i]<0x100? (char)o[i] : '?';
+  if(wide) memcpy(d,o,2*(u64)k+2); else r=(DWORD)u16to8(o,d,(int)r+1);
   heap_free(in); if(!r) last_error=317; return r;
 }
 static DWORD WINAPI x_FormatMessageA(DWORD fl, const void *src, DWORD id, DWORD lang, char *b, DWORD n, void *args){ (void)lang; return format_message(fl,src,id,b,n,args,0); }
@@ -483,15 +473,7 @@ static BOOL WINAPI x_GetComputerNameW(u16 *b, DWORD *n){ if(*n<8){ *n=8; return 
 
 
 /* ---- batch 2: locale ids, attributes, condition variables, console attach, misc ---- */
-static u32 WINAPI x_GetSystemDefaultLCID(void){ return 0x409; }
-static u16 WINAPI x_GetSystemDefaultLangID(void){ return 0x409; }
-static u16 WINAPI x_GetUserDefaultUILanguage(void){ return 0x409; }
-static u16 WINAPI x_SetThreadUILanguage(u16 l){ return l? l : 0x409; }
-static BOOL WINAPI x_SetThreadLocale(u32 l){ (void)l; return 1; }
-static BOOL WINAPI x_EnumSystemLocalesW(void *cb, DWORD f){ (void)cb;(void)f; return 1; }
-static BOOL WINAPI x_EnumUILanguagesW(void *cb, DWORD f, i64 p){ (void)cb;(void)f;(void)p; return 1; }
 static int WINAPI x_LCMapStringEx(const u16 *loc, DWORD f, const u16 *s, int n, u16 *d, int dn, void *v, void *r, i64 p){ (void)loc;(void)v;(void)r;(void)p; return x_LCMapStringW(0,f,s,n,d,dn); }
-static int WINAPI x_LCIDToLocaleName(u32 l, u16 *b, int n, DWORD f){ (void)l;(void)f; return x_GetUserDefaultLocaleName(b,n); }
 static int WINAPI x_MulDiv(int a, int b, int c){ if(!c) return -1; i64 r=(i64)a*b; r= r>=0? (r+c/2)/c : (r-c/2)/c; return (int)r; }
 static BOOL WINAPI x_SetFileAttributesA(const char *p, DWORD a){ (void)p;(void)a; return 1; }
 static BOOL WINAPI x_SetFileAttributesW(const u16 *p, DWORD a){ (void)p;(void)a; return 1; }
@@ -663,7 +645,7 @@ static void WINAPI x_GlobalMemoryStatus(u32 *m){ m[0] = 32; m[1] = 20; m[2] = 25
 static BOOL WINAPI x_ReadConsoleW(HANDLE h, u16 *b, DWORD n, DWORD *got, void *c){      /* one line, as ReadConsoleA (Python's input()) */
   (void)c; if(got) *got = 0; if(!n) return 1; BOOL (WINAPI *rd)(HANDLE, char*, DWORD, DWORD*, void*) = K32("ReadConsoleA"); if(n > 4096) n = 4096;
   char *t = heap_alloc(n); DWORD g = 0; if(!t){ last_error = 8; return 0; }
-  BOOL r = rd(h, t, n, &g, 0); for(DWORD i = 0; i < g; i++) b[i] = (u8)t[i]; heap_free(t); if(got) *got = g; return r;
+  BOOL r = rd(h, t, n - 1, &g, 0); if(g >= n) g = n - 1; t[g] = 0; g = (DWORD)u8to16(t, b, (int)n); heap_free(t); if(got) *got = g; return r;
 }
 static BOOL WINAPI x_fail0(void){ last_error = 5; return 0; }
 static HANDLE WINAPI x_failh(void){ last_error = 5; return 0; }
@@ -676,8 +658,6 @@ static void fda_to_w(const u8 *a, struct fdw *w){ memset(w, 0, sizeof *w); w->at
 static HANDLE WINAPI x_FindFirstFileW(const u16 *p, struct fdw *out){ char t[520]; w2a(p, t, 520); u8 a[320]; HANDLE (WINAPI *f)(const char *, void *) = K32("FindFirstFileA"); if(!f) return (HANDLE)(i64)-1; HANDLE h = f(t, a); if(h != (HANDLE)(i64)-1 && h) fda_to_w(a, out); return h; }
 static BOOL WINAPI x_FindNextFileW(HANDLE h, struct fdw *out){ u8 a[320]; BOOL (WINAPI *f)(HANDLE, void *) = K32("FindNextFileA"); if(!f) return 0; BOOL r = f(h, a); if(r) fda_to_w(a, out); return r; }
 static HANDLE WINAPI x_FindFirstFileExW(const u16 *p, u32 lvl, struct fdw *out, u32 op, void *flt, DWORD fl){ (void)lvl;(void)op;(void)flt;(void)fl; return x_FindFirstFileW(p, out); }
-static int WINAPI x_GetDateFormatW(u32 loc, DWORD fl, const struct systime *st, const u16 *fmt, u16 *out, int n){ (void)loc;(void)fl;(void)fmt; struct systime t; if(st) t = *st; else x_GetLocalTime(&t); char b[32]; int k = kvsnprintf_s(b, sizeof b, t.d); (void)k; char o[40]; int l = 0; { char x[12]; int m = t.d, q = 0; do x[q++] = (char)('0' + m % 10); while((m /= 10)); while(q) o[l++] = x[--q]; o[l++] = '/'; m = t.mo; q = 0; do x[q++] = (char)('0' + m % 10); while((m /= 10)); while(q) o[l++] = x[--q]; o[l++] = '/'; m = t.y; q = 0; do x[q++] = (char)('0' + m % 10); while((m /= 10)); while(q) o[l++] = x[--q]; } o[l] = 0; if(!n) return l + 1; a2w(o, out, n); return l + 1; }
-static int WINAPI x_GetTimeFormatW(u32 loc, DWORD fl, const struct systime *st, const u16 *fmt, u16 *out, int n){ (void)loc;(void)fl;(void)fmt; struct systime t; if(st) t = *st; else x_GetLocalTime(&t); char o[16]; o[0] = (char)('0' + t.h / 10); o[1] = (char)('0' + t.h % 10); o[2] = ':'; o[3] = (char)('0' + t.mi / 10); o[4] = (char)('0' + t.mi % 10); o[5] = ':'; o[6] = (char)('0' + t.s / 10); o[7] = (char)('0' + t.s % 10); o[8] = 0; if(!n) return 9; a2w(o, out, n); return 9; }
 long com_create_builtin(const u8 *clsid, const u8 *iid, void **out);   /* win32y.c: the file dialogs; REGDB_E_CLASSNOTREG for the rest */
 static long WINAPI x_CoCreateInstance(void *a, void *b, DWORD c, void *d, void **e){ (void)b;(void)c; return com_create_builtin(a,d,e); }
 static BOOL WINAPI x_AllocateAndInitializeSid(void *a, u8 n, DWORD s0, DWORD s1, DWORD s2, DWORD s3, DWORD s4, DWORD s5, DWORD s6, DWORD s7, void **sid){ (void)a;(void)n;(void)s0;(void)s1;(void)s2;(void)s3;(void)s4;(void)s5;(void)s6;(void)s7; static u8 fake[16]; if(sid) *sid = fake; return 1; }
@@ -696,32 +676,30 @@ static BOOL file_name_w(const char *fn, u8 *w){
   char file[520], dir[520], title[128]; w2a(out,file,520); w2a(*(u16**)(w+80),dir,520); w2a(*(u16**)(w+88),title,128);
   u8 a[152]; memset(a,0,sizeof a); *(u32*)a=152; *(u64*)(a+8)=*(u64*)(w+8); *(char**)(a+48)=file; *(u32*)(a+56)=520; *(char**)(a+80)= dir[0]? dir : 0; *(char**)(a+88)= title[0]? title : 0;
   BOOL (WINAPI *f)(u8*)=win32_resolve("comdlg32",fn); if(!f || !f(a)) return 0;
-  u32 n=(u32)strlen(file), b=0, e=0; if(n+1>max) return 0; a2w(file,out,(int)max);
-  for(u32 i=0;i<n;i++){ if(file[i]=='\\'){ b=i+1; e=0; } else if(file[i]=='.') e=i+1; }
-  *(u16*)(w+100)=(u16)b; *(u16*)(w+102)=(u16)e; if(*(u16**)(w+64) && *(u32*)(w+72)) a2w(file+b,*(u16**)(w+64),(int)*(u32*)(w+72)); return 1;      /* where the name and its extension start; the name alone */
+  u32 n=(u32)u8len16(file), b=0, e=0; if(n+1>max) return 0; a2w(file,out,(int)max);
+  for(u32 i=0;i<n;i++){ if(out[i]=='\\'){ b=i+1; e=0; } else if(out[i]=='.') e=i+1; }
+  const char *leaf=file; for(const char *q=file;*q;q++) if(*q=='\\') leaf=q+1;
+  *(u16*)(w+100)=(u16)b; *(u16*)(w+102)=(u16)e; if(*(u16**)(w+64) && *(u32*)(w+72)) a2w(leaf,*(u16**)(w+64),(int)*(u32*)(w+72)); return 1;      /* where the name and its extension start; the name alone */
 }
 static BOOL WINAPI x_GetOpenFileNameW(u8 *w){ return file_name_w("GetOpenFileNameA",w); }
 static BOOL WINAPI x_GetSaveFileNameW(u8 *w){ return file_name_w("GetSaveFileNameA",w); }
 static HANDLE WINAPI x_imm0(void){ return 0; }
 
 const struct export x_exports[] = {
-  XD("secur32",GetUserNameExW), XD("secur32",LsaGetUserName), XD("advapi32",LsaGetUserName), XD("advapi32",LsaFreeMemory), XD("secur32",LsaFreeMemory), X(GetComputerNameExW), X(AreFileApisANSI), X(WillowsReadOutput), X(WillowsProcessRunning), X(Beep), X(SetHandleInformation), X(IsDBCSLeadByteEx), X(LocalFileTimeToFileTime), X(GlobalMemoryStatus), X(ReadConsoleW),  X(FindFirstFileW), X(FindNextFileW), X(FindFirstFileExW), X(GetDateFormatW), X(GetTimeFormatW),
-  {"kernel32","GetCommState",x_fail0}, {"kernel32","SetCommState",x_fail0}, {"kernel32","SetCommBreak",x_fail0}, {"kernel32","ClearCommBreak",x_fail0}, {"kernel32","SetCommTimeouts",x_fail0},
+  XD("secur32",GetUserNameExW), XD("secur32",LsaGetUserName), XD("advapi32",LsaGetUserName), XD("advapi32",LsaFreeMemory), XD("secur32",LsaFreeMemory), X(GetComputerNameExW), X(AreFileApisANSI), X(WillowsReadOutput), X(WillowsProcessRunning), X(Beep), X(SetHandleInformation), X(IsDBCSLeadByteEx), X(LocalFileTimeToFileTime), X(GlobalMemoryStatus), X(ReadConsoleW),  X(FindFirstFileW), X(FindNextFileW), X(FindFirstFileExW),  {"kernel32","GetCommState",x_fail0}, {"kernel32","SetCommState",x_fail0}, {"kernel32","SetCommBreak",x_fail0}, {"kernel32","ClearCommBreak",x_fail0}, {"kernel32","SetCommTimeouts",x_fail0},
 {"ole32","CoCreateInstance",x_CoCreateInstance},
   XD("advapi32",AllocateAndInitializeSid), XD("advapi32",EqualSid), XD("advapi32",GetLengthSid), XD("advapi32",CopySid), XD("advapi32",InitializeSecurityDescriptor), XD("advapi32",SetSecurityDescriptorDacl), XD("advapi32",SetSecurityDescriptorOwner),
   XD("comdlg32",ChooseColorA), XD("comdlg32",ChooseFontA), XD("comdlg32",GetOpenFileNameW), XD("comdlg32",GetSaveFileNameW),
   {"imm32","ImmGetContext",x_imm0}, {"imm32","ImmReleaseContext",x_imm0}, {"imm32","ImmGetCompositionStringW",x_imm0}, {"imm32","ImmSetCompositionFontA",x_imm0}, {"imm32","ImmSetCompositionWindow",x_imm0},
 
-  X(GetSystemDefaultLCID), X(GetSystemDefaultLangID), X(GetUserDefaultUILanguage), X(SetThreadUILanguage), {"kernel32","GetThreadUILanguage",x_GetUserDefaultUILanguage}, X(SetThreadLocale),
-  X(EnumSystemLocalesW), X(EnumUILanguagesW), X(LCMapStringEx), X(LCIDToLocaleName), X(MulDiv), X(SetFileAttributesA), X(SetFileAttributesW), X(SetFileTime), X(GetFileTime),
+  X(LCMapStringEx), X(MulDiv), X(SetFileAttributesA), X(SetFileAttributesW), X(SetFileTime), X(GetFileTime),
   X(MoveFileW), X(MoveFileExW), X(ReplaceFileW), X(CopyFileW), X(CopyFileExA), X(CopyFileExW), X(MoveFileWithProgressA), X(MoveFileWithProgressW),
   X(GetLongPathNameA), X(GetLongPathNameW), X(RegisterWaitForSingleObject), X(UnregisterWait), X(UnregisterWaitEx),
   {"ntdll","NtReadFile",x_NtReadFile}, {"ntdll","NtWriteFile",x_NtWriteFile}, X(GetFileAttributesExW), X(GetFileAttributesExA), X(GetFileInformationByHandle), X(GetVolumeInformationW), X(GetLogicalDriveStringsA), X(GetLogicalDriveStringsW), X(GetVolumePathNameA), X(GetVolumePathNameW), X(RemoveDirectoryW), X(GetTempFileNameW), X(GetTempFileNameA),
     X(SetDefaultDllDirectories), X(SetThreadAffinityMask), X(GetProcessAffinityMask), X(SetProcessAffinityMask), X(GetLargePageMinimum), X(Thread32First), {"kernel32","Thread32Next",x_Thread32First}, {"ntdll","RtlGetLastNtStatus",x_RtlGetLastNtStatus}, X(VerifyVersionInfoA), X(GetProductInfo), X(AttachConsole), X(FreeConsole), X(GetConsoleWindow),  X(SystemTimeToTzSpecificLocalTime), X(HeapQueryInformation), XD("ntdll",RtlInitUnicodeString), XD("ntdll",RtlNtStatusToDosError),
   XD("user32",GetDesktopWindow), XD("user32",GetSysColor), XD("user32",MessageBeep), XD("user32",CharUpperBuffW), XD("user32",IsWindowVisible), XD("user32",EnableWindow), XD("user32",IsWindowEnabled),
   XD("user32",SetProcessDefaultLayout), XD("user32",ChangeWindowMessageFilterEx), XD("user32",InflateRect), XD("user32",OffsetRect), XD("user32",CopyRect), XD("user32",IntersectRect),
-  X(IsValidCodePage), X(GetOEMCP), X(GetConsoleCP), X(SetConsoleCP), X(GetCPInfo), X(GetUserDefaultLCID), X(GetUserDefaultLangID), X(GetThreadLocale), X(IsValidLocale),
-  X(GetUserDefaultLocaleName), X(GetLocaleInfoA), X(GetLocaleInfoW), X(GetStringTypeW), X(GetStringTypeA), X(LCMapStringW), X(LCMapStringA), X(CompareStringW), X(CompareStringA), X(CompareStringEx), X(CompareStringOrdinal),
+  X(GetStringTypeW), X(GetStringTypeA), X(LCMapStringW), X(LCMapStringA), X(CompareStringW), X(CompareStringA), X(CompareStringEx), X(CompareStringOrdinal),
   X(lstrlenW), X(lstrcpyW), X(lstrcpynW), X(lstrcpynA), X(lstrcatA), X(lstrcatW), X(lstrcmpiA), X(lstrcmpW), X(lstrcmpiW),
   XD("user32",CharUpperA), XD("user32",CharLowerA), XD("user32",CharUpperW), XD("user32",CharLowerW), XD("user32",CharNextA), XD("user32",CharNextW), XD("user32",IsCharAlphaA),
   XD("user32",wsprintfA), XD("user32",wvsprintfA), XD("user32",wsprintfW), XD("user32",wvsprintfW),

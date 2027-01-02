@@ -62,7 +62,7 @@ static int WINAPI c_SetConsoleWindowInfo(HANDLE h, BOOL abs_, const void *r){ (v
 /* the terminal passes a key to the console program it runs: vk and the character it typed (either may be 0). As on Windows, one
    console input event carries both (ReadConsoleInput: what ssh and other raw-input programs read); the character also goes to
    the cooked line input (ReadFile, getchar) */
-static int WINAPI c_WillowsSendKey(int vk, int ch){ if(vk) ci_key(vk,ch); else if(ch) ci_key(0,ch); if(ch){ int c=ch==13? '\n' : ch; if(c=='\n'||c==8||c>=32) kb_inject((char)c); } return 1; }
+static int WINAPI c_WillowsSendKey(int vk, int ch){ if(vk) ci_key(vk,ch); else if(ch) ci_key(0,ch); if(ch){ int c=ch==13? '\n' : ch; if(c=='\n'||c==8||c>=32) kb_inject((u32)c); } return 1; }
 
 #define CO(n) {"kernel32", #n, c_##n}
 const struct export con_exports[] = {

@@ -80,11 +80,13 @@ static int W_ u__isctype(int c, int m){ return (c>=-128 && c<256)? ctype()[c]&m 
 static int W_ u__isctype_l(int c, int m, void *l){ (void)l; return u__isctype(c,m); }
 #define CT(name,mask) static int W_ u_##name(int c){ return (c>=-128 && c<256)? ctype()[c]&(mask) : 0; }
 CT(isalnum,0x107) CT(islower,0x2) CT(isupper,0x1) CT(isprint,0x1D7|0x40) CT(ispunct,0x10) CT(iscntrl,0x20) CT(isgraph,0x197) CT(isalpha,0x103) CT(isdigit,0x4) CT(isspace,0x8)
-static int wctype_of(u32 c){ return c<256? ctype()[c] : (c>=0xC0 && c!=0xD7 && c!=0xF7)? 0x103 : 0; }
+static int wctype_of(u32 c){ return c<0x80? ctype()[c] : ch_lower(c)!=c? 0x101 : ch_upper(c)!=c? 0x102 : c>=0xC0 && c!=0xD7 && c!=0xF7 && (c<0x2000 || c>=0x2C00)? 0x103 : c==0xA0 || (c>=0x2000 && c<=0x200A)? 0x8 : c>=0xA0? 0x10 : 0x20; }
 #define WCT(name,mask) static int W_ u_##name(u32 c){ return wctype_of(c&0xFFFF)&(mask); }
 WCT(iswdigit,0x4) WCT(iswspace,0x8) WCT(iswalpha,0x103) WCT(iswalnum,0x107) WCT(iswupper,0x1) WCT(iswlower,0x2) WCT(iswpunct,0x10) WCT(iswprint,0x1D7|0x40) WCT(iswxdigit,0x80) WCT(iswcntrl,0x20) WCT(iswgraph,0x197)
-static u32 tolow(u32 c){ return (c>='A'&&c<='Z')||(c>=0xC0&&c<=0xDE&&c!=0xD7)? c+32 : c; }
-static u32 toupp(u32 c){ return (c>='a'&&c<='z')||(c>=0xE0&&c<=0xFE&&c!=0xF7)? c-32 : c; }
+#define tolow ch_lower
+#define toupp ch_upper
+static char low8(char c){ return c>='A'&&c<='Z'? (char)(c+32) : c; }       /* a byte of a narrow text: only English letters, the others are parts of UTF-8 characters */
+static char upp8(char c){ return c>='a'&&c<='z'? (char)(c-32) : c; }
 static u32 W_ u_towupper(u32 c){ return toupp(c&0xFFFF); }
 static u32 W_ u_towlower(u32 c){ return tolow(c&0xFFFF); }
 static int W_ u__tolower(int c){ return c+32; }
@@ -128,19 +130,19 @@ static char *W_ u_strtok_s(char *s, const char *dl, char **ctx){
   char *e=s; while(*e && !strchr(dl,*e)) e++; if(*e) *e++=0; *ctx=e; return s;
 }
 static char *W_ u_strtok(char *s, const char *dl){ return u_strtok_s(s,dl,&strtok_state); }
-static char *W_ u__strupr(char *s){ for(char *p=s;*p;p++) *p=(char)toupp((u8)*p); return s; }
-static char *W_ u__strlwr(char *s){ for(char *p=s;*p;p++) *p=(char)tolow((u8)*p); return s; }
+static char *W_ u__strupr(char *s){ for(char *p=s;*p;p++) *p=upp8(*p); return s; }
+static char *W_ u__strlwr(char *s){ for(char *p=s;*p;p++) *p=low8(*p); return s; }
 static int W_ u__strupr_s(char *s, u64 n){ (void)n; u__strupr(s); return 0; }
 static int W_ u__strlwr_s(char *s, u64 n){ (void)n; u__strlwr(s); return 0; }
 static char *W_ u__strrev(char *s){ u64 n=strlen(s); for(u64 i=0;i<n/2;i++){ char t=s[i]; s[i]=s[n-1-i]; s[n-1-i]=t; } return s; }
-static int W_ u__memicmp(const void *a, const void *b, u64 n){ const u8 *x=a,*y=b; for(;n;n--,x++,y++){ int d=(int)tolow(*x)-(int)tolow(*y); if(d) return d; } return 0; }
+static int W_ u__memicmp(const void *a, const void *b, u64 n){ const u8 *x=a,*y=b; for(;n;n--,x++,y++){ int d=(u8)low8((char)*x)-(u8)low8((char)*y); if(d) return d; } return 0; }
 static int W_ u_memcpy_s(void *d, u64 dn, const void *s, u64 n){ if(!n) return 0; if(!d||!s||dn<n){ if(d&&dn) memset(d,0,dn); return d? ERANGE : EINVAL; } memcpy(d,s,n); return 0; }
 static int W_ u_memmove_s(void *d, u64 dn, const void *s, u64 n){ if(!n) return 0; if(!d||!s||dn<n) return ERANGE; memmove(d,s,n); return 0; }
 static int W_ u_wmemcpy_s(wc *d, u64 dn, const wc *s, u64 n){ return u_memcpy_s(d,dn*2,s,n*2); }
 static int W_ u_wmemmove_s(wc *d, u64 dn, const wc *s, u64 n){ return u_memmove_s(d,dn*2,s,n*2); }
 static u64 W_ u___strncnt(const char *s, u64 n){ return strnlen(s,n); }
 static int W_ u_strcoll(const char *a, const char *b){ return strcmp(a,b); }
-static int W_ u__stricoll(const char *a, const char *b){ for(;;a++,b++){ int d=(int)tolow((u8)*a)-(int)tolow((u8)*b); if(d||!*a) return d; } }
+static int W_ u__stricoll(const char *a, const char *b){ return stricmp(a,b); }
 static u64 W_ u_strxfrm(char *d, const char *s, u64 n){ u64 l=strlen(s); if(l<n) memcpy(d,s,l+1); return l; }
 /* wide */
 static wc *W_ u__wcsdup(const wc *s){ if(!s) return 0; u64 l=wlen(s); wc *d=heap_alloc_prog((l+1)*2); if(d) memcpy(d,s,(l+1)*2); return d; }

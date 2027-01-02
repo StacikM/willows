@@ -97,13 +97,19 @@ void usb_init(void); void usb_poll(void); void usb_service(void); int usb_disks(
 void usb_disk_drain(void); void usb_write_pump(void); u32 usb_write_queued(void); int usb_write_failed(void); int usb_disk_read(int d, u32 lba, u32 n, void *buf); int usb_disk_write(int d, u32 lba, u32 n, const void *buf); u64 usb_disk_sectors(int d); const char *usb_disk_name(int d);
 void ci_push(int vk, int ch, int down); void ci_key(int vk, int ch); int ci_count(void); int ci_pop(int *vk, int *ch, int *down, int *st, int remove); void ci_flush(void);   /* console input events */
 int kb_event(int *vk, int *ch); void kb_flush(void);   /* key-down events: virtual-key code + translated char */
-int wm_key_state(int vk); extern u8 kb_event_mods;
+int wm_key_state(int vk); extern u8 kb_event_mods; extern int kb_event_sc, kb_event_latin;
+void wm_dirty(void); int kb_get_layout(void); extern volatile int kb_russian, kb_ru_on; void kb_set_russian(int on); void kb_switch(void); int kb_current(void); int kb_key_of(int lay, int code); int kb_vk_of(int lay, int sc); int kb_char_of(int lay, int sc, int sh, int ag, int cl);
 int kb_event2(int *vk, int *ch, int *up);             /* key-downs and releases (the window manager: WM_KEYUP) */
 int kb_readline(char *buf,int max);
 /* string.c */
 void *memcpy(void*, const void*, unsigned long); void *memset(void*, int, unsigned long);
 void *memmove(void*, const void*, unsigned long); int memcmp(const void*, const void*, unsigned long);
 unsigned long strlen(const char*); int strcmp(const char*, const char*); int stricmp(const char*, const char*);
+u32 u8next(const char **s); int u8put(char *o, u32 c);                   /* UTF-8, the kernel's text: take a character, put one */
+int u16to8(const u16 *w, char *a, int n); int u16nto8(const u16 *w, int wn, char *a, int n); int u8to16(const char *a, u16 *w, int n); int u8len16(const char *a);
+u32 ch_lower(u32 c); u32 ch_upper(u32 c); int u8cut(const char *s, int n); int u8back(const char *s, int i); int u8fwd(const char *s, int i);
+extern int ui_lang; const char *tr(const char *s); void lang_set(const char *v); const char *lang_day(int wd); const char *lang_month(int m);      /* lang.c: the system's language */
+int cp_is_utf8(u32 cp); u32 cp_char(u32 cp, u8 b); int cp_byte(u32 cp, u32 c);
 /* mm.c / vm.c */
 void mm_init(u64 heap_start, u64 heap_end); void mm_guard_null(void); void *kmalloc(u64 size, u64 align);
 void ***env_list(int wide, int again); void env_lists_changed(void);     /* win32x.c: the environment as the C runtime's _environ / _wenviron */
@@ -245,9 +251,9 @@ void wm_gdi_text(u64 dc,const struct font *f,int x,int y,const char *s,int n,u32
 #define CON_COLS 80
 #define CON_ROWS 25
 void WINAPI knote(const char *f, ...); extern int con_notes;   /* console.c: programs starting and ending */
-extern char con_buf[CON_ROWS][CON_COLS]; extern int con_cx, con_cy, con_on, con_quiet;   /* con_quiet: kernel log, don't pop up the window */
+extern u16 con_buf[CON_ROWS][CON_COLS]; extern int con_cx, con_cy, con_on, con_quiet;   /* con_quiet: kernel log, don't pop up the window */
 void console_desktop(int on);
-extern volatile int kb_desktop; void kb_inject(char c);
+extern volatile int kb_desktop; void kb_inject(u32 c);
 /* exported Win32 functions: tables live in win32.c, wm.c, fs.c */
 struct export { const char *dll, *name; void *fn; };
 extern const struct export wm_exports[], fs_exports[]; extern const unsigned wm_nexports, fs_nexports;
@@ -274,7 +280,7 @@ int lnk_read(const u8 *data, u64 n, struct lnk *out); u64 lnk_write(const struct
 const u8 *icon_in_file(const u8 *data, u64 n, i32 index, u32 want, u32 *size); u32 icon_count(const u8 *data, u64 n);
 u32 icon_group_best(const u8 *data, u64 n, u32 want); u32 icon_decode(const u8 *data, u64 n, u32 *out, u32 cap);
 /* shell.c: a shortcut file as the desktop, the Start menu and the dock use it. icon: the file its icon comes from (never empty) */
-struct link { char file[FS_PATH+4], name[64], target[FS_PATH+4], args[512], dir[FS_PATH+4], icon[FS_PATH+4]; int icon_index; };
+struct link { char file[FS_PATH+4], name[128], target[FS_PATH+4], args[512], dir[FS_PATH+4], icon[FS_PATH+4]; int icon_index; };
 int shell_link(const char *path, struct link *l); int shell_link_write(const char *path, const struct link *l); int shell_is_link(const char *name);
 int shell_run(const char *target, const char *args, const char *dir); const void *app_data(const char *name, u64 *size);
 #define DIR_PROGRAMS "C:\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs"

@@ -9,7 +9,7 @@ typedef u32 DWORD; typedef u64 HANDLE;
 #define ST_NOT_IMPLEMENTED 0xC0000002
 static void *K32(const char *n){ return win32_resolve("kernel32",n); }
 static int wlen(const u16 *s){ int n=0; while(s&&s[n]) n++; return n; }
-static int a2w(const char *a, u16 *w, int n){ int i=0; for(;a[i]&&i<n-1;i++) w[i]=(u8)a[i]; w[i]=0; return i; }
+#define a2w u8to16
 static u64 filetime_now(void){ void (WINAPI *f)(u64*)=K32("GetSystemTimeAsFileTime"); u64 t=0; if(f) f(&t); return t; }
 
 static long WINAPI nt_NtQuerySystemInformation(u32 cls, u8 *buf, u32 len, u32 *ret){
@@ -130,7 +130,7 @@ static long WINAPI nt_NtQueryInformationProcess(HANDLE h, u32 cls, u8 *buf, u32 
     case 27: {                                                            /* ProcessImageFileName: a UNICODE_STRING followed by its text */
       char t[80]="\\??\\C:\\Willows\\"; int n=(int)strlen(t); for(int i=0;cur->name[i]&&n<78;i++) t[n++]=cur->name[i]; t[n]=0;
       u32 need=16+(u32)(n+1)*2; if(ret) *ret=need; if(len<need) return (long)ST_INFO_LENGTH_MISMATCH;
-      u16 *w=(u16*)(buf+16); a2w(t,w,n+1); *(u16*)buf=(u16)(n*2); *(u16*)(buf+2)=(u16)(n*2+2); *(u64*)(buf+8)=(u64)w; return 0; }
+      u16 *w=(u16*)(buf+16); n=a2w(t,w,n+1); *(u16*)buf=(u16)(n*2); *(u16*)(buf+2)=(u16)(n*2+2); *(u64*)(buf+8)=(u64)w; return 0; }
     case 23: {                                                            /* ProcessDeviceMap: which drives there are, and what kind each is */
       if(ret) *ret=36; if(len<36) return (long)ST_INFO_LENGTH_MISMATCH; memset(buf,0,36); DWORD (WINAPI *ld)(void)=K32("GetLogicalDrives"); u32 (WINAPI *dt)(const char*)=K32("GetDriveTypeA");
       u32 m= ld? ld() : 4; *(u32*)buf=m; for(int i=0;i<26;i++) if(m>>i&1){ char r[4]={(char)('A'+i),':','\\',0}; buf[4+i]= dt? (u8)dt(r) : 3; } return 0; }

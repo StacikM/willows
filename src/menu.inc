@@ -4,7 +4,7 @@
 #define MB_PAD 8
 
 /* ---- the menu bar ---- */
-static int mb_width(const struct menu_item *it){ char t[64]; int n = strip_amp(it->text, t, sizeof t); return ui_width(ui(FS_REGULAR, 13), t, n) + 2 * MB_PAD; }
+static int mb_width(const struct menu_item *it){ char t[MENU_TEXT]; int n = strip_amp(it->text, t, sizeof t); return ui_width(ui(FS_REGULAR, 13), t, n) + 2 * MB_PAD; }
 static int menubar_at(struct wnd *w, int mx){                                 /* the item at this place on the screen, or -1 */
   struct menu *m = w ? menu_get(w->menu) : 0; int x = w ? w->x + FRAME + MB_X : 0; if(!m) return -1;
   for(int i = 0; i < m->n; i++){ int wd = mb_width(&m->it[i]); if(mx >= x && mx < x + wd) return i; x += wd; } return -1;
@@ -12,7 +12,7 @@ static int menubar_at(struct wnd *w, int mx){                                 /*
 static void menubar_draw(struct wnd *w, int ox, int oy){
   const struct menu *m = menu_get(w->menu); const struct font *f = ui(FS_REGULAR, 13); gfx_rect(ox, oy, w->w - 2 * FRAME, MENU_H, 0xFFFFFF); if(!m) return;
   int x = ox + MB_X, end = ox + w->w - 2 * FRAME;
-  for(int i = 0; i < m->n; i++){ char t[64]; int n = strip_amp(m->it[i].text, t, sizeof t), wd = mb_width(&m->it[i]); if(x + wd > end) break;
+  for(int i = 0; i < m->n; i++){ char t[MENU_TEXT]; int n = strip_amp(m->it[i].text, t, sizeof t), wd = mb_width(&m->it[i]); if(x + wd > end) break;
     int open = w->menu_hot == i + 1, hov = hover_win == hof(w) && hover_part == 16 + i; if(open || hov) gfx_round_rect(x, oy + 1, wd, MENU_H - 2, 4, open ? 0xDCE3EE : 0xEEF1F6);
     ui_text(f, x + MB_PAD, oy + (MENU_H - ui_lineh(f)) / 2, t, n, m->it[i].flags & (MF_GRAYED | MF_DISABLED) ? 0x9CA3AF : TXT_DARK); x += wd; }
 }
@@ -38,8 +38,8 @@ static void menubar_open(struct wnd *w, int i){
   if(get(focus) && g_focus != focus && (g_focus == h || !g_focus)) set_focus(focus); send(h, 0x212, 0, 0);                   /* WM_EXITMENULOOP */
 }
 static int menu_syskey(struct wnd *w, u32 ch){                                  /* Alt and a letter (0 or a space: the first menu) */
-  struct menu *m = menu_get(w->menu); if(!m || !menu_h(w)) return 0; if(ch >= 'a' && ch <= 'z') ch -= 32;
-  for(int i = 0; i < m->n; i++) if(menu_letter(m->it[i].text) == (int)ch){ menubar_open(w, i); return 1; } return 0;
+  struct menu *m = menu_get(w->menu); if(!m || !menu_h(w)) return 0; int k = key_of_letter(ch);
+  for(int i = 0; i < m->n; i++) if(menu_letter(m->it[i].text) == k){ menubar_open(w, i); return 1; } return 0;
 }
 static u64 WINAPI w_GetMenu(u64 h){ struct wnd *w = get(h); return !w ? 0 : w->style & WS_CHILD ? w->id : w->menu; }
 static i32 WINAPI w_SetMenu(u64 h, u64 menu){
@@ -60,10 +60,10 @@ static i32 WINAPI w_AdjustWindowRectExForDpi(i32 *r, u32 style, i32 menu, u32 ex
 /* ---- menus from resources ---- */
 struct mres { const u8 *p, *e; };
 static u32 mr_get(struct mres *r, int n){ u32 v = 0; if(r->p + n > r->e){ r->p = r->e; return 0; } memcpy(&v, r->p, (u64)n); r->p += n; return v; }
-static void mr_text(struct mres *r, char *out, int max){ int k = 0; while(r->p < r->e){ u32 c = mr_get(r, 2); if(!c) break; if(k < max - 1) out[k++] = c < 0x80 ? (char)c : '?'; } out[k] = 0; }
+static void mr_text(struct mres *r, char *out, int max){ int k = 0; while(r->p < r->e){ u32 c = mr_get(r, 2); if(!c) break; char t[4]; int l = u8put(t, c); if(k + l < max) for(int j = 0; j < l; j++) out[k++] = t[j]; } out[k] = 0; }
 static void mr_menu(struct mres *r, u64 h, int ex, const u8 *base, int depth){
   for(u32 end = 0; !end && r->p < r->e; ){
-    char t[64]; u32 fl, id = 0, sub, type = 0;
+    char t[MENU_TEXT]; u32 fl, id = 0, sub, type = 0;
     if(ex){ type = mr_get(r, 4); fl = mr_get(r, 4) & (MF_GRAYED | MF_DISABLED | MF_CHECKED); id = mr_get(r, 4); u32 b = mr_get(r, 2); sub = b & 1; end = b & 0x80; mr_text(r, t, sizeof t); while((r->p - base) & 3 && r->p < r->e) r->p++;
       if(sub) mr_get(r, 4); if(type & MF_SEPARATOR) fl |= MF_SEPARATOR; }                                       /* (the help number of the submenu) */
     else { fl = mr_get(r, 2); sub = fl & MF_POPUP; end = fl & 0x80; if(!sub) id = mr_get(r, 2); mr_text(r, t, sizeof t); fl &= MF_GRAYED | MF_DISABLED | MF_CHECKED | MF_SEPARATOR; if(!sub && !id && !t[0]) fl |= MF_SEPARATOR; }
@@ -97,7 +97,7 @@ static i32 ins_mii(u64 h, u32 key, i32 bypos, const u8 *mi, int wide){
 }
 static i32 get_mii(u64 h, u32 key, i32 bypos, u8 *mi, int wide){
   struct menu *m = menu_get(h); int i = m ? menu_find(&m, key, bypos ? MF_BYPOSITION : 0) : -1; if(i < 0){ win32_set_last_error(1456); return 0; }
-  const struct menu_item *it = &m->it[i]; u32 mask = *(u32 *)(mi + 4); int pop = (it->flags & MF_POPUP) != 0, n = (int)strlen(it->text);
+  const struct menu_item *it = &m->it[i]; u32 mask = *(u32 *)(mi + 4); int pop = (it->flags & MF_POPUP) != 0, n = wide ? u8len16(it->text) : (int)strlen(it->text);
   if(mask & 0x110) *(u32 *)(mi + 8) = it->flags & MF_SEPARATOR; if(mask & 1) *(u32 *)(mi + 12) = it->flags & 11u; if(mask & 2) *(u32 *)(mi + 16) = pop ? it->wid : (u32)it->id;
   if(mask & 4) *(u64 *)(mi + 24) = pop ? it->id : 0; if(mask & 8) *(u64 *)(mi + 32) = *(u64 *)(mi + 40) = 0; if(mask & 0x20) *(u64 *)(mi + 48) = it->data;
   if(mask & 0x50){ u64 b = *(u64 *)(mi + 56); u32 max = *(u32 *)(mi + 64); if(b >= 0x10000 && max){ if(wide) a_to_wd(it->text, (u16 *)b, (int)max); else cpy((char *)b, it->text, (int)max); if(n > (int)max - 1) n = (int)max - 1; } *(u32 *)(mi + 64) = (u32)n; }
@@ -110,16 +110,16 @@ static i32 WINAPI w_InsertMenuItemW(u64 h, u32 k, i32 pos, const u8 *mi){ return
 static i32 WINAPI w_GetMenuItemInfoA(u64 h, u32 k, i32 pos, u8 *mi){ return get_mii(h, k, pos, mi, 0); }
 static i32 WINAPI w_GetMenuItemInfoW(u64 h, u32 k, i32 pos, u8 *mi){ return get_mii(h, k, pos, mi, 1); }
 static const char *menu_text(u32 fl, const u16 *t, char *b, int n){ if((fl & MF_SEPARATOR) || (u64)t < 0x10000) b[0] = 0; else wd_to_a(t, b, n); return b; }
-static i32 WINAPI w_InsertMenuW(u64 h, u32 pos, u32 fl, u64 id, const u16 *t){ char b[64]; return w_InsertMenuA(h, pos, fl, id, menu_text(fl, t, b, sizeof b)); }
+static i32 WINAPI w_InsertMenuW(u64 h, u32 pos, u32 fl, u64 id, const u16 *t){ char b[MENU_TEXT]; return w_InsertMenuA(h, pos, fl, id, menu_text(fl, t, b, sizeof b)); }
 static i32 WINAPI w_ModifyMenuA(u64 h, u32 pos, u32 fl, u64 id, const char *t){
   struct menu *m = menu_get(h); int i = m ? menu_find(&m, pos, fl) : -1; if(i < 0) return 0; u64 mm = mh((int)(m - menus)); w_RemoveMenu(mm, (u32)i, MF_BYPOSITION); dirty = 1; return menu_insert(mm, i, fl & ~(u32)MF_BYPOSITION, id, t);
 }
-static i32 WINAPI w_ModifyMenuW(u64 h, u32 pos, u32 fl, u64 id, const u16 *t){ char b[64]; return w_ModifyMenuA(h, pos, fl, id, menu_text(fl, t, b, sizeof b)); }
+static i32 WINAPI w_ModifyMenuW(u64 h, u32 pos, u32 fl, u64 id, const u16 *t){ char b[MENU_TEXT]; return w_ModifyMenuA(h, pos, fl, id, menu_text(fl, t, b, sizeof b)); }
 static u32 WINAPI w_GetMenuState(u64 h, u32 k, u32 fl){
   struct menu *m = menu_get(h); int i = m ? menu_find(&m, k, fl) : -1; if(i < 0) return ~0u; u32 f = m->it[i].flags; struct menu *s = f & MF_POPUP ? menu_get(m->it[i].id) : 0; return (f & 0x81B) | (s ? (u32)s->n << 8 : 0);
 }
 static i32 WINAPI w_GetMenuStringA(u64 h, u32 k, char *b, i32 n, u32 fl){ struct menu *m = menu_get(h); int i = m ? menu_find(&m, k, fl) : -1; if(i < 0) return 0; int l = (int)strlen(m->it[i].text); if(!b || n <= 0) return l; cpy(b, m->it[i].text, n); return l < n ? l : n - 1; }
-static i32 WINAPI w_GetMenuStringW(u64 h, u32 k, u16 *b, i32 n, u32 fl){ char t[64]; i32 l = w_GetMenuStringA(h, k, t, sizeof t, fl); if(!l || !b || n <= 0) return l; a_to_wd(t, b, n); return l < n ? l : n - 1; }
+static i32 WINAPI w_GetMenuStringW(u64 h, u32 k, u16 *b, i32 n, u32 fl){ char t[MENU_TEXT]; i32 l = w_GetMenuStringA(h, k, t, sizeof t, fl); if(!l) return 0; if(!b || n <= 0) return u8len16(t); return a_to_wd(t, b, n); }
 static i32 WINAPI w_CheckMenuRadioItem(u64 h, u32 first, u32 last, u32 check, u32 fl){ if(!menu_get(h)) return 0; for(u32 i = first; i <= last && i - first < 256; i++) w_CheckMenuItem(h, i, fl | (i == check ? MF_CHECKED : 0)); return 1; }
 static i32 WINAPI w_HiliteMenuItem(u64 h, u64 m, u32 k, u32 fl){ (void)h; (void)k; (void)fl; return menu_get(m) != 0; }
 static i32 WINAPI w_IsMenu(u64 h){ return menu_get(h) != 0; }

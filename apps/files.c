@@ -32,13 +32,13 @@ IMP(user32, void*, GetClipboardData, (UINT))
 
 /* ---------------------------------------------------------------- the folder ---- */
 enum { K_FOLDER, K_FILE, K_APP, K_LIB, K_TEXT, K_IMAGE, K_ARCHIVE, K_WEB, K_CODE, K_FONT, K_PDF, K_AUDIO, K_VIDEO };
-static const struct { const char *exts, *label; u32 color; } kinds[] = {
-  {"", "File folder", 0xF2B33D}, {"", "File", 0x8A93A3}, {"exe com msi", "Application", 0x2F6FEB}, {"dll sys ocx drv", "Application extension", 0x7D8796},
-  {"txt md log ini cfg conf json xml csv inf nfo", "Text document", 0x5B6B82}, {"png jpg jpeg bmp gif ico webp svg tga", "Image", 0x1F9D63},
-  {"zip 7z gz tar xz rar cab bz2 zst", "Compressed archive", 0x8B5CF6}, {"htm html css js mjs", "Web page", 0xEE6A2C},
-  {"c h cpp hpp py sh s asm rs go java lua bat ps1", "Source code", 0x0C95D6}, {"ttf otf woff woff2 fon", "Font", 0xD946A8},
-  {"pdf", "PDF document", 0xE5484D}, {"mp3 wav ogg flac m4a mid", "Audio", 0xE0922F}, {"mp4 mkv avi webm mov", "Video", 0xC53D88},
-};
+static const struct { const char *label, *exts; u32 color; } kinds[] = {          /* lang: kinds of files */
+  {"File folder", "", 0xF2B33D}, {"File", "", 0x8A93A3}, {"Application", "exe com msi", 0x2F6FEB}, {"Application extension", "dll sys ocx drv", 0x7D8796},
+  {"Text document", "txt md log ini cfg conf json xml csv inf nfo", 0x5B6B82}, {"Image", "png jpg jpeg bmp gif ico webp svg tga", 0x1F9D63},
+  {"Compressed archive", "zip 7z gz tar xz rar cab bz2 zst", 0x8B5CF6}, {"Web page", "htm html css js mjs", 0xEE6A2C},
+  {"Source code", "c h cpp hpp py sh s asm rs go java lua bat ps1", 0x0C95D6}, {"Font", "ttf otf woff woff2 fon", 0xD946A8},
+  {"PDF document", "pdf", 0xE5484D}, {"Audio", "mp3 wav ogg flac m4a mid", 0xE0922F}, {"Video", "mp4 mkv avi webm mov", 0xC53D88},
+};                                                                                /* lang: end */
 struct entry { char name[260]; char ext[8]; int isdir, kind; u64 size, mtime; };
 #define MAXENT 8192
 static struct entry ents[MAXENT]; static int nents;
@@ -46,12 +46,11 @@ static int ord[MAXENT], vis[MAXENT], nvis, sel = -1;               /* ord: the e
 static char cwd[260] = "/";
 static char back_st[32][260], fwd_st[32][260]; static int nback, nfwd;
 static int sort_col, sort_desc, view_grid;
-static char q[64]; static int qlen, search_focus;
+static char q[128]; static int qlen, search_focus;
 static int edit; static char ebuf[264]; static int elen; enum { E_NONE, E_RENAME, E_PATH };
 static int scroll; static HANDLE hwnd; static int cw = 900, ch = 560;
 
-static int ci_cmp(const char *a, const char *b){ for(;; a++, b++){ int x = tolower((unsigned char)*a), y = tolower((unsigned char)*b); if(x != y) return x - y; if(!x) return 0; } }
-static int ci_has(const char *hay, const char *nd){ int n = (int)strlen(nd); if(!n) return 1; for(; *hay; hay++){ int i = 0; while(i < n && tolower((unsigned char)hay[i]) == tolower((unsigned char)nd[i])) i++; if(i == n) return 1; } return 0; }
+static int ci_has(const char *hay, const char *nd){ if(!*nd) return 1; while(*hay){ if(u8_starts(hay, nd)) return 1; u8_next(&hay); } return 0; }
 static int word_in(const char *list, const char *w){ int n = (int)strlen(w); if(!n) return 0; for(const char *s = list; *s;){ const char *e = s; while(*e && *e != ' ') e++; if(e - s == n && !strncmp(s, w, n)) return 1; s = *e ? e + 1 : e; } return 0; }
 static void classify(struct entry *e){
   e->ext[0] = 0; e->kind = e->isdir ? K_FOLDER : K_FILE; if(e->isdir) return;
@@ -60,30 +59,30 @@ static void classify(struct entry *e){
   for(int k = K_APP; k < (int)(sizeof kinds / sizeof *kinds); k++) if(word_in(kinds[k].exts, e->ext)){ e->kind = k; return; }
 }
 static void type_label(const struct entry *e, char *o, int n){
-  if(e->kind != K_FILE){ snprintf(o, n, "%s", kinds[e->kind].label); return; }
-  if(e->ext[0]){ char u[8]; int i = 0; for(; e->ext[i]; i++) u[i] = (char)toupper((unsigned char)e->ext[i]); u[i] = 0; snprintf(o, n, "%s file", u); } else snprintf(o, n, "File");
+  if(e->kind != K_FILE){ snprintf(o, n, "%s", T(kinds[e->kind].label)); return; }
+  if(e->ext[0]){ char u[8]; int i = 0; for(; e->ext[i]; i++) u[i] = (char)toupper((unsigned char)e->ext[i]); u[i] = 0; snprintf(o, n, T("%s file"), u); } else snprintf(o, n, "%s", T("File"));
 }
 static void fmt_size(u64 s, char *o, int n){
-  if(s < 1024) snprintf(o, n, "%u bytes", (unsigned)s);
-  else if(s < 1024 * 1024) snprintf(o, n, "%u KB", (unsigned)((s + 1023) / 1024));
-  else if(s < (u64)1 << 30) snprintf(o, n, "%u.%u MB", (unsigned)(s >> 20), (unsigned)((s & 0xFFFFF) * 10 >> 20));
-  else snprintf(o, n, "%u.%u GB", (unsigned)(s >> 30), (unsigned)((s & 0x3FFFFFFF) * 10 >> 30));
+  if(s < 1024) snprintf(o, n, T("%u bytes"), (unsigned)s);
+  else if(s < 1024 * 1024) snprintf(o, n, T("%u KB"), (unsigned)((s + 1023) / 1024));
+  else if(s < (u64)1 << 30) snprintf(o, n, T("%u.%u MB"), (unsigned)(s >> 20), (unsigned)((s & 0xFFFFF) * 10 >> 20));
+  else snprintf(o, n, T("%u.%u GB"),(unsigned)(s >> 30), (unsigned)((s & 0x3FFFFFFF) * 10 >> 30));
 }
 static void fmt_date(u64 ft, char *o, int n){
-  static const char *mon[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
   o[0] = 0; if(ft < 116444736000000000ull) return; long long s = (long long)(ft / 10000000ull) - 11644473600ll;
   long long days = s / 86400; int sec = (int)(s % 86400);
   long long z = days + 719468, era = z / 146097; unsigned doe = (unsigned)(z - era * 146097), yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
   int y = (int)(yoe + era * 400); unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153, d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9; y += m <= 2;
-  snprintf(o, n, "%u %s %d, %02d:%02d", d, mon[m - 1], y, sec / 3600, sec / 60 % 60);
+  SYSTEMTIME st; memset(&st, 0, sizeof st); st.y = y; st.mo = m; st.d = d; char day[48] = ""; API(kernel32, GetDateFormatA)(0x400, 0, &st, "d MMM yyyy", day, sizeof day);      /* (the month in the user's language) */
+  snprintf(o, n, "%s, %02d:%02d", day, sec / 3600, sec / 60 % 60);
 }
 static int ent_cmp(const struct entry *a, const struct entry *b){
   if(a->isdir != b->isdir) return b->isdir - a->isdir;
   int r = 0;
   if(sort_col == 1) r = a->mtime < b->mtime ? -1 : a->mtime > b->mtime;
-  else if(sort_col == 2){ char x[48], y[48]; type_label(a, x, 48); type_label(b, y, 48); r = ci_cmp(x, y); }
+  else if(sort_col == 2){ char x[48], y[48]; type_label(a, x, 48); type_label(b, y, 48); r = u8_cmp(x, y); }
   else if(sort_col == 3) r = a->size < b->size ? -1 : a->size > b->size;
-  if(!r) r = ci_cmp(a->name, b->name); else if(sort_desc) r = -r;
+  if(!r) r = u8_cmp(a->name, b->name); else if(sort_desc) r = -r;
   return sort_col == 0 && sort_desc ? -r : r;
 }
 static void sort_ents(void){                                      /* (a camera's folder has thousands) */
@@ -92,18 +91,18 @@ static void sort_ents(void){                                      /* (a camera's
 }
 static void refilter(void){ nvis = 0; for(int i = 0; i < nents; i++) if(ci_has(ents[ord[i]].name, q)) vis[nvis++] = ord[i]; if(sel >= nvis) sel = nvis - 1; }
 /* ---- USB drives: looked for once a second ---- */
-static struct drive { char letter, name[48]; DWORD id; } drives[8]; static int ndrives;
+static struct drive { char letter, name[80]; DWORD id; } drives[8]; static int ndrives;
 static int usb_path(const char *p){ return p[0] == '/' && p[1] && p[2] == ':' && (!p[3] || p[3] == '/'); }
 static int on_usb(void){ return usb_path(cwd); }
 static int drives_read(void){                                      /* 1: something changed */
   struct drive d[8]; int n = 0; DWORD m = API(kernel32, GetLogicalDrives)(); memset(d, 0, sizeof d);
   for(int l = 'D'; l <= 'Z' && n < 8; l++) if(m >> (l - 'A') & 1){
-    char root[4] = {(char)l, ':', '\\', 0}, label[40] = ""; if(!API(kernel32, GetVolumeInformationA)(root, label, sizeof label, &d[n].id, 0, 0, 0, 0)) continue;
-    d[n].letter = (char)l; snprintf(d[n].name, sizeof d[n].name, "%s (%c:)", label[0] ? label : "USB drive", l); n++; }
+    char root[4] = {(char)l, ':', '\\', 0}, label[60] = ""; if(!API(kernel32, GetVolumeInformationA)(root, label, sizeof label, &d[n].id, 0, 0, 0, 0)) continue;
+    d[n].letter = (char)l; snprintf(d[n].name, sizeof d[n].name, "%s (%c:)", label[0] ? label : T("USB drive"), l); n++; }
   int same = n == ndrives && !memcmp(d, drives, sizeof d); ndrives = n; memcpy(drives, d, sizeof d); return !same;
 }
-static const char *drive_name(int letter){ for(int i = 0; i < ndrives; i++) if(drives[i].letter == letter) return drives[i].name; return "USB drive"; }
-static const char *leaf_name(void){ return on_usb() && !cwd[3] ? drive_name(cwd[1]) : cwd[1] ? strrchr(cwd, '/') + 1 : "This PC"; }
+static const char *drive_name(int letter){ for(int i = 0; i < ndrives; i++) if(drives[i].letter == letter) return drives[i].name; return T("USB drive"); }
+static const char *leaf_name(void){ return on_usb() && !cwd[3] ? drive_name(cwd[1]) : cwd[1] ? strrchr(cwd, '/') + 1 : T("This PC"); }
 static void win_path(const char *p, char *o, int n){ if(usb_path(p)) snprintf(o, n, "%s%s", p + 1, p[3] ? "" : "\\"); else snprintf(o, n, "C:%s", p); for(char *s = o; *s; s++) if(*s == '/') *s = '\\'; }
 static void invalidate(void){ API(user32, InvalidateRect)(hwnd, 0, 0); }
 static void reload(const char *keep){
@@ -112,7 +111,7 @@ static void reload(const char *keep){
   if(h != (HANDLE)~0ull){ do { if(nents < MAXENT &&strcmp(fd.name, ".") && strcmp(fd.name, "..")){ struct entry *e = &ents[nents++]; snprintf(e->name, sizeof e->name, "%s", fd.name); e->isdir = (fd.attr & 0x10) != 0; e->size = ((u64)fd.sizeHigh << 32) | fd.sizeLow; e->mtime = ((u64)fd.wt[1] << 32) | fd.wt[0]; classify(e); } } while(API(kernel32, FindNextFileA)(h, &fd)); API(kernel32, FindClose)(h); }
   sort_ents(); refilter(); sel = -1;
   if(keep) for(int i = 0; i < nvis; i++) if(!strcmp(ents[vis[i]].name, keep)) sel = i;
-  char t[300]; snprintf(t, sizeof t, "%s - Files", leaf_name()); API(user32, SetWindowTextA)(hwnd, t);
+  char t[300]; snprintf(t, sizeof t, "%s - %s", leaf_name(), T("Files")); API(user32, SetWindowTextA)(hwnd, t);
 }
 static void full_path(const char *name, char *out, int max){ snprintf(out, max, "%s%s%s", cwd, cwd[1] ? "/" : "", name); }
 static void go(const char *p, int push_back){
@@ -172,48 +171,49 @@ static void copy_tree(const char *from, const char *to, int depth, int count){  
 static DWORD WINAPI copy_thread(void *arg){ (void)arg; copy_tree(job.from, job.to, 0, 1); copy_tree(job.from, job.to, 0, 0); job.on = 2; return 0; }
 static void paste(void){
   char from[400], dir[300], name[260], stem[260], ext[32] = ""; if(job.on || on_usb()) return;
-  if(!clip_item(from, sizeof from)){ API(user32, MessageBoxA)(hwnd, "There is nothing to paste. Select a file or folder and choose Copy first.", "Paste", 0x40); return; }
+  if(!clip_item(from, sizeof from)){ API(user32, MessageBoxA)(hwnd, T("There is nothing to paste. Select a file or folder and choose Copy first."), T("Paste"), 0x40); return; }
   win_path(cwd, dir, sizeof dir); int l = (int)strlen(dir); if(l && dir[l - 1] == '\\') dir[--l] = 0;
   int fl = (int)strlen(from); while(fl > 3 && from[fl - 1] == '\\') from[--fl] = 0; if(fl <= 3) return;
   int isdir = (API(kernel32, GetFileAttributesA)(from) & 0x10) != 0; int k = 0; while(k < fl && k <= l && tolower((unsigned char)from[k]) == tolower((unsigned char)dir[k])) k++;
-  if(isdir && k == fl && (!dir[k] || dir[k] == '\\')){ API(user32, MessageBoxA)(hwnd, "A folder can't be copied into itself.", "Paste", 0x30); return; }
+  if(isdir && k == fl && (!dir[k] || dir[k] == '\\')){ API(user32, MessageBoxA)(hwnd, T("A folder can't be copied into itself."), T("Paste"), 0x30); return; }
   snprintf(name, sizeof name, "%s", strrchr(from, '\\') + 1); snprintf(stem, sizeof stem, "%s", name); char *dot = strrchr(stem, '.'); if(!isdir && dot && dot != stem && strlen(dot) < sizeof ext){ strcpy(ext, dot); *dot = 0; }
   for(int i = 1; i < 1000; i++){ snprintf(job.to, sizeof job.to, "%s\\%s", dir, name); if(API(kernel32, GetFileAttributesA)(job.to) == 0xFFFFFFFF) break;
-    if(i == 1) snprintf(name, sizeof name, "%.200s - Copy%s", stem, ext); else snprintf(name, sizeof name, "%.200s - Copy (%d)%s", stem, i, ext); }
+    int sl = (int)strlen(stem); if(sl > 200) stem[u8_cut(stem, 200)] = 0;
+    if(i == 1) snprintf(name, sizeof name, "%s%s%s", stem, T(" - Copy"), ext); else snprintf(name, sizeof name, "%s%s (%d)%s", stem, T(" - Copy"), i, ext); }
   snprintf(job.from, sizeof job.from, "%s", from); job.files = job.done = job.failed = job.stop = 0; job.err = 0; job.now[0] = 0; job.on = 1; job_shown = -1;
   if(!API(kernel32, CreateThread)(0, 0x100000, copy_thread, 0, 0x10000, 0)) job.on = 0;
   invalidate();
 }
 static void job_end(void){                                           /* (the timer, once the thread is through) */
   char keep[260]; snprintf(keep, sizeof keep, "%s", strrchr(job.to, '\\') + 1); job.on = 0; reload(keep); invalidate(); if(!job.failed) return;
-  const char *why = job.err == 112 ? "There is not enough room on this computer's disk." : job.err == 8 ? "There is not enough memory for a file this big." : job.err == 1117 || job.err == 2 || job.err == 3 ? "The drive could not be read. Was it pulled out?" : "It could not be copied.";
-  char m[400]; if(job.files > 1) snprintf(m, sizeof m, "%s\n\n%d of %d files were copied.", why, job.done, job.files); else snprintf(m, sizeof m, "%s", why); API(user32, MessageBoxA)(hwnd, m, "Copy", 0x30);
+  /* lang: why */ const char *why = job.err == 112 ? "There is not enough room on this computer's disk." : job.err == 8 ? "There is not enough memory for a file this big." : job.err == 1117 || job.err == 2 || job.err == 3 ? "The drive could not be read. Was it pulled out?" : "It could not be copied."; /* lang: end */
+  char m[600]; int n = snprintf(m, sizeof m, "%s", T(why)); if(job.files > 1) snprintf(m + n, sizeof m - n, T("\n\n%d of %d files were copied."), job.done, job.files); API(user32, MessageBoxA)(hwnd, m, T("Copy"), 0x30);
 }
 static void start_rename(void){ struct entry *e = cur_ent(); if(!e || on_usb()) return; edit = E_RENAME; snprintf(ebuf, sizeof ebuf, "%s", e->name); elen = (int)strlen(ebuf); search_focus = 0; invalidate(); }
 static void new_folder(void){
-  char name[64] = "New folder", p[400]; if(on_usb()) return;
-  for(int k = 2; k < 100; k++){ full_path(name, p, sizeof p); if(API(kernel32, GetFileAttributesA)(p) == 0xFFFFFFFF) break; snprintf(name, sizeof name, "New folder (%d)", k); }
+  char name[80], p[400]; if(on_usb()) return; snprintf(name, sizeof name, "%s", T("New folder"));
+  for(int k = 2; k < 100; k++){ full_path(name, p, sizeof p); if(API(kernel32, GetFileAttributesA)(p) == 0xFFFFFFFF) break; snprintf(name, sizeof name, "%s (%d)", T("New folder"), k); }
   full_path(name, p, sizeof p); API(kernel32, CreateDirectoryA)(p, 0);
   qlen = 0; q[0] = 0; reload(name); start_rename();
 }
 static void delete_sel(void){
-  struct entry *e = cur_ent(); if(!e || on_usb()) return; char msg[340], p[600];
-  snprintf(msg, sizeof msg, "Delete %s \"%s\"?\n\nThis can't be undone.", e->isdir ? "the folder" : "", e->name);
-  if(API(user32, MessageBoxA)(hwnd, msg, "Delete", 0x34) != 6) return;
+  struct entry *e = cur_ent(); if(!e || on_usb()) return; char msg[500], p[600];
+  int mn = snprintf(msg, sizeof msg, T(e->isdir ? "Delete the folder \"%s\"?" : "Delete \"%s\"?"), e->name); snprintf(msg + mn, sizeof msg - mn, "\n\n%s", T("This cannot be undone."));
+  if(API(user32, MessageBoxA)(hwnd, msg, T("Delete"), 0x34) != 6) return;
   int was = sel; full_path(e->name, p, sizeof p); if(e->isdir) rm_tree(p, 0); else API(kernel32, DeleteFileA)(p);
   reload(0); sel = was < nvis ? was : nvis - 1; invalidate();
 }
 static void commit_edit(void){
   int k = edit; edit = E_NONE;
   if(k == E_RENAME){ struct entry *e = cur_ent(); if(e && elen && strcmp(ebuf, e->name)){ char a[600], b[600]; full_path(e->name, a, sizeof a); full_path(ebuf, b, sizeof b);
-      if(!API(kernel32, MoveFileA)(a, b)) API(user32, MessageBoxA)(hwnd, "Couldn't rename the item. The name may already be taken.", "Rename", 0x30); else { char keep[264]; snprintf(keep, sizeof keep, "%s", ebuf); reload(keep); } } }
+      if(!API(kernel32, MoveFileA)(a, b)) API(user32, MessageBoxA)(hwnd, T("Couldn't rename the item. The name may already be taken."), T("Rename"), 0x30); else { char keep[264]; snprintf(keep, sizeof keep, "%s", ebuf); reload(keep); } } }
   else if(k == E_PATH){
     char t[260]; int j = 0; const char *s = ebuf; if((s[0] == 'C' || s[0] == 'c') && s[1] == ':') s += 2;
     for(; *s && j < 258; s++) t[j++] = *s == '\\' ? '/' : *s; t[j] = 0; if(t[0] != '/'){ memmove(t + 1, t, strlen(t) + 1); t[0] = '/'; }
-    if(!ci_cmp(ebuf, "This PC")) strcpy(t, "/");
+    if(!u8_cmp(ebuf, "This PC") || !u8_cmp(ebuf, T("This PC"))) strcpy(t, "/");
     DWORD a = API(kernel32, GetFileAttributesA)(t);
     if(a != 0xFFFFFFFF && (a & 0x10)) go(t, 1); else if(a != 0xFFFFFFFF) API(shell32, ShellExecuteA)(hwnd, "open", t, 0, 0, 1);
-    else { char m[320]; snprintf(m, sizeof m, "Can't find \"%s\".", ebuf); API(user32, MessageBoxA)(hwnd, m, "Files", 0x30); }
+    else { char m[400]; snprintf(m, sizeof m, T("Can't find \"%s\"."), ebuf); API(user32, MessageBoxA)(hwnd, m, T("Files"), 0x30); }
   }
   invalidate();
 }
@@ -284,7 +284,7 @@ static void ic_down(float x, float y, float s){ disc(x + s / 2, y + s / 2, s * 0
 static void ic_win(float x, float y, float s){ rrg(x + s * 0.08f, y + s * 0.08f, s * 0.84f, s * 0.84f, s * 0.16f, 0x7C5CF0, 0x5B3FD6, 255); float g = s * 0.06f; for(int k = 0; k < 4; k++) rr(x + s * 0.26f + (k & 1) * (s * 0.24f + g), y + s * 0.26f + (k >> 1) * (s * 0.24f + g), s * 0.21f, s * 0.21f, 1, 0xFFFFFF); }
 
 /* ---------------------------------------------------------------- painting ---- */
-static const char *places[] = {"Desktop", "Documents", "Downloads", "Windows", "Local Disk (C:)"};
+static const char *places[] = /* lang: places */ {"Desktop", "Documents", "Downloads", "Windows", "Local Disk (C:)"};      /* lang: end */
 static const char *place_path[] = {"/Desktop", "/Documents", "/Downloads", "/Windows", "/"};
 #define NPLACES 5
 static void nav_button(int x, int id, int enabled, int glyph){
@@ -308,15 +308,15 @@ static void draw_topbar(void){
     rr(bx, by, bw, bh, 7, ishot(H_PATH, 0) ? 0xE9ECF0 : C_FIELD); addhit(bx, by, bw, bh, H_PATH, 0);
     if(on_usb() && !cwd[3]) ic_usb(bx + 8, by + 7, 20); else if(cwd[1]) ic_folder(bx + 8, by + 7, 20); else ic_pc(bx + 8, by + 7, 20);
     /* segments: "This PC", then each folder; drop leading ones that don't fit */
-    const char *segs[32]; int lens[32], n = 0; segs[n] = "This PC"; lens[n++] = 7;
+    const char *segs[32]; int lens[32], n = 0; segs[n] = T("This PC"); lens[n] = (int)strlen(segs[n]); n++;
     for(const char *s = cwd + 1; *s && n < 32;){ const char *e = strchr(s, '/'); int l = e ? (int)(e - s) : (int)strlen(s); segs[n] = s; lens[n++] = l; s += l; if(*s) s++; }
     if(on_usb()){ segs[1] = drive_name(cwd[1]); lens[1] = (int)strlen(segs[1]); }
     int avail = bw - 50, total = 0, first = n - 1;
     for(int i = n - 1; i >= 0; i--){ int w = tw(f_reg, segs[i], lens[i]) + 26; if(total + w > avail && i != n - 1) break; total += w; first = i; }
-    int x = bx + 36; char tmp[130];
+    int x = bx + 36; char tmp[260];
     if(first > 0){ txtc(x + 2, by + bh / 2, 0, f_reg, "...", C_MUTED); x += 22; }
     for(int i = first; i < n; i++){
-      int l = lens[i] > 128 ? 128 : lens[i]; memcpy(tmp, segs[i], l); tmp[l] = 0; int w = tw(f_reg, tmp, l), last = i == n - 1;
+      int l = lens[i] > 258 ? 258 : lens[i]; memcpy(tmp, segs[i], l); tmp[l] = 0; int w = tw(f_reg, tmp, l), last = i == n - 1;
       if(x + w + 12 > bx + bw) w = bx + bw - x - 12;
       if(ishot(H_CRUMB, i) && !last) rr(x - 1, by + 4, w + 12, bh - 8, 5, 0xDCE1E8);
       addhit(x - 1, by + 4, w + 12, bh - 8, H_CRUMB, i);
@@ -330,7 +330,7 @@ static void draw_topbar(void){
     if(search_focus) rbox(sx, by, sw_, bh, 7, C_BG, C_ACCENT, 1.6f); else rr(sx, by, sw_, bh, 7, ishot(H_SEARCH, 0) ? 0xE9ECF0 : C_FIELD);
     addhit(sx, by, sw_, bh, H_SEARCH, 0);
     ring(sx + 17, by + 15.5f, 5, 1.5f, C_MUTED); seg(sx + 20.6f, by + 19.2f, sx + 24, by + 22.6f, 1.6f, C_MUTED);
-    char ph[160]; snprintf(ph, sizeof ph, "Search %s", leaf_name());
+    char ph[300]; snprintf(ph, sizeof ph, T("Search %s"), leaf_name());
     setclip(sx + 30, by, sw_ - 58, bh);
     int w = txtc(sx + 34, by + bh / 2, sw_ - 64, f_reg, qlen ? q : ph, qlen ? C_TEXT : C_FAINT); noclip();
     if(search_focus){ int cxp = qlen ? sx + 35 + w : sx + 34; rect(cxp, by + 9, 1, bh - 18, C_TEXT); }
@@ -338,7 +338,7 @@ static void draw_topbar(void){
   }
 }
 static int cmd_button(int x, int id, const char *label, int enabled, int glyph){
-  int w = tw(f_reg, label, -1) + 44, y = TB + 6, h = 32; if(enabled && ishot(id, 0)) rr(x, y, w, h, 7, press_id == id ? 0xE2E6EC : C_HOT); addhit(x, y, w, h, id, 0);
+  label = T(label); int w = tw(f_reg, label, -1) + 44, y = TB + 6, h = 32; if(enabled && ishot(id, 0)) rr(x, y, w, h, 7, press_id == id ? 0xE2E6EC : C_HOT); addhit(x, y, w, h, id, 0);
   u32 c = enabled ? C_TEXT : C_FAINT, ac = enabled ? C_ACCENT : C_FAINT; float gx = x + 19, gy = y + h / 2.0f;
   if(glyph == 0){ ic_folder(gx - 9, gy - 10, 19); disc(gx + 6, gy + 5, 5, enabled ? 0x18A058 : C_FAINT, 255); seg(gx + 6, gy + 2.6f, gx + 6, gy + 7.4f, 1.3f, 0xFFFFFF); seg(gx + 3.6f, gy + 5, gx + 8.4f, gy + 5, 1.3f, 0xFFFFFF); }
   else if(glyph == 3){ rbox(gx - 7, gy - 8, 10, 12, 2, C_BG, ac, 1.5f); rbox(gx - 3, gy - 4, 10, 12, 2, C_BG, ac, 1.5f); }                /* copy: two sheets */
@@ -351,7 +351,7 @@ static void draw_cmdbar(void){
   rect(0, TB, cw, CB, C_BG); rect(0, TB + CB - 1, cw, 1, C_LINE);
   int x = 10, has = cur_ent() != 0, can = !on_usb();
   x += cmd_button(x, H_NEW, "New folder", can, 0) + 4; rect(x + 2, TB + 13, 1, 18, C_LINE); x += 9;
-  if(cw > 640){ char t[400]; x += cmd_button(x, H_COPY, "Copy", has, 3) + 2; x += cmd_button(x, H_PASTE, "Paste", can && !job.on && clip_item(t, sizeof t), 4) + 4; rect(x + 2, TB + 13, 1, 18, C_LINE); x += 9; }
+  if(cw > 740){ char t[400]; x += cmd_button(x, H_COPY, "Copy", has, 3) + 2; x += cmd_button(x, H_PASTE, "Paste", can && !job.on && clip_item(t, sizeof t), 4) + 4; rect(x + 2, TB + 13, 1, 18, C_LINE); x += 9; }
   x += cmd_button(x, H_RENAME, "Rename", has && can, 1) + 2; cmd_button(x, H_DELETE, "Delete", has && can, 2);
   /* view switch: a pill with two segments */
   int vx = cw - 86, vy = TB + 7; rr(vx, vy, 76, 30, 8, C_FIELD); addhit(vx, vy, 38, 30, H_VLIST, 0); addhit(vx + 38, vy, 38, 30, H_VGRID, 0);
@@ -363,14 +363,14 @@ static void draw_sidebar(void){
   int y0 = TB + CB; rect(0, y0, SW, ch - y0 - STH, C_SIDE); rect(SW - 1, y0, 1, ch - y0 - STH, C_LINE);
   int y = y0 + 14;
   for(int i = 0; i < NPLACES; i++){
-    if(i == 0){ txt(20, y, f_small, "Quick access", -1, C_MUTED); y += h_small + 8; }
-    if(i == 4){ y += 10; rect(16, y, SW - 32, 1, C_LINE); y += 12; txt(20, y, f_small, "This PC", -1, C_MUTED); y += h_small + 8; }
+    if(i == 0){ txt(20, y, f_small, T("Quick access"), -1, C_MUTED); y += h_small + 8; }
+    if(i == 4){ y += 10; rect(16, y, SW - 32, 1, C_LINE); y += 12; txt(20, y, f_small, T("This PC"), -1, C_MUTED); y += h_small + 8; }
     int act = !strcmp(cwd, place_path[i]), hot = ishot(H_PLACE, i);
     if(act) rr(10, y, SW - 20, 34, 7, hot ? C_SELHOT : C_SEL); else if(hot) rr(10, y, SW - 20, 34, 7, 0xE9ECF1);
     if(act) rr(10, y + 9, 3.5f, 16, 1.75f, C_ACCENT);
     float ix = 24, iy = y + 7;
     if(i == 0) ic_desktop(ix, iy, 20); else if(i == 1) ic_docs(ix, iy, 20); else if(i == 2) ic_down(ix, iy, 20); else if(i == 3) ic_win(ix, iy, 20); else ic_disk(ix, iy, 20);
-    txtc(54, y + 17, SW - 66, act ? f_semi : f_reg, places[i], C_TEXT);
+    txtc(54, y + 17, SW - 66, act ? f_semi : f_reg, T(places[i]), C_TEXT);
     addhit(10, y, SW - 20, 34, H_PLACE, i); y += 36;
   }
   for(int i = 0; i < ndrives && y + 34 < ch - STH; i++){
@@ -382,12 +382,12 @@ static void draw_sidebar(void){
 }
 static void draw_status(void){
   int y = ch - STH; rect(0, y, cw, STH, C_BG); rect(0, y, cw, 1, C_LINE);
-  char t[200]; int n = snprintf(t, sizeof t, "%d item%s", nvis, nvis == 1 ? "" : "s");
-  if(qlen) n += snprintf(t + n, sizeof t - n, " matching \"%s\"", q);
+  char t[600]; int n = snprintf(t, sizeof t, T(nvis == 1 ? "%d item" : "%d items"), nvis);
+  if(qlen) n += snprintf(t + n, sizeof t - n, T(" matching \"%s\""), q);
   struct entry *e = cur_ent();
-  if(e){ n += snprintf(t + n, sizeof t - n, "      1 item selected"); if(!e->isdir){ char s[32]; fmt_size(e->size, s, 32); snprintf(t + n, sizeof t - n, "   %s", s); } }
-  else if(on_usb()) snprintf(t + n, sizeof t - n, "      USB drive: you can open and copy what is on it, but not change it");
-  if(job.on) snprintf(t, sizeof t, "Copying %d of %d: %.120s      Esc stops", job.done + job.failed + 1 > job.files ? job.files : job.done + job.failed + 1, job.files, job.now);
+  if(e){ n += snprintf(t + n, sizeof t - n, "      %s", T("1 item selected")); if(!e->isdir){ char s[32]; fmt_size(e->size, s, 32); snprintf(t + n, sizeof t - n, "   %s", s); } }
+  else if(on_usb()) snprintf(t + n, sizeof t - n, "      %s", T("USB drive: you can open and copy what is on it, but not change it"));
+  if(job.on) snprintf(t, sizeof t, T("Copying %d of %d: %s      Esc stops"),job.done + job.failed + 1 > job.files ? job.files : job.done + job.failed + 1, job.files, job.now);
   txtc(16, y + STH / 2 + 1, cw - 32, f_small, t, C_MUTED);
 }
 static void draw_rename_field(int x, int cy, int w){
@@ -415,11 +415,11 @@ static void draw_list(void){
   noclip();
   /* header (drawn after the rows so scrolled rows slide under it) */
   rect(x0, y0, W, HDR, C_BG); rect(x0 + 12, y0 + HDR - 1, W - 24, 1, C_LINE);
-  struct { const char *l; int x, w, col; } cols[4] = {{"Name", x0 + 8, c_date - x0 - 8, 0}, {"Date modified", c_date - 8, 170, 1}, {"Type", c_type - 8, 160, 2}, {"Size", c_size - 8, cw - c_size, 3}};
+  struct { const char *l; int x, w, col; } cols[4] = /* lang: columns */ {{"Name", x0 + 8, c_date - x0 - 8, 0}, {"Date modified", c_date - 8, 170, 1}, {"Type", c_type - 8, 160, 2}, {"Size", c_size - 8, cw - c_size, 3}}; /* lang: end */
   for(int k = 0; k < 4; k++){
     if((k == 1 && !show_date) || (k == 2 && !show_type)) continue;
     int hx = cols[k].x, hw = cols[k].w; if(ishot(H_COL, k)) rr(hx, y0 + 4, hw - 4, HDR - 9, 5, C_HOT); addhit(hx, y0 + 4, hw - 4, HDR - 9, H_COL, k);
-    int lx = k == 0 ? x0 + 52 : hx + 8; int w = txtc(lx, y0 + HDR / 2 - 1, 0, sort_col == k ? f_semi : f_small, cols[k].l, sort_col == k ? C_TEXT : C_MUTED);
+    int lx = k == 0 ? x0 + 52 : hx + 8; int w = txtc(lx, y0 + HDR / 2 - 1, 0, sort_col == k ? f_semi : f_small, T(cols[k].l),sort_col == k ? C_TEXT : C_MUTED);
     if(sort_col == k){ float ax = lx + w + 9, ay = y0 + HDR / 2.0f - 1; if(sort_desc){ seg(ax - 3.5f, ay - 1.8f, ax, ay + 1.8f, 1.3f, C_MUTED); seg(ax, ay + 1.8f, ax + 3.5f, ay - 1.8f, 1.3f, C_MUTED); } else { seg(ax - 3.5f, ay + 1.8f, ax, ay - 1.8f, 1.3f, C_MUTED); seg(ax, ay - 1.8f, ax + 3.5f, ay + 1.8f, 1.3f, C_MUTED); } }
   }
 }
@@ -434,8 +434,8 @@ static void draw_grid(void){
     else {
       /* up to two lines, centred */
       const char *s = e->name; int n = (int)strlen(s), maxw = w - 12, cut = n;
-      if(tw(f_reg, s, n) > maxw){ cut = n; while(cut > 1 && tw(f_reg, s, cut) > maxw) cut--; int sp = cut; while(sp > 0 && s[sp] != ' ' && s[sp] != '.' && s[sp] != '-' && s[sp] != '_') sp--; if(sp > cut / 2) cut = sp; }
-      char l1[130]; int c1 = cut > 128 ? 128 : cut; memcpy(l1, s, c1); l1[c1] = 0;
+      if(tw(f_reg, s, n) > maxw){ cut = n; while(cut > 1 && tw(f_reg, s, cut) > maxw) cut = u8_back(s, cut); int sp = cut; while(sp > 0 && s[sp] != ' ' && s[sp] != '.' && s[sp] != '-' && s[sp] != '_') sp--; if(sp > cut / 2) cut = sp; }
+      char l1[260]; int c1 = cut > 258 ? 258 : cut; memcpy(l1, s, c1); l1[c1] = 0;
       if(cut >= n) txt_mid(x + w / 2, y + 88, maxw, f_reg, l1, C_TEXT);
       else { const char *r = s + cut; while(*r == ' ') r++; txt_mid(x + w / 2, y + 80, maxw, f_reg, l1, C_TEXT); txt_mid(x + w / 2, y + 80 + h_reg, maxw, f_reg, r, C_TEXT); }
     }
@@ -444,8 +444,8 @@ static void draw_grid(void){
 }
 static void draw_empty(void){
   int cx = SW + (cw - SW) / 2, cy = cy0() + (cy1() - cy0()) / 2 - 30;
-  if(qlen){ ring(cx, cy - 4, 18, 3, 0xC9CED6); seg(cx + 13, cy + 9, cx + 22, cy + 18, 3.5f, 0xC9CED6); char t[120]; snprintf(t, sizeof t, "No results for \"%s\"", q); txt_mid(cx, cy + 40, cw - SW - 40, f_semi, t, C_TEXT); txt_mid(cx, cy + 62, cw - SW - 40, f_small, "Try a different name.", C_MUTED); }
-  else { ic_folder(cx - 32, cy - 36, 64); txt_mid(cx, cy + 40, 400, f_semi, "This folder is empty", C_TEXT); txt_mid(cx, cy + 62, 400, f_small, on_usb() ? "" : "Right-click to create a new folder.", C_MUTED); }
+  if(qlen){ ring(cx, cy - 4, 18, 3, 0xC9CED6); seg(cx + 13, cy + 9, cx + 22, cy + 18, 3.5f, 0xC9CED6); char t[300]; snprintf(t, sizeof t, T("No results for \"%s\""), q); txt_mid(cx, cy + 40, cw - SW - 40, f_semi, t, C_TEXT); txt_mid(cx, cy + 62, cw - SW - 40, f_small, T("Try a different name."), C_MUTED); }
+  else { ic_folder(cx - 32, cy - 36, 64); txt_mid(cx, cy + 40, 400, f_semi, T("This folder is empty"), C_TEXT); txt_mid(cx, cy + 62, 400, f_small, on_usb() ? "" : T("Right-click to create a new folder."), C_MUTED); }
 }
 static void draw_scrollbar(void){
   int top = list_top(), vh = view_h(), chh = content_h(); if(chh <= vh) return;
@@ -458,7 +458,7 @@ static void draw_scrollbar(void){
 enum { M_OPEN = 1, M_RENAME, M_DELETE, M_NEW, M_REFRESH, M_LIST, M_GRID, M_PATH, M_UP, M_COPY, M_PASTE, M_DESK };
 static int menu_open, menu_x, menu_y, menu_n; static struct { const char *l; int cmd, on; } menu_it[10];
 #define MROW 32
-static void menu_add(const char *l, int cmd, int on){ if(menu_n < 10){ menu_it[menu_n].l = l; menu_it[menu_n].cmd = cmd; menu_it[menu_n].on = on; menu_n++; } }
+static void menu_add(const char *l, int cmd, int on){ if(menu_n < 10){ menu_it[menu_n].l = T(l); menu_it[menu_n].cmd = cmd; menu_it[menu_n].on = on; menu_n++; } }
 static int menu_h(void){ int h = 8; for(int i = 0; i < menu_n; i++) h += menu_it[i].cmd ? MROW : 9; return h; }
 static void open_menu(int mx, int my){
   menu_n = 0; struct entry *e = cur_ent(); int can = !on_usb(); char t[400];
@@ -532,8 +532,8 @@ static void click(int id, int arg, int mx, int my){
   (void)mx; invalidate();
 }
 static void type_char(char *buf, int *len, int max, int c){
-  if(c == 8){ if(*len) buf[--*len] = 0; }
-  else if(c >= 32 && c < 127 && *len < max - 1){ buf[(*len)++] = (char)c; buf[*len] = 0; }
+  if(c == 8){ *len = u8_back(buf, *len); buf[*len] = 0; }
+  else if(u8_types(c) && *len < max - 3){ *len += u8_put(buf + *len, c); buf[*len] = 0; }
 }
 static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
   int mx = (short)(lp & 0xFFFF), my = (short)((lp >> 16) & 0xFFFF);
@@ -565,7 +565,7 @@ static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
     case WM_CHAR: {
       int c = (int)wp; if(c == 27 && job.on){ job.stop = 1; return 0; } if(API(user32, GetKeyState)(0x11) & 0x8000) return 0;
       if(menu_open){ if(c == 27){ menu_open = 0; invalidate(); } return 0; }
-      if(edit){ if(c == 13) commit_edit(); else if(c == 27){ edit = E_NONE; invalidate(); } else { if(edit == E_RENAME && c >= 32 && strchr("/\\:*?\"<>|", c)) return 0; type_char(ebuf, &elen, edit == E_RENAME ? 120 : 200, c); invalidate(); } return 0; }
+      if(edit){ if(c == 13) commit_edit(); else if(c == 27){ edit = E_NONE; invalidate(); } else { if(edit == E_RENAME && c >= 32 && c < 127 && strchr("/\\:*?\"<>|", c)) return 0; type_char(ebuf, &elen, edit == E_RENAME ? 240 : 260, c); invalidate(); } return 0; }
       if(search_focus){
         if(c == 27){ if(qlen){ qlen = 0; q[0] = 0; } else search_focus = 0; }
         else if(c == 13){ search_focus = 0; if(nvis) sel = 0; }
@@ -573,8 +573,8 @@ static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
         refilter(); scroll = 0; if(qlen && nvis && sel < 0) sel = 0; invalidate(); return 0;
       }
       if(c == 13) open_sel(); else if(c == 8) go_up(); else if(c == 27){ sel = -1; invalidate(); }
-      else if(c > 32 && c < 127){       /* type to jump to an item */
-        int start = sel + 1; for(int k = 0; k < nvis; k++){ int i = (start + k) % nvis; if(tolower((unsigned char)ents[vis[i]].name[0]) == tolower(c)){ set_sel(i); break; } } }
+      else if(c > 32 && u8_types(c)){       /* type to jump to an item */
+        int start = sel + 1; for(int k = 0; k < nvis; k++){ int i = (start + k) % nvis; const char *nm = ents[vis[i]].name; if(u8_lower(u8_next(&nm)) == u8_lower(c)){ set_sel(i); break; } } }
       return 0;
     }
     case 0x104: if(wp == 0x25) go_back(); else if(wp == 0x27) go_fwd(); else if(wp == 0x26) go_up(); else break; return 0;   /* Alt+arrows */
@@ -604,7 +604,7 @@ int main(int argc, char **argv){
     if((cwd[1] == 'C' || cwd[1] == 'c') && cwd[2] == ':'){ memmove(cwd, cwd + 3, strlen(cwd + 3) + 1); if(!cwd[0]) strcpy(cwd, "/"); } }
   drives_read();
   if(!(API(kernel32, GetFileAttributesA)(cwd) & 0x10) || API(kernel32, GetFileAttributesA)(cwd) == 0xFFFFFFFF) strcpy(cwd, "/");
-  hwnd = API(user32, CreateWindowExA)(0, "WFILES", "Files", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 940, 580, 0, 0, hi, 0);
+  hwnd = API(user32, CreateWindowExA)(0, "WFILES", T("Files"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 940, 580, 0, 0, hi, 0);
   reload(0); invalidate(); API(user32, SetTimer)(hwnd, 1, 700, 0);
   MSG m; while(API(user32, GetMessageA)(&m, 0, 0, 0)){ API(user32, TranslateMessage)(&m); API(user32, DispatchMessageA)(&m); }
   return 0;

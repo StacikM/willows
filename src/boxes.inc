@@ -27,14 +27,14 @@ static void box_run(u64 h, struct box *b){                          /* until box
 
 /* ---- MessageBox ---- */
 struct msgbox { struct dlgst d; const char *text; int icon, tw, nbtn; u8 id[3]; };
-static const char *const mb_label[12] = {0, "OK", "Cancel", "Abort", "Retry", "Ignore", "Yes", "No", 0, 0, "Try again", "Continue"};   /* by IDOK, IDCANCEL, ... */
+static const char *const mb_label[12] = /* lang: buttons */ {0, "OK", "Cancel", "Abort", "Retry", "Ignore", "Yes", "No", 0, 0, "Try again", "Continue"};   /* lang: end */ /* by IDOK, IDCANCEL, ... */
 static const u8 mb_btns[7][3] = {{1}, {1, 2}, {3, 4, 5}, {6, 7, 2}, {6, 7}, {4, 2}, {2, 10, 11}};                                 /* by MB_OK, MB_OKCANCEL, ... */
 /* breaks text into lines of at most w pixels; draws them if draw is set. Returns how many, and the widest in *widest */
 static int mb_wrap(const struct font *f, const char *p, int w, int maxl, int draw, int x, int y, int *widest){
   int nl = 0, lh = ui_lineh(f);
   while(*p && nl < maxl){
     int n = 0, sp = 0;
-    while(p[n] && p[n] != '\n'){ if(p[n] == ' ') sp = n; if(n && ui_width(f, p, n + 1) > w){ if(sp) n = sp; break; } n++; }
+    while(p[n] && p[n] != '\n'){ if(p[n] == ' ') sp = n; int nx = u8fwd(p, n); if(n && ui_width(f, p, nx) > w){ if(sp) n = sp; break; } n = nx; }
     int len = n; while(len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\r')) len--;
     int lw = ui_width(f, p, len); if(widest && lw > *widest) *widest = lw;
     if(draw) ui_text(f, x, y + nl * lh, p, len, TXT_DARK);
@@ -72,14 +72,14 @@ int wm_messagebox(u64 owner, const char *text, const char *caption, u32 type){
   while(b->nbtn < 3 && mb_btns[k][b->nbtn]){ b->id[b->nbtn] = mb_btns[k][b->nbtn]; b->nbtn++; }
   u32 ic = (type >> 4) & 0xF; b->icon = ic <= 4 ? (int)ic : 0; b->text = text;
   int wmax = (int)gfx_w - 160; if(wmax > 480) wmax = 480;
-  int nl = mb_wrap(f, text, wmax, mb_maxlines(f), 0, 0, 0, &b->tw), left = b->icon ? 72 : 24, bw = 92, need = b->nbtn * (bw + 10) - 10 + 40;
+  int nl = mb_wrap(f, text, wmax, mb_maxlines(f), 0, 0, 0, &b->tw), left = b->icon ? 72 : 24, bw = ui_lang ? 112 : 92, need = b->nbtn * (bw + 10) - 10 + 40;
   int cw = left + b->tw + 28, th = nl * ui_lineh(f); if(b->icon && th < 32) th = 32; if(cw < need) cw = need; if(cw < 260) cw = 260;
   int tw = ui_width(ui(FS_REGULAR, 13), caption, (int)strlen(caption)) + 110; if(tw > wmax) tw = wmax; if(cw < tw) cw = tw;      /* the title should fit too */
   b->tw = wmax; int ch = 22 + th + 24 + 32 + 18;
   u64 h = box_new(owner, caption, cw, ch, B_MSGBOX, b); if(!h){ heap_free(b); return 0; }
   u32 def = (type >> 8) & 0xF; if(def >= (u32)b->nbtn) def = 0; b->d.defid = b->id[def]; u64 fh = 0;
   for(int i = 0; i < b->nbtn; i++){
-    u64 c = make_ctrl(h, CT_PUSH, mb_label[b->id[i]], WS_VISIBLE | WS_TABSTOP | (i == (int)def ? 1 : 0), cw - 20 - (b->nbtn - i) * (bw + 10) + 10, ch - 50, bw, 32, b->id[i]);
+    u64 c = make_ctrl(h, CT_PUSH, tr(mb_label[b->id[i]]), WS_VISIBLE | WS_TABSTOP | (i == (int)def ? 1 : 0), cw - 20 - (b->nbtn - i) * (bw + 10) + 10, ch - 50, bw, 32, b->id[i]);
     if(i == (int)def) fh = c;
   }
   set_focus(fh ? fh : h);
@@ -97,12 +97,12 @@ int wm_messagebox(u64 owner, const char *text, const char *caption, u32 type){
 #define FD_LIST 56                                                /* y of the first row */
 struct filedlg { struct dlgst d; int fresh, saving, folder, nlen,   /* fresh: the suggested name is selected, typing replaces it; folder: a folder is asked for, not a file */
  sel, scroll, ne, up, gen, lastsel; u32 lastclick; char dir[FS_PATH], name[256]; struct ramfile *ents[2000]; };
-static const char *const fd_place[4] = {"Desktop", "Documents", "Downloads", ""};
+static const char *const fd_place[4] = /* lang: places */ {"Desktop", "Documents", "Downloads", ""};      /* lang: end */
 /* what stands in the sidebar's row i: the folder (canonical), and its label; 0: no such row. USB drives can only be read: none when saving */
 static int fd_side(struct filedlg *d, int i, char *dir, char *label, int max){
-  if(i < 4){ cpy(dir, fd_place[i], FS_PATH); ksnprintf(label, (u64)max, "%s", i == 3 ? "This PC (C:)" : fd_place[i]); return 1; }
+  if(i < 4){ cpy(dir, fd_place[i], FS_PATH); ksnprintf(label, (u64)max, "%s", tr(i == 3 ? "This PC (C:)" : fd_place[i])); return 1; }
   if(!d->saving) for(int l = 'D', k = 4; l <= 'Z'; l++){ const struct vol_drive *v = vol_drive(l); if(!v || k++ != i) continue;
-    dir[0] = (char)l; dir[1] = ':'; dir[2] = 0; ksnprintf(label, (u64)max, "%s (%c:)", v->label[0] ? v->label : "USB drive", l); return 2; }
+    dir[0] = (char)l; dir[1] = ':'; dir[2] = 0; ksnprintf(label, (u64)max, "%s (%c:)", v->label[0] ? v->label : tr("USB drive"), l); return 2; }
   return 0;
 }
 static int fd_cmp(struct ramfile *a, struct ramfile *b){ if(a->isdir != b->isdir) return b->isdir - a->isdir; return stricmp(fs_leaf(a), fs_leaf(b)); }
@@ -164,16 +164,16 @@ static void fd_draw(struct wnd *w, int x, int y){
     if(f && !f->isdir){ char sz[24]; int k = fd_size(sz, f->size); ui_text(sf, x + FD_W - 130, ry + (FD_RH - ui_lineh(sf)) / 2, sz, k, TXT_MUTED); }
   }
   if(rows > FD_ROWS) draw_scroll_thumb(x + FD_W - 28, y + FD_LIST, FD_ROWS * FD_RH, rows, FD_ROWS, d->scroll);
-  if(!rows){ const char *e = d->folder ? "There are no folders in here." : "This folder is empty."; ui_text(nf, x + 36, y + FD_LIST + 8, e, (int)strlen(e), 0x9CA3AF); }
+  if(!rows){ const char *e = tr(d->folder ? "There are no folders in here." : "This folder is empty."); ui_text(nf, x + 36, y + FD_LIST + 8, e, (int)strlen(e), 0x9CA3AF); }
   char full[FS_PATH + 3]; const char *nm = d->name; int nn = d->nlen; if(d->folder){ nn = fd_path(d, full, sizeof full); nm = full; }
-  while(nn > 1 && ui_width(nf, nm, nn) > FD_W - 142){ nm++; nn--; }                                  /* a long name: its end */
-  ui_text(tf, x + 16, y + FD_H - 88, d->folder ? "Folder:" : "File name:", d->folder ? 7 : 10, TXT_DARK);
+  while(nn > 1 && ui_width(nf, nm, nn) > FD_W - 142){ int k2 = u8fwd(nm, 0); nm += k2; nn -= k2; }    /* a long name: its end */
+  const char *fl = tr(d->folder ? "Folder:" : "File name:"); ui_text(tf, x + 16, y + FD_H - 88, fl, (int)strlen(fl), TXT_DARK);
   if(!d->folder){ gfx_round_rect(x + 100, y + FD_H - 96 + 2, FD_W - 120, 30, 6, 0x9CA3AF); gfx_round_rect(x + 101, y + FD_H - 95 + 2, FD_W - 122, 28, 5, 0xFFFFFF); }
   if(d->fresh) gfx_rect(x + 109, y + FD_H - 88, ui_width(nf, nm, nn) + 2, 19, 0xBFD7FF);
   ui_text(nf, x + 110, y + FD_H - 88, nm, nn, TXT_DARK); if(!d->folder) gfx_rect(x + 110 + ui_width(nf, nm, nn), y + FD_H - 88, 1, 18, ACCENT);
-  int by = y + FD_H - 48; const char *go = d->saving ? "Save" : d->folder ? "Choose" : "Open"; int gn = (int)strlen(go);
+  int by = y + FD_H - 48; const char *go = tr(d->saving ? "Save" : d->folder ? "Choose" : "Open"), *no = tr("Cancel"); int gn = (int)strlen(go), cn = (int)strlen(no);
   gfx_round_rect(x + FD_W - 232, by, 100, 34, 7, ACCENT); ui_text(bf, x + FD_W - 182 - ui_width(bf, go, gn) / 2, by + 8, go, gn, 0xFFFFFF);
-  gfx_round_rect(x + FD_W - 120, by, 100, 34, 7, 0xD1D5DB); ui_text(bf, x + FD_W - 70 - ui_width(bf, "Cancel", 6) / 2, by + 8, "Cancel", 6, TXT_DARK);
+  gfx_round_rect(x + FD_W - 120, by, 100, 34, 7, 0xD1D5DB); ui_text(bf, x + FD_W - 70 - ui_width(bf, no, cn) / 2, by + 8, no, cn, TXT_DARK);
 }
 static i64 fd_proc(u64 h, u32 m, u64 wp, i64 lp){
   struct wnd *w = get(h); if(!w) return 0; struct filedlg *d = (struct filedlg *)w->ext; fd_read(d); int rows = fd_nrows(d);
@@ -189,9 +189,9 @@ static i64 fd_proc(u64 h, u32 m, u64 wp, i64 lp){
       return 0;
     case WM_CHAR:
       if(d->folder) return 0;
-      if(d->fresh && (wp == 8 || (wp >= 32 && wp < 127))){ d->fresh = 0; d->nlen = 0; d->name[0] = 0; dirty = 1; }
-      if(wp == 8){ if(d->nlen) d->name[--d->nlen] = 0; dirty = 1; }
-      else if(wp >= 32 && wp < 127 && d->nlen < (int)sizeof d->name - 2){ d->name[d->nlen++] = (char)wp; d->name[d->nlen] = 0; d->sel = -1; dirty = 1; }
+      if(d->fresh && (wp == 8 || (wp >= 32 && wp != 127))){ d->fresh = 0; d->nlen = 0; d->name[0] = 0; dirty = 1; }
+      if(wp == 8){ d->nlen = u8back(d->name, d->nlen); d->name[d->nlen] = 0; dirty = 1; }
+      else if(wp >= 32 && wp != 127 && d->nlen < (int)sizeof d->name - 5){ d->nlen += u8put(d->name + d->nlen, (u32)wp); d->name[d->nlen] = 0; d->sel = -1; dirty = 1; }
       return 0;
     case WM_LBUTTONUP: {
       int x = (short)(lp & 0xFFFF), y = (short)((lp >> 16) & 0xFFFF), by = FD_H - 48; dirty = 1;
@@ -215,7 +215,7 @@ static i32 file_dialog(u8 *ofn, int saving){
   if(idir && idir[0] && fs_isdir(idir)) fs_canon(idir, d->dir, sizeof d->dir); else fs_canon(".", d->dir, sizeof d->dir);    /* lpstrInitialDir (e.g. Downloads for a download), else the current folder */
   if(!d->dir[0] && !(idir && idir[0])) cpy(d->dir, "Documents", 128);
   if(out && out[0]){ const char *b = out; for(const char *q = out; *q; q++) if(*q == '\\' || *q == '/') b = q + 1; cpy(d->name, b, sizeof d->name); d->nlen = (int)strlen(d->name); d->fresh = d->nlen > 0; }
-  u64 h = box_new(*(u64 *)(ofn + 8), title ? title : saving ? "Save As" : d->folder ? "Choose a folder" : "Open", FD_SB + FD_W, FD_H, B_FILEDLG, d); if(!h){ heap_free(d); return 0; }
+  u64 h = box_new(*(u64 *)(ofn + 8), title ? title : tr(saving ? "Save As" : d->folder ? "Choose a folder" : "Open"), FD_SB + FD_W, FD_H, B_FILEDLG, d); if(!h){ heap_free(d); return 0; }
   set_focus(h); box_run(h, (struct box *)d);
   int ok = d->d.done && d->d.result == 1;
   if(ok){ char full[FS_PATH + 270]; int n = fd_path(d, full, sizeof full); if(out && maxn > (u32)n) memcpy(out, full, (u64)n + 1); else ok = 0; }
@@ -234,7 +234,7 @@ static int box_key(u64 h, const u8 *msg){
   if(*(const u32 *)(msg + 8) == WM_KEYDOWN){
     struct msgbox *b = (struct msgbox *)w->ext; u64 vk = *(const u64 *)(msg + 16);
     if(vk >= 0x25 && vk <= 0x28){ struct wnd *n = dlg_next_tab(h, t->kind == K_CTRL ? t : 0, vk <= 0x26 ? -1 : 1); if(n) set_focus(hof(n)); return 1; }
-    for(int i = 0; i < b->nbtn; i++) if(vk == (u64)(u8)mb_label[b->id[i]][0]){ post(h, WM_COMMAND, b->id[i], 0); return 1; }
+    for(int i = 0; i < b->nbtn; i++){ const char *lb = tr(mb_label[b->id[i]]); if(vk != (u64)key_of_letter(u8next(&lb))) continue; post(h, WM_COMMAND, b->id[i], 0); return 1; }
   }
   return dlg_is_msg(h, msg);
 }

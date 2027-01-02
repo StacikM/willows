@@ -31,7 +31,14 @@ struct Value {
   bool used, saved;
 };
 
-void w2a(const u16 *w, char *a, int n){ int i = 0; for(; w && w[i] && i < n - 1; i++) a[i] = w[i] < 0x80 ? (char)w[i] : '?'; a[i] = 0; }
+void w2a(const u16 *w, char *a, int n){ u16to8(w, a, n); }
+/* text values are kept as UTF-16; for the ...A functions as UTF-8, with every 0 in them (a list of texts has several). out null: only the length */
+DWORD text_a(const u8 *data, DWORD len, u8 *out){
+  const u16 *w = reinterpret_cast<const u16 *>(data); DWORD n = len / 2, k = 0;
+  for(DWORD i = 0; i < n; i++){ u32 c = w[i]; if(c >= 0xD800 && c < 0xDC00 && i + 1 < n && w[i + 1] >= 0xDC00 && w[i + 1] < 0xE000) c = 0x10000 + ((c - 0xD800) << 10) + (w[++i] - 0xDC00);
+    char t[4]; int l = u8put(t, c); if(out) memcpy(out + k, t, (u64)l); k += (DWORD)l; }
+  return k;
+}
 bool is_str(u32 t){ return t == REG_SZ || t == REG_EXPAND_SZ || t == REG_MULTI_SZ; }
 void copy_name(char *dst, const char *src){ unsigned n = 0; for(; src[n] && n < NAMEMAX - 1; n++) dst[n] = src[n]; dst[n] = 0; }
 
@@ -127,7 +134,7 @@ public:
   /* ---- seed data ---- */
   void set_s(const char *path, const char *name, const char *val){
     int k = walk(2, path, true); if(k < 0) return;
-    u16 w[160]; int n = 0; for(; val[n] && n < 158; n++) w[n] = (u8)val[n]; w[n] = 0;
+    u16 w[160]; int n = u8to16(val, w, 160);
     val_set(k, name, REG_SZ, w, (u32)(n + 1) * 2);
   }
   void set_d(const char *path, const char *name, u32 v){ int k = walk(2, path, true); if(k >= 0) val_set(k, name, REG_DWORD, &v, 4); }
@@ -273,7 +280,7 @@ void Hive::seed(){
   set_s("SOFTWARE\\Microsoft\\Cryptography", "MachineGuid", "7b1f6c2e-5d0a-4d3f-9a11-0a2b3c4d5e6f");
   set_s("SYSTEM\\CurrentControlSet\\Control\\ComputerName\\ComputerName", "ComputerName", "WILLOWS");
   set_s("SYSTEM\\CurrentControlSet\\Control\\ComputerName\\ActiveComputerName", "ComputerName", "WILLOWS");
-  set_d("SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage", "ACP", 0); set_s("SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage", "ACP", "1252"); set_s("SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage", "OEMCP", "437");
+  set_d("SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage", "ACP", 0); set_s("SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage", "ACP", "65001"); set_s("SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage", "OEMCP", "65001");
   set_s("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "PROCESSOR_ARCHITECTURE", "AMD64");
   char brand[64]; cpu_brand(brand);
   const char *cp = "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0";
@@ -297,11 +304,11 @@ long r_query(HANDLE hkey, const char *name, bool wide, DWORD *type, u8 *buf, DWO
   H.ensure(); int k = H.key_of(hkey); if(k < 0) return ERR_INVALID_HANDLE;
   Value *v = H.val_find(k, name ? name : ""); if(!v) return ERR_FILE_NOT_FOUND;
   if(type) *type = v->type;
-  DWORD need = (is_str(v->type) && !wide) ? v->len / 2 : v->len;
+  DWORD need = (is_str(v->type) && !wide) ? text_a(v->data, v->len, nullptr) : v->len;
   if(!len) return 0;
   if(!buf){ *len = need; return 0; }
   if(*len < need){ *len = need; return ERR_MORE_DATA; }
-  if(is_str(v->type) && !wide){ const u16 *w = reinterpret_cast<const u16 *>(v->data); for(DWORD i = 0; i < need; i++) buf[i] = w[i] < 0x80 ? (u8)w[i] : '?'; }
+  if(is_str(v->type) && !wide) text_a(v->data, v->len, buf);
   else if(need) memcpy(buf, v->data, need);
   *len = need; return 0;
 }
@@ -309,14 +316,16 @@ long r_set(HANDLE hkey, const char *name, bool wide, DWORD type, const u8 *data,
   H.ensure(); int k = H.key_of(hkey); if(k < 0) return ERR_INVALID_HANDLE;
   if(is_str(type) && !wide){
     u16 *w = static_cast<u16 *>(heap_alloc((len + 1) * 2)); if(!w) return ERR_OUTOFMEMORY;
-    for(DWORD i = 0; i < len; i++) w[i] = data[i];
-    long r = H.val_set(k, name ? name : "", type, w, len * 2); heap_free(w); return r;
+    char *s = static_cast<char *>(heap_alloc((u64)len + 1)); if(!s){ heap_free(w); return ERR_OUTOFMEMORY; }
+    memcpy(s, data, len); s[len] = 0; DWORD n = 0;                       /* (a copy with an end, which the data need not have) */
+    for(const char *p = s; p < s + len; ){ u32 c = u8next(&p); if(c >= 0x10000){ c -= 0x10000; w[n++] = (u16)(0xD800 | c >> 10); w[n++] = (u16)(0xDC00 | (c & 0x3FF)); } else w[n++] = (u16)c; }
+    long r = H.val_set(k, name ? name : "", type, w, n * 2); heap_free(s); heap_free(w); return r;
   }
   return H.val_set(k, name ? name : "", type, data, len);
 }
 void put_name(void *dst, bool wide, const char *src, DWORD *nlen){
-  int n = (int)strlen(src);
-  if(wide){ u16 *w = static_cast<u16 *>(dst); for(int i = 0; i <= n; i++) w[i] = (u8)src[i]; }
+  int n = wide ? u8len16(src) : (int)strlen(src);
+  if(wide) u8to16(src, static_cast<u16 *>(dst), n + 1);
   else memcpy(dst, src, (u64)n + 1);
   *nlen = (DWORD)n;
 }
@@ -324,7 +333,7 @@ long r_enum_key(HANDLE hkey, DWORD idx, bool wide, void *name, DWORD *nlen){
   H.ensure(); int k = H.key_of(hkey); if(k < 0) return ERR_INVALID_HANDLE;
   int c = H.key(k).child; while(c >= 0 && idx--) c = H.key(c).sibling;
   if(c < 0) return ERR_NO_MORE_ITEMS;
-  DWORD n = (DWORD)strlen(H.key(c).name);
+  DWORD n = wide ? (DWORD)u8len16(H.key(c).name) : (DWORD)strlen(H.key(c).name);
   if(!nlen || !name || *nlen <= n){ if(nlen) *nlen = n + 1; return ERR_MORE_DATA; }
   put_name(name, wide, H.key(c).name, nlen); return 0;
 }
@@ -333,14 +342,14 @@ long r_enum_val(HANDLE hkey, DWORD idx, bool wide, void *name, DWORD *nlen, DWOR
   int vi = H.key(k).vfirst; while(vi >= 0 && idx--) vi = H.value(vi).next;
   if(vi < 0) return ERR_NO_MORE_ITEMS;
   Value &v = H.value(vi);
-  DWORD n = (DWORD)strlen(v.name);
+  DWORD n = wide ? (DWORD)u8len16(v.name) : (DWORD)strlen(v.name);
   if(!nlen || !name || *nlen <= n){ if(nlen) *nlen = n + 1; return ERR_MORE_DATA; }
   if(type) *type = v.type;
   if(dlen){
-    DWORD need = (is_str(v.type) && !wide) ? v.len / 2 : v.len;
+    DWORD need = (is_str(v.type) && !wide) ? text_a(v.data, v.len, nullptr) : v.len;
     if(data){
       if(*dlen < need){ *dlen = need; return ERR_MORE_DATA; }
-      if(is_str(v.type) && !wide){ const u16 *w = reinterpret_cast<const u16 *>(v.data); for(DWORD i = 0; i < need; i++) data[i] = w[i] < 0x80 ? (u8)w[i] : '?'; }
+      if(is_str(v.type) && !wide) text_a(v.data, v.len, data);
       else if(need) memcpy(data, v.data, need);
     }
     *dlen = need;
@@ -435,10 +444,8 @@ L r_RegQueryValueA(HANDLE k, const char *sub, char *d, i32 *l){
 /* ---- the native (ntdll) registry API: NtOpenKey, NtQueryValueKey, ... Programs such as fastfetch use it instead of advapi32 ---- */
 constexpr u32 ST_OK = 0, ST_OVERFLOW = 0x80000005, ST_NO_MORE = 0x8000001A, ST_INVALID_HANDLE = 0xC0000008, ST_NOT_FOUND = 0xC0000034,
               ST_PATH_NOT_FOUND = 0xC000003A, ST_INVALID_CLASS = 0xC0000003, ST_NO_MEMORY = 0xC0000017;
-void us2a(const u8 *us, char *out, int n){                              /* UNICODE_STRING -> ASCII */
-  int i = 0;
-  if(us){ u16 len = *reinterpret_cast<const u16 *>(us); const u16 *b = *reinterpret_cast<const u16 *const *>(us + 8); for(; i < len / 2 && i < n - 1; i++) out[i] = b[i] < 0x80 ? (char)b[i] : '?'; }
-  out[i] = 0;
+void us2a(const u8 *us, char *out, int n){                              /* UNICODE_STRING -> UTF-8 */
+  u16nto8(us ? *reinterpret_cast<const u16 *const *>(us + 8) : nullptr, us ? *reinterpret_cast<const u16 *>(us) / 2 : 0, out, n);
 }
 bool starts_ci(const char *s, const char *p){ while(*p){ if((*s | 32) != (*p | 32)) return false; s++; p++; } return true; }
 void copy_rest(const char *p, char *rest, int rmax){ while(*p == '\\') p++; int n = 0; for(; p[n] && n < rmax - 1; n++) rest[n] = p[n]; rest[n] = 0; }
@@ -466,7 +473,7 @@ NT nt_NtCreateKey(u64 *out, DWORD, const u8 *oa, DWORD, void *, DWORD opt, DWORD
 }
 NT nt_RtlOpenCurrentUser(DWORD, u64 *out){ H.ensure(); *out = 0x80000001ull; return 0; }
 u32 build_value(const Value &v, int cls, u8 *buf, u32 len, u32 *res){
-  u32 nl = (u32)strlen(v.name), nb = nl * 2, need, off = 0;
+  u16 wname[NAMEMAX]; u32 nb = (u32)u8to16(v.name, wname, NAMEMAX) * 2, need, off = 0;
   if(cls == 0) need = 12 + nb;
   else if(cls == 1){ off = (20 + nb + 7) & ~7u; need = off + v.len; }
   else if(cls == 2) need = 12 + v.len;
@@ -474,7 +481,7 @@ u32 build_value(const Value &v, int cls, u8 *buf, u32 len, u32 *res){
   if(res) *res = need;
   if(!buf || len < need) return ST_OVERFLOW;
   auto u32at = [buf](u32 o) -> u32 & { return *reinterpret_cast<u32 *>(buf + o); };
-  auto name_at = [&](u32 o){ u16 *w = reinterpret_cast<u16 *>(buf + o); for(u32 i = 0; i < nl; i++) w[i] = (u8)v.name[i]; };
+  auto name_at = [&](u32 o){ memcpy(buf + o, wname, nb); };
   u32at(0) = 0; u32at(4) = v.type;
   if(cls == 0){ u32at(8) = nb; name_at(12); }
   else if(cls == 1){ u32at(8) = off; u32at(12) = v.len; u32at(16) = nb; name_at(20); if(v.len) memcpy(buf + off, v.data, v.len); }

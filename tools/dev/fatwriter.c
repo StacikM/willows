@@ -1,6 +1,6 @@
 /* The only program in the small Linux that tools/dev/fatimages.sh boots: loads the modules in /m, mounts the two pretend sticks and writes
-   files to them with Linux's own FAT and exFAT drivers, then prints what is there ("fat32: path size fnv1a"). Names are printed the
-   way Willows shows them (without accents). */
+   files to them with Linux's own FAT and exFAT drivers, then prints what is there ("fat32: path size fnv1a"). The names are
+   printed in UTF-8, as Willows keeps them. */
 #include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -29,7 +29,8 @@ static void two(const char *n1, const char *n2, long size){
 static void dir(const char *n){ char p[600]; snprintf(p, sizeof p, "%s/%s", base, n); mkdir(p, 0755); }
 static void one(const char *type, const char *dev, const char *opt){
   fs = type[0] == 'v' ? "fat32" : "exfat"; if(mount(dev, base, type, 0, opt)){ printf("%s: mount failed\n", type); perror(dev); return; }
-  put("NOTES.TXT", "NOTES.TXT", 1234); put("hello.txt", "hello.txt", 21); put("Photo d'\xC3\xA9t\xC3\xA9 \xC3\xA0 No\xC3\xABl.jpg", "Photo d'ete a Noel.jpg", 150000);
+  put("NOTES.TXT", "NOTES.TXT", 1234); put("hello.txt", "hello.txt", 21); put("Photo d'\xC3\xA9t\xC3\xA9 \xC3\xA0 No\xC3\xABl.jpg", "Photo d'\xC3\xA9t\xC3\xA9 \xC3\xA0 No\xC3\xABl.jpg", 150000);
+  dir("Фотографии"); put("Фотографии/Бабушка и Ёлка №1.jpg", "Фотографии/Бабушка и Ёлка №1.jpg", 90000); put("ПИСЬМО.TXT", "ПИСЬМО.TXT", 321);
   dir("Folder"); dir("Folder/Deeper still"); put("Folder/empty", "Folder/empty", 0); put("Folder/Deeper still/x.bin", "Folder/Deeper still/x.bin", 65536);
   put("A name that is really rather long, longer than anybody would type by hand, to need many pieces.txt", "A name that is really rather long, longer than anybody would type by hand, to need many pieces.txt", 77);
   two("part one.bin", "part two.bin", 3000000);

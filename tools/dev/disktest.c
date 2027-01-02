@@ -13,7 +13,20 @@ void *heap_alloc_kernel(u64 n){ u64 *p=calloc(1,n+16); *p=n; return p+2; }
 u64 std_target(u64 h){ return h; }
 void heap_free(void *p){ if(p) free((u64*)p-2); }
 u64 mm_free(void){ return short_of_ram? 1 : 30; } u64 mm_total(void){ return 100; }
-int stricmp(const char *a, const char *b){ for(;;a++,b++){ int x=*a, y=*b; if(x>='A'&&x<='Z') x+=32; if(y>='A'&&y<='Z') y+=32; if(x!=y) return x-y; if(!x) return 0; } }
+/* the kernel's own text functions (names are UTF-8), but the host's memcpy and the like, which the address sanitizer watches */
+#define memcpy k_memcpy
+#define memmove k_memmove
+#define memset k_memset
+#define memcmp k_memcmp
+#define strlen k_strlen
+#define strcmp k_strcmp
+#include "../../src/string.c"
+#undef memcpy
+#undef memmove
+#undef memset
+#undef memcmp
+#undef strlen
+#undef strcmp
 u64 time_now(void){ return 1800000000ull+ticks/1000; }
 static void out(const char *f, margs ap){ for(;*f;f++){ if(*f!='%'){ putchar(*f); continue; } while(f[1]>='0'&&f[1]<='9') f++; switch(*++f){
   case 's': printf("%s",__builtin_va_arg(ap,char*)); break; case 'x': printf("%x",__builtin_va_arg(ap,u32)); break; default: printf("%d",__builtin_va_arg(ap,int)); } } }
@@ -56,9 +69,10 @@ struct model { int there, sure, had, full; u32 n; u8 *d; } M_[NF];              
 static u32 rng=1; static u32 rnd(u32 n){ rng^=rng<<13; rng^=rng>>17; rng^=rng<<5; return n? rng%n : rng; }
 static int fails, reboots, no_room, forgotten, checked, lost;
 /* "/Documents/f07", or "/Documents/lllll...f07": names around the 127 characters that fit in a record's first part, up to the longest there
-   may be. They differ only at the very end, so that cutting one short mixes files up. */
+   may be. They differ only at the very end, so that cutting one short mixes files up. Every third one is Russian (a letter is two bytes, and
+   may be half in one part of the record and half in the other). */
 #define NMAX 300
-static void nm_len(int i, int len, char *p){ const char *b="/Documents/"; int k=0; for(;b[k];k++) p[k]=b[k]; while(k<len+1-3) p[k++]='l'; p[k++]='f'; p[k++]=(char)('0'+i/10); p[k++]=(char)('0'+i%10); p[k]=0; }
+static void nm_len(int i, int len, char *p){ const char *b="/Documents/"; int k=0; for(;b[k];k++) p[k]=b[k]; if(i%3==1) while(k+2<=len+1-3){ p[k++]='\xD0'; p[k++]='\xB6'; } while(k<len+1-3) p[k++]='l'; p[k++]='f'; p[k++]=(char)('0'+i/10); p[k++]=(char)('0'+i%10); p[k]=0; }
 static void nm(int i, char *p){ static const int len[7]={13,126,127,128,129,200,FS_PATH-1}; nm_len(i,len[i%7],p); }
 static void fail_(int i, const char *w, u32 a, u32 b){ if(fails++<20) printf("FAIL: file %d: %s (%u, %u) after %d reboots\n",i,w,a,b,reboots); }
 static void set(int i, u32 n){ u8 *d=calloc(1,n+1); if(M_[i].d) memcpy(d,M_[i].d,n<M_[i].n? n : M_[i].n); free(M_[i].d); M_[i].d=d; M_[i].n=n; M_[i].there=1; M_[i].sure=0; }

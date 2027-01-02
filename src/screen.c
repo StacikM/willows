@@ -33,7 +33,7 @@ void screen_start(const char *cmd){                                        /* on
   int old=kept(), next=next_size(); if(booted<0) return;
   kdbg("  [screen] started with size %d (%d x %d), kept %d, in the sector %d\n",booted,gfx_w,gfx_h,old,next);
   if(next!=old && (next>=0 || old)) next_set(old);
-  if(booted!=old && (next>=0 || booted)) desktop_ask("Keep this screen size?","Without an answer, the old one is back next time.","Keep","Go back",answer);      /* (not after an update, which starts the first entry once) */
+  if(booted!=old && (next>=0 || booted)) desktop_ask( /* lang: question */ "Keep this screen size?","Without an answer, the old one is back next time.","Keep","Go back" /* lang: end */ ,answer);     /* (not after an update, which starts the first entry once) */
 }
 int screen_query(int which){ int n; return booted<0? -1 : which? ((n=next_size())<0? kept() : n) : booted; }          /* 1: at the next start, 0: now; -1: cannot be chosen */
 int screen_choose(int size){ return booted>=0 && next_set(size); }

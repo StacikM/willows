@@ -25,8 +25,8 @@ static unsigned short cps[400]; static int ncp;
 static void addr(int a, int b){ for(int c=a;c<=b;c++) cps[ncp++]=c; }
 
 int main(void){
-  addr(32,126); addr(160,255);
-  static const unsigned short extra[]={0x2013,0x2014,0x2018,0x2019,0x201C,0x201D,0x2022,0x2026,0x20AC,0x2122,0x2190,0x2192};
+  addr(32,126); addr(160,255); addr(0x400,0x45F);                          /* ASCII, Latin-1, Cyrillic */
+  static const unsigned short extra[]={0x152,0x153,0x178,0x490,0x491,0x2116,0x2013,0x2014,0x2018,0x2019,0x201C,0x201D,0x2022,0x2026,0x20AC,0x2122,0x2190,0x2192};
   for(unsigned i=0;i<sizeof extra/sizeof *extra;i++) cps[ncp++]=extra[i];
   for(int i=0;i<ncp;i++) for(int j=i+1;j<ncp;j++) if(cps[j]<cps[i]){ unsigned short t=cps[i]; cps[i]=cps[j]; cps[j]=t; }   /* sorted: binary search */
   FT_Library lib; if(FT_Init_FreeType(&lib)) return 1;

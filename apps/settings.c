@@ -12,17 +12,18 @@
 #define ROWH 62
 #define GAP 6
 static HANDLE hwnd; static int cw = 900, ch = 590, page, scroll, content_h;
-static char try_[160]; static int try_len; static const char *note;            /* note: a line under the pictures (loading, an error) */
+static char try_[310]; static int try_len; static const char *note;            /* note: a line under the pictures (loading, an error) */
 static HANDLE f_title;
 
 /* ---- the settings: key in settings.cfg, value when it is not there, range ---- */
-enum { O_ACCENT, O_GLASS, O_SHADOWS, O_ANIM, O_CLOCK, O_ADJUST, O_MSPEED, O_SWAP, O_MREV, O_PSIZE, O_TSPEED, O_TREV, O_TAP, O_KDELAY, O_KRATE, O_POWER, O_THEME, O_NOTES,
-       O_VOLUME, O_BRIGHT, O_SHARP, O_LAYOUT, O_CORES, O_SCREEN, NOPT };
+enum { O_ACCENT, O_GLASS, O_SHADOWS, O_ANIM, O_CLOCK, O_ADJUST, O_MSPEED, O_SWAP, O_MREV, O_PSIZE, O_TSPEED, O_TREV, O_TAP, O_KDELAY, O_KRATE, O_POWER, O_THEME, O_NOTES, O_RUSSIAN,
+       O_VOLUME, O_BRIGHT, O_SHARP, O_LAYOUT, O_CORES, O_SCREEN, O_LANG, NOPT };
 static struct { const char *key; int val, min, max, step; } opt[NOPT] = {
   {"accent", 0, 0, 7, 1}, {"glass", 1, 0, 1, 1}, {"shadows", 1, 0, 1, 1}, {"animations", 1, 0, 1, 1}, {"clock", 24, 12, 24, 12}, {"clock_adjust", 0, -1440, 1440, 30},
   {"mouse_speed", 100, 30, 300, 10}, {"mouse_swap", 0, 0, 1, 1}, {"mouse_reverse", 0, 0, 1, 1}, {"pointer_size", 1, 1, 3, 1},
   {"touchpad_speed", 100, 30, 300, 10}, {"touchpad_reverse", 0, 0, 1, 1}, {"touchpad_tap", 1, 0, 1, 1}, {"key_delay", 500, 200, 1000, 50}, {"key_rate", 30, 2, 30, 1},
-  {"power_button", 0, 0, 2, 1}, {"theme", 0, 0, 100, 1}, {"program_notes", 1, 0, 1, 1}, {"volume", 100, 0, 100, 1}, {"brightness", 100, 1, 100, 1}, {"text", 1, 0, 1, 1}, {"layout", 0, 0, 1, 1}, {"cores", 0, 0, 1, 1}, {"screen", 0, 0, 3, 1} };
+  {"power_button", 0, 0, 2, 1}, {"theme", 0, 0, 100, 1}, {"program_notes", 1, 0, 1, 1}, {"russian", 0, 0, 1, 1},
+  {"volume", 100, 0, 100, 1}, {"brightness", 100, 1, 100, 1}, {"text", 1, 0, 1, 1}, {"layout", 0, 0, 1, 1}, {"cores", 0, 0, 1, 1}, {"screen", 0, 0, 3, 1}, {"language", 0, 0, 1, 1} };
 static char q_[120];
 static const char *query(const char *k){ return API(kernel32, WillowsQuery)(k, q_, sizeof q_) ? q_ : 0; }       /* 0: this PC has no such thing */
 static int has_bright, has_pad, has_sound, cores_found, cores_used, screen_now = -1;     /* screen_now: -1 when the size cannot be chosen */
@@ -37,6 +38,7 @@ static void load_all(void){
   if(opt[O_CLOCK].val != 12) opt[O_CLOCK].val = 24;
   if(API(kernel32, WillowsGetSetting)("text", v, sizeof v)) opt[O_SHARP].val = v[0] != 's' || v[1] != 'o';
   if(API(kernel32, WillowsGetSetting)("layout", v, sizeof v)) opt[O_LAYOUT].val = (v[0] | 32) == 'a' || (v[0] | 32) == 'f';
+  if(API(kernel32, WillowsGetSetting)("language", v, sizeof v)) opt[O_LANG].val = (v[0] | 32) == 'r';
   const char *s = query("cores"); cores_found = cores_used = 1; if(s){ cores_found = atoi(s); s = strchr(s, ' '); if(s) cores_used = atoi(s + 1); }
   s = query("screen"); if(s){ screen_now = atoi(s); s = strchr(s, ' '); opt[O_SCREEN].val = s ? atoi(s + 1) : screen_now; }
   s = query("cores_next");opt[O_CORES].val = s && (s[0] == 'a' || atoi(s) > 1);
@@ -45,8 +47,9 @@ static void load_all(void){
 static void set_opt(int o, int v){
   if(v < opt[o].min) v = opt[o].min; if(v > opt[o].max) v = opt[o].max; if(v == opt[o].val && o != O_THEME) return;
   char b[16]; opt[o].val = v; snprintf(b, sizeof b, "%d", v);
-  const char *s = o == O_SHARP ? (v ? "sharp" : "soft") : o == O_LAYOUT ? (v ? "azerty" : "us") : o == O_CORES ? (v ? "all" : "1") : b;
+  const char *s = o == O_SHARP ? (v ? "sharp" : "soft") : o == O_LAYOUT ? (v ? "azerty" : "us") : o == O_CORES ? (v ? "all" : "1") : o == O_LANG ? (v ? "ru" : "en") : b;
   API(kernel32, WillowsSetSetting)(opt[o].key, s);
+  if(o == O_LANG){ API(user32, SetWindowTextA)(hwnd, T("Settings")); if(v) set_opt(O_RUSSIAN, 1); }        /* (whoever reads Russian will want to type it) */
   if(o == O_ACCENT) accent = accents[v]; if(o == O_LAYOUT){ try_len = 0; try_[0] = 0; }
 }
 
@@ -62,10 +65,13 @@ static void invalidate(void){ API(user32, InvalidateRect)(hwnd, 0, 0); }
 
 /* ---- rows and controls ---- */
 static int cx, cwid, y;                                    /* the content's left edge and width; where the next row goes */
-static void head(const char *s){ y += 14; txtc(cx + 2, y + 10, cwid, f_semi, s, C_TEXT); y += 28; }
-static void para(const char *s){ txtc(cx + 2, y + 9, cwid, f_small, s, C_MUTED); y += 24; }
+static void head(const char *s){ y += 14; txtc(cx + 2, y + 10, cwid, f_semi, T(s), C_TEXT); y += 28; }
+static void para(const char *s){                                                  /* on a second line when it is too long for one (Russian is longer) */
+  s = T(s); int n = (int)strlen(s), c = n; while(c > 0 && tw(f_small, s, c) > cwid){ c--; while(c > 0 && s[c] != ' ') c--; }
+  if(c > 0 && c < n && c < 300){ char a[304]; memcpy(a, s, c); a[c] = 0; txtc(cx + 2, y + 9, cwid, f_small, a, C_MUTED); s += c + 1; y += 19; }
+  txtc(cx + 2, y + 9, cwid, f_small, s, C_MUTED); y += 24; }
 static int row(const char *title, const char *hint, int right){                    /* `right`: the room its control needs. Returns the row's middle */
-  rbox(cx, y, cwid, ROWH - GAP, 9, C_BG, C_LINE, 1); int mid = y + (ROWH - GAP) / 2, w = cwid - 34 - right;
+  title = T(title); if(hint) hint = T(hint); rbox(cx, y, cwid, ROWH - GAP, 9, C_BG, C_LINE, 1); int mid = y + (ROWH - GAP) / 2, w = cwid - 34 - right;
   if(hint){ txtc(cx + 18, mid - 9, w, f_reg, title, C_TEXT); txtc(cx + 18, mid + 10, w, f_small, hint, C_MUTED); } else txtc(cx + 18, mid, w, f_reg, title, C_TEXT);
   y += ROWH; return mid;
 }
@@ -75,7 +81,7 @@ static void toggle(const char *title, const char *hint, int o){
   disc(on ? x + 33 : x + 11, m, on ? 7.5f : 6, on ? 0xFFFFFF : 0x6B7385, 255);
 }
 static void slider(const char *title, const char *hint, int o, const char *unit){
-  int m = row(title, hint, 310), w = 200, x = cx + cwid - 18 - w; char b[24]; snprintf(b, sizeof b, "%d%s", opt[o].val, unit);
+  int m = row(title, hint, 310), w = 200, x = cx + cwid - 18 - w; char b[24]; snprintf(b, sizeof b, "%d%s", opt[o].val, T(unit));
   txtc(x - 16 - tw(f_reg, b, -1), m, 0, f_reg, b, C_MUTED);
   int hot = hit(x - 10, m - 16, w + 20, 32, H_SLIDER, o, x) || (drag.id && drag.o == o);
   float at = (float)(opt[o].val - opt[o].min) / (opt[o].max - opt[o].min) * w;
@@ -84,31 +90,31 @@ static void slider(const char *title, const char *hint, int o, const char *unit)
 }
 /* a choice between a few values, side by side */
 static void choice(const char *title, const char *hint, int o, int n, const char *const *names, const int *vals){
-  int w[4], tot = 6; for(int i = 0; i < n; i++) tot += w[i] = tw(f_reg, names[i], -1) + 28;
+  int w[4], tot = 6; for(int i = 0; i < n; i++) tot += w[i] = tw(f_reg, T(names[i]), -1) + 28;
   int m = row(title, hint, tot + 10), x = cx + cwid - 14 - tot; rr(x, m - 17, tot, 34, 8, 0xE9ECF1); x += 3;
   for(int i = 0; i < n; i++){
     int on = opt[o].val == vals[i], hot = hit(x, m - 17, w[i], 34, H_VALUE, o, vals[i]);
     if(on){ rra(x, m - 13, w[i], 28, 6, 0x0B1220, 30); rr(x, m - 14, w[i], 28, 6, 0xFFFFFF); } else if(hot) rr(x, m - 14, w[i], 28, 6, 0xDDE1E8);
-    txt_mid(x + w[i] / 2, m, w[i], f_reg, names[i], on ? mix(accent, 0, 40) : C_TEXT); x += w[i];
+    txt_mid(x + w[i] / 2, m, w[i], f_reg, T(names[i]), on ? mix(accent, 0, 40) : C_TEXT); x += w[i];
   }
 }
 static void button(int right, int m, const char *s, int id, int main){             /* its right edge is at `right` */
-  int w = tw(f_reg, s, -1) + 32, x = right - w, hot = hit(x, m - 16, w, 32, id, 0, 0);
+  s = T(s); int w = tw(f_reg, s, -1) + 32, x = right - w, hot = hit(x, m - 16, w, 32, id, 0, 0);
   if(main) rr(x, m - 16, w, 32, 7, hot ? mix(accent, 0, 30) : accent); else rbox(x, m - 16, w, 32, 7, hot ? C_HOT : C_BG, 0xCDD2DB, 1);
   txt_mid(x + w / 2, m, w, f_reg, s, main ? 0xFFFFFF : C_TEXT);
 }
 static void info(const char *k, const char *v){
-  rbox(cx, y, cwid, 40, 8, C_BG, C_LINE, 1); txtc(cx + 18, y + 20, 160, f_reg, k, C_MUTED); txtc(cx + 190, y + 20, cwid - 208, f_reg, v, C_TEXT); y += 45;
+  rbox(cx, y, cwid, 40, 8, C_BG, C_LINE, 1); txtc(cx + 18, y + 20, 160, f_reg, T(k), C_MUTED); txtc(cx + 190, y + 20, cwid - 208, f_reg, v, C_TEXT); y += 45;
 }
 
 /* ---- wallpapers ---- */
 #define TW 160
 #define TH 92
 #define NTHEME 9
-static const struct { const char *name; u32 top, bot, g[3]; } themes[NTHEME] = {                                  /* (the colours of themes[] in src/wm.c) */
+static const struct { const char *name; u32 top, bot, g[3]; } themes[NTHEME] = /* lang: wallpapers */ {                                 /* (the colours of themes[] in src/wm.c) */
   {"Willow", 0x0B1026, 0x1A2A5C, {0x7C3AED, 0x06B6D4, 0x2563EB}}, {"Forest", 0x07160F, 0x123524, {0x16A34A, 0x65A30D, 0x0D9488}}, {"Sunset", 0x1F0B14, 0x4A1D2E, {0xF97316, 0xE11D48, 0xA21CAF}},
   {"Midnight", 0x05060A, 0x10131C, {0x475569, 0x334155, 0x1E3A8A}}, {"Ocean", 0x06192B, 0x0B3A5C, {0x0EA5E9, 0x14B8A6, 0x3B82F6}}, {"Graphite", 0x1A1A1D, 0x2B2B31, {0x9CA3AF, 0x6B7280, 0x4B5563}},
-  {"Blossom", 0x2A1230, 0x7A3560, {0xF472B6, 0xFDA4AF, 0xC084FC}}, {"Dawn", 0x0B2447, 0x9A4B2E, {0xFBBF24, 0xFB7185, 0x38BDF8}}, {"Aurora", 0x04150F, 0x06283A, {0x34D399, 0xA3E635, 0x22D3EE}} };
+  {"Blossom", 0x2A1230, 0x7A3560, {0xF472B6, 0xFDA4AF, 0xC084FC}}, {"Dawn", 0x0B2447, 0x9A4B2E, {0xFBBF24, 0xFB7185, 0x38BDF8}}, {"Aurora", 0x04150F, 0x06283A, {0x34D399, 0xA3E635, 0x22D3EE}} };      /* lang: end */
 static u32 thumb[NTHEME + 1][TW * TH]; static int have_pic;
 #define WP_FILE "C:\\System\\wallpaper.bin"
 #define WP_MAGIC 0x31505757u                                /* "WWP1", width, height, then the pixels: read by picture_load in src/wm.c */
@@ -142,7 +148,7 @@ static void blit(int x, int y0, int w, int h, float r, const u32 *s){           
     put(x + i, y0 + j, s[j * w + i], (int)(cov * 255)); }
 }
 /* the chosen picture is cut and shrunk to exactly the screen's size once, here, with every pixel the average of those it covers */
-static const char *use_picture(const char *path){
+static const char *use_picture(const char *path){                                 /* lang: what can go wrong; row() translates it */
   HANDLE f = API(kernel32, CreateFileA)(path, 0x80000000u, 1, 0, 3, 0, 0); if(f == (HANDLE)-1) return "That file can't be opened.";
   DWORD n = API(kernel32, GetFileSize)(f, 0), got = 0; if(!n || n > 64u << 20){ API(kernel32, CloseHandle)(f); return "That file is too large."; }
   unsigned char *d = malloc(n); BOOL ok = d && API(kernel32, ReadFile)(f, d, n, &got, 0) && got == n; API(kernel32, CloseHandle)(f);
@@ -164,12 +170,12 @@ static const char *use_picture(const char *path){
     if(f == (HANDLE)-1) err = "The picture can't be saved."; else { if(!API(kernel32, WriteFile)(f, o, n, &got, 0) || got != n) err = "The picture can't be saved: the disk is full."; API(kernel32, CloseHandle)(f); }
     free(o);
   }
-  img_free(im); if(!err){ pic_thumb(); set_opt(O_THEME, 100); } return err;
+  img_free(im); if(!err){ pic_thumb(); set_opt(O_THEME, 100); } return err;       /* lang: end */
 }
 static void choose_picture(void){
-  char name[300] = ""; unsigned char ofn[160]; memset(ofn, 0, sizeof ofn); *(DWORD*)ofn = 152; *(HANDLE*)(ofn + 8) = hwnd; *(char**)(ofn + 48) = name; *(DWORD*)(ofn + 56) = sizeof name; *(const char**)(ofn + 88) = "Choose a picture";
+  char name[300] = ""; unsigned char ofn[160]; memset(ofn, 0, sizeof ofn); *(DWORD*)ofn = 152; *(HANDLE*)(ofn + 8) = hwnd; *(char**)(ofn + 48) = name; *(DWORD*)(ofn + 56) = sizeof name; *(const char**)(ofn + 88) = T("Choose a picture");
   if(!API(comdlg32, GetOpenFileNameA)(ofn)) return;
-  note = "Loading the picture..."; invalidate(); API(user32, UpdateWindow)(hwnd); note = use_picture(name); invalidate();
+  note = T("Loading the picture..."); invalidate(); API(user32, UpdateWindow)(hwnd); note = use_picture(name); invalidate();
 }
 
 /* ---- pages ---- */
@@ -183,7 +189,7 @@ static void p_look(void){
     if(on) rr(x - 4, yy - 4, TW + 8, TH + 8, 12, accent), rr(x - 2, yy - 2, TW + 4, TH + 4, 10, C_SIDE); else if(hot) rr(x - 2, yy - 2, TW + 4, TH + 4, 10, 0xC3C9D4);
     if(own){ rr(x, yy, TW, TH, 8, 0xE3E7ED); seg(x + TW / 2 - 9, yy + TH / 2, x + TW / 2 + 9, yy + TH / 2, 2.4f, C_MUTED); seg(x + TW / 2, yy + TH / 2 - 9, x + TW / 2, yy + TH / 2 + 9, 2.4f, C_MUTED); }
     else blit(x, yy, TW, TH, 8, thumb[t]);
-    txt_mid(x + TW / 2, yy + TH + 14, TW, f_small, t == NTHEME ? "Your picture" : themes[t].name, on ? C_TEXT : C_MUTED);
+    txt_mid(x + TW / 2, yy + TH + 14, TW, f_small, T(t == NTHEME ? "Your picture" : themes[t].name), on ? C_TEXT : C_MUTED);
   }
   rows = (NTHEME + cols) / cols; y += rows * (TH + 36);
   { int m = row("Your own picture", note ? note : "A PNG, JPEG or GIF from your files", 130); button(cx + cwid - 14, m, "Choose...", H_PICTURE, 0); }
@@ -202,7 +208,7 @@ static void p_display(void){
   head("Screen");
   if(has_bright) slider("Brightness", 0, O_BRIGHT, " %"); else row("Brightness", "This screen's brightness can't be set from Willows", 0);
   if(screen_now >= 0){
-    snprintf(b, sizeof b, "Now %d x %d", r >> 16, r & 0xFFFF);                      /* (in the order of the boot menu: tools/gencfg.sh) */
+    snprintf(b, sizeof b, T("Now %d x %d"),r >> 16, r & 0xFFFF);                      /* (in the order of the boot menu: tools/gencfg.sh) */
     choice("Resolution", b, O_SCREEN, 4, N("1024 x 768", "1280 x 720", "1600 x 900", "1920 x 1080"), V(3, 0, 2, 1));
     if(opt[O_SCREEN].val != screen_now){ int m = row("Restart to use this", "If the screen stays black then, turn the PC off and on: the old one is back", 150); button(cx + cwid - 14, m, "Restart now", H_RESTART, 1); }
     else para("If the graphics card does not have the one you choose, the PC takes another that is close.");
@@ -217,10 +223,10 @@ static void p_sound(void){
   { int m = row("Test", "Plays a short beep", 130); button(cx + cwid - 14, m, "Play", H_BEEP, 0); }
 }
 static void p_mouse(void){
-  static const char *const wh[] = { "Normal", "Reversed" };
+  static const char *const wh[] = /* lang: wheel */ { "Normal", "Reversed" };      /* lang: end */
   head("Mouse");
   slider("Pointer speed", 0, O_MSPEED, " %");
-  choice("Pointer size", 0, O_PSIZE, 3, N("Normal", "Large", "Extra large"), V(1, 2, 3));
+  choice("Pointer size", 0, O_PSIZE, 3, N("Medium", "Large", "Extra large"), V(1, 2, 3));
   choice("Main button", 0, O_SWAP, 2, N("Left", "Right"), V(0, 1));
   choice("Wheel direction", 0, O_MREV, 2, wh, V(0, 1));
   head("Touchpad"); if(!has_pad) para("No touchpad was found on this PC. These settings are kept for one.");
@@ -229,27 +235,28 @@ static void p_mouse(void){
   choice("Scrolling with two fingers", "Reversed: the page follows your fingers, as on a phone", O_TREV, 2, wh, V(0, 1));
 }
 static void p_keys(void){
+  head("Language");
+  choice("Language of Willows", "Programs that know it use it too, the next time they start", O_LANG, 2, N("English", "Русский"), V(0, 1));
   head("Layout");
   choice("Keyboard layout", opt[O_LAYOUT].val ? "AltGr and accented letters work" : 0, O_LAYOUT, 2, N("English (US)", "French (AZERTY)"), V(0, 1));
+  toggle("Russian letters too", "Alt + Shift switches, or a click on the letters beside the clock", O_RUSSIAN);
   head("Holding a key down");
   slider("Wait before it repeats", 0, O_KDELAY, " ms");
   slider("Repeats", 0, O_KRATE, " a second");
   head("Try it here");
   rbox(cx, y, cwid, 44, 8, C_BG, accent, 1.6f);
   { int w = cwid - 36, s = 0; while(tw(f_reg, try_ + s, -1) > w && try_[s]){ s++; while((try_[s] & 0xC0) == 0x80) s++; }        /* the end of a long line */
-    int e = cx + 18 + tw(f_reg, try_ + s, -1); if(try_len) txtc(cx + 18, y + 22, 0, f_reg, try_ + s, C_TEXT); else txtc(cx + 22, y + 22, w, f_reg, "Type something, or hold a key", C_FAINT); rect(e + 1, y + 13, 1, 18, C_TEXT); }
+    int e = cx + 18 + tw(f_reg, try_ + s, -1); if(try_len) txtc(cx + 18, y + 22, 0, f_reg, try_ + s, C_TEXT); else txtc(cx + 22, y + 22, w, f_reg, T("Type something, or hold a key"), C_FAINT); rect(e + 1, y + 13, 1, 18, C_TEXT); }
   y += 54;
 }
 static void p_clock(void){
   char b[80]; SYSTEMTIME t; API(kernel32, GetLocalTime)(&t);
-  static const char *const days[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
-  static const char *const mon[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
   int h12 = opt[O_CLOCK].val == 12, h = h12 ? (t.h + 11) % 12 + 1 : t.h;
   snprintf(b, sizeof b, h12 ? "%d:%02d %s" : "%02d:%02d%s", h, t.mi, h12 ? t.h < 12 ? "AM" : "PM" : ""); y += 10; txt(cx + 2, y, f_title, b, -1, C_TEXT); y += 36;
-  snprintf(b, sizeof b, "%s, %d %s %d", days[t.dow % 7], t.d, mon[(t.mo + 11) % 12], t.y); para(b);
+  b[0] = 0; API(kernel32, GetDateFormatA)(0x400, 0, &t, "dddd, d MMMM yyyy", b, sizeof b); para(b);
   head("Clock");
   choice("Hours", 0, O_CLOCK, 2, N("24-hour", "12-hour"), V(24, 12));
-  int a = opt[O_ADJUST].val, aa = a < 0 ? -a : a; if(!a) snprintf(b, sizeof b, "Off"); else snprintf(b, sizeof b, "%s%d h %02d", a < 0 ? "-" : "+", aa / 60, aa % 60);
+  int a = opt[O_ADJUST].val, aa = a < 0 ? -a : a; if(!a) snprintf(b, sizeof b, "%s", T("Off")); else snprintf(b, sizeof b, T("%s%d h %02d"), a < 0 ? "-" : "+", aa / 60, aa % 60);
   { int m = row("Correct the time", "If the PC's clock is in another time zone", 220), x = cx + cwid - 14, w = 36;
     int hot = hit(x - w, m - 16, w, 32, H_VALUE, O_ADJUST, a + 30); rbox(x - w, m - 16, w, 32, 7, hot ? C_HOT : C_BG, 0xCDD2DB, 1); seg(x - w / 2 - 5, m, x - w / 2 + 5, m, 1.8f, C_TEXT); seg(x - w / 2, m - 5, x - w / 2, m + 5, 1.8f, C_TEXT);
     txt_mid(x - w - 50, m, 100, f_reg, b, C_TEXT); x -= w + 100;
@@ -263,7 +270,7 @@ static void p_power(void){
   head("Processor");
   if(cores_found < 2) row("CPU cores", "This PC has one core", 0);
   else {
-    char all[24]; snprintf(all, sizeof all, "All %d", cores_found); snprintf(b, sizeof b, "Using %d of %d now", cores_used, cores_found);
+    char all[24]; snprintf(all, sizeof all, T("All %d"), cores_found); snprintf(b, sizeof b, T("Using %d of %d now"), cores_used, cores_found);
     choice("CPU cores", b, O_CORES, 2, N("One", all), V(0, 1)); para("All cores: programs run at the same time instead of taking turns. This is new and may still have bugs.");
     if(opt[O_CORES].val != (cores_used > 1)){ int m = row("Restart to use this", "Save your work first", 150); button(cx + cwid - 14, m, "Restart now", H_RESTART, 1); }
   }
@@ -272,18 +279,18 @@ static void p_about(void){
   char b[128]; const char *s; head("This PC");
   s = query("version"); snprintf(b, sizeof b, "Willows %s", s ? s : ""); info("System", b);
   API(kernel32, WillowsGetGpuName)(b, sizeof b); info("Graphics", b);
-  u64 tot = API(kernel32, WillowsGetMemory)(0), fr = API(kernel32, WillowsGetMemory)(1); snprintf(b, sizeof b, "%llu MB, %llu MB free", tot >> 20, fr >> 20); info("Memory", b);
-  u64 av = 0, all = 0, f2 = 0; if(API(kernel32, GetDiskFreeSpaceExA)("C:\\", &av, &all, &f2) && all){ snprintf(b, sizeof b, "%llu MB, %llu MB free", all >> 20, f2 >> 20); info("Disk", b); }
-  snprintf(b, sizeof b, "%d, %d in use", cores_found, cores_used); info("CPU cores", b);
+  u64 tot = API(kernel32, WillowsGetMemory)(0), fr = API(kernel32, WillowsGetMemory)(1); snprintf(b, sizeof b, T("%llu MB, %llu MB free"), tot >> 20, fr >> 20); info("Memory", b);
+  u64 av = 0, all = 0, f2 = 0; if(API(kernel32, GetDiskFreeSpaceExA)("C:\\", &av, &all, &f2) && all){ snprintf(b, sizeof b, T("%llu MB, %llu MB free"), all >> 20, f2 >> 20); info("Disk", b); }
+  snprintf(b, sizeof b, T("%d, %d in use"), cores_found, cores_used); info("CPU cores", b);
   if((s = query("network"))) info("Network", s); if((s = query("battery"))) info("Battery", s); if((s = query("touchpad"))) info("Touchpad", s);
-  s = query("sound"); info("Sound", s ? s : "No sound card found");
-  u64 t = API(kernel32, GetTickCount64)() / 60000; if(t < 60) snprintf(b, sizeof b, "%llu min", t); else snprintf(b, sizeof b, "%llu h %llu min", t / 60, t % 60); info("On for", b);
-  info("Programs", "Windows x64 programs (they see Windows 10)");
+  s = query("sound"); info("Sound", s ? s : T("No sound card found"));
+  u64 t = API(kernel32, GetTickCount64)() / 60000; if(t < 60) snprintf(b, sizeof b, T("%llu min"), t); else snprintf(b, sizeof b, T("%llu h %llu min"), t / 60, t % 60); info("On for", b);
+  info("Programs", T("Windows programs (they see Windows 10)"));
 }
 #define NPAGE 8
-static const struct { const char *name; u32 col; void (*draw)(void); } pages[NPAGE] = {
+static const struct { const char *name; u32 col; void (*draw)(void); } pages[NPAGE] = {      /* lang: pages */
   {"Appearance", 0x8B5CF6, p_look}, {"Display", 0x3B82F6, p_display}, {"Sound", 0xEC4899, p_sound}, {"Mouse & touchpad", 0x0D9488, p_mouse},
-  {"Keyboard", 0x64748B, p_keys}, {"Date & time", 0xF97316, p_clock}, {"Power & speed", 0x16A34A, p_power}, {"About", 0x475569, p_about} };
+  {"Keyboard, language", 0x64748B, p_keys}, {"Date & time", 0xF97316, p_clock}, {"Power & speed", 0x16A34A, p_power}, {"About", 0x475569, p_about} };      /* lang: end */
 static void page_icon(int i, float x, float y0){           /* a 24 x 24 tile */
   u32 w = 0xFFFFFF, c = pages[i].col; rrg(x, y0, 24, 24, 6.5f, mix(c, 0xFFFFFF, 30), c, 255); float a = x + 12, b = y0 + 12;
   switch(i){
@@ -300,11 +307,11 @@ static void page_icon(int i, float x, float y0){           /* a 24 x 24 tile */
 static void render(void){
   nhits = 0; noclip(); rect(0, 0, cw, ch, C_SIDE);
   cx = SIDE + 28; cwid = cw - cx - 28; if(cwid > 760) cwid = 760; if(cwid < 300) cwid = 300;
-  y = 22 - scroll; txt(cx, y, f_title, pages[page].name, -1, C_TEXT); y += 34; pages[page].draw(); content_h = y + scroll + 20;
+  y = 22 - scroll; txt(cx, y, f_title, T(pages[page].name), -1, C_TEXT); y += 34; pages[page].draw(); content_h = y + scroll + 20;
   if(content_h > ch){ float th = (float)ch * ch / content_h, at = (float)scroll / (content_h - ch) * (ch - 8 - th); rr(cw - 9, 4 + at, 5, th, 2.5f, 0xC3C9D4); }
-  rect(0, 0, SIDE, ch, 0xECEEF2); rect(SIDE - 1, 0, 1, ch, 0xDFE2E8); txt(20, 22, f_title, "Settings", -1, C_TEXT);
+  rect(0, 0, SIDE, ch, 0xECEEF2); rect(SIDE - 1, 0, 1, ch, 0xDFE2E8); txt(20, 22, f_title, T("Settings"), -1, C_TEXT);
   for(int i = 0; i < NPAGE; i++){ int yy = 68 + i * 42, hot = hit(10, yy, SIDE - 20, 38, H_PAGE, 0, i); if(i == page) rr(10, yy, SIDE - 20, 38, 8, 0xFFFFFF); else if(hot) rr(10, yy, SIDE - 20, 38, 8, 0xE1E4EA);
-    page_icon(i, 20, yy + 7); txtc(54, yy + 19, SIDE - 70, i == page ? f_semi : f_reg, pages[i].name, C_TEXT); }
+    page_icon(i, 20, yy + 7); txtc(54, yy + 19, SIDE - 70, i == page ? f_semi : f_reg, T(pages[i].name), C_TEXT); }
 }
 static void clamp_scroll(void){ if(scroll > content_h - ch) scroll = content_h - ch; if(scroll < 0) scroll = 0; }
 static void go(int p){ if(p < 0 || p >= NPAGE) return; page = p; scroll = 0; note = 0; refresh(); invalidate(); }
@@ -345,9 +352,7 @@ static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
       return 0; }
     case WM_CHAR: {
       int c = (int)wp; if(page != 4) return 0;
-      if(c == 8){ if(try_len){ do try_len--; while(try_len > 0 && (try_[try_len] & 0xC0) == 0x80); } }
-      else if(c >= 32 && c < 127 && try_len < 150) try_[try_len++] = (char)c;
-      else if(c >= 160 && c < 256 && try_len < 148){ try_[try_len++] = (char)(0xC0 | (c >> 6)); try_[try_len++] = (char)(0x80 | (c & 0x3F)); }
+      if(c == 8) try_len = u8_back(try_, try_len); else if(u8_types(c) && try_len < 300) try_len += u8_put(try_ + try_len, c);
       try_[try_len] = 0; invalidate(); return 0;
     }
     case WM_DESTROY: API(user32, PostQuitMessage)(0); return 0;
@@ -359,7 +364,7 @@ int main(int argc, char **argv){
   if(argc > 1) for(int i = 0; i < NPAGE; i++) if((argv[1][0] | 32) == (pages[i].name[0] | 32) && (argv[1][1] | 32) == (pages[i].name[1] | 32)) page = i;
   WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = wndproc; wc.hInstance = hi; wc.lpszClassName = "WSETTINGS"; wc.hCursor = API(user32, LoadCursorA)(0, (const char*)32512ull);
   API(user32, RegisterClassA)(&wc);
-  hwnd = API(user32, CreateWindowExA)(0, "WSETTINGS", "Settings", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, cw, ch, 0, 0, hi, 0);
+  hwnd = API(user32, CreateWindowExA)(0, "WSETTINGS", T("Settings"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, cw, ch, 0, 0, hi, 0);
   API(user32, SetTimer)(hwnd, 1, 1000, 0);
   MSG m; while(API(user32, GetMessageA)(&m, 0, 0, 0)){ API(user32, TranslateMessage)(&m); API(user32, DispatchMessageA)(&m); }
   return 0;

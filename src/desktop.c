@@ -7,9 +7,10 @@ static int WINAPI fmt_(char *b, u32 n, const char *f, ...){ margs ap; __builtin_
 #define ICON_W 96
 #define ICON_H 104
 #define MAXI 120
-struct dicon { char name[64]; char path[FS_PATH+1]; u8 isdir, folder; char icon[FS_PATH+4]; int icon_index; };      /* icon: the file its picture comes from (programs and shortcuts) */
+#define NAMEMAX 240                                               /* bytes of a file's name that are kept here: 120 Cyrillic letters */
+struct dicon { char name[NAMEMAX]; char path[FS_PATH+1]; u8 isdir, folder; char icon[FS_PATH+4]; int icon_index; };      /* icon: the file its picture comes from (programs and shortcuts) */
 static struct dicon ic[MAXI]; static int nic, dsel=-1, dhov=-1, scan_gen=-1;
-static int desk_focus, ren, ren_idx, renlen, ren_fresh; static char renbuf[64];
+static int desk_focus, ren, ren_idx, renlen, ren_fresh; static char renbuf[NAMEMAX+8];
 static int ctx, ctx_x, ctx_y, ctx_hover=-1, ctx_icon=-1, ctx_n; static const char *ctx_lab[8]; static int ctx_act[8]; static void (*ctx_cb)(int);      /* ctx_cb: the menu is not the desktop's own (desktop_menu) */
 static u32 click_t; static int click_i=-1;
 enum { A_NEWDIR=1, A_NEWTXT, A_TERM, A_REFRESH, A_OPEN, A_RENAME, A_DELETE, A_PIN, A_ADD };
@@ -19,7 +20,7 @@ extern void wm_panel(int x,int y,int w,int h,int r);
    manager at that moment, and that must not wait for an answer. */
 #define ASK_W 380
 #define ASK_H 150
-static int ask, ask_hover=-1; static char ask_path[FS_PATH+1], ask_name[64];
+static int ask, ask_hover=-1; static char ask_path[FS_PATH+1], ask_name[NAMEMAX];
 static struct { const char *title, *text, *yes, *no; void (*cb)(int); } askq;       /* another part of the kernel's question (desktop_ask); cb 0: "Delete?" */
 extern void fs_flush(void);
 static const struct font *ui(int style,int px){ return font_find(style,px); }
@@ -33,8 +34,8 @@ static int icon_at(int mx,int my){
 }
 static int name_less(const char *a,const char *b){ return stricmp(a,b)<0; }
 static void scan(void){
-  struct ramfile *l[MAXI]; int n=fs_list("/Desktop",l,MAXI); char keep[64]; keep[0]=0;
-  if(dsel>=0&&dsel<nic){ unsigned k=0; for(;ic[dsel].name[k]&&k<63;k++) keep[k]=ic[dsel].name[k]; keep[k]=0; }
+  struct ramfile *l[MAXI]; int n=fs_list("/Desktop",l,MAXI); char keep[NAMEMAX]; keep[0]=0;
+  if(dsel>=0&&dsel<nic) memcpy(keep,ic[dsel].name,NAMEMAX);
   int ord[MAXI]; for(int i=0;i<n;i++) ord[i]=i;
   for(int i=1;i<n;i++){ int v=ord[i], j=i-1;                       /* folders first, then by name */
     while(j>=0 && ((l[ord[j]]->isdir<l[v]->isdir) || (l[ord[j]]->isdir==l[v]->isdir && name_less(fs_leaf(l[v]),fs_leaf(l[ord[j]]))))){ ord[j+1]=ord[j]; j--; }
@@ -42,7 +43,7 @@ static void scan(void){
   nic=0; dsel=-1;
   for(int i=0;i<n && nic<MAXI;i++){
     struct ramfile *f=l[ord[i]]; struct dicon *d=&ic[nic]; const char *lf=fs_leaf(f); unsigned k=0;
-    for(;lf[k]&&k<63;k++) d->name[k]=lf[k]; d->name[k]=0; d->isdir=f->isdir;
+    for(;lf[k]&&k<NAMEMAX-1;k++) d->name[k]=lf[k]; d->name[u8cut(lf,(int)k)]=0; d->isdir=f->isdir;
     k=0; const char *pre="/Desktop/"; for(;pre[k];k++) d->path[k]=pre[k]; for(unsigned j=0;lf[j]&&k<FS_PATH;j++) d->path[k++]=lf[j]; d->path[k]=0;
     d->icon[0]=0; d->icon_index=0; static struct link sl;
     if(!d->isdir && ends(d->name,".exe")) memcpy(d->icon,d->path,strlen(d->path)+1);
@@ -65,7 +66,7 @@ static void icon_graphic(int x,int y,const struct dicon *d){
   else {
     gfx_round_rect(x+9,y+3,38,50,5,0xC9CED6); gfx_round_rect(x+10,y+4,36,48,4,0xF8F9FB);
     for(int k=0;k<4;k++) gfx_rect(x+16,y+11+k*6,24-(k==3?10:0),2,0xC3C9D2);
-    char nm[64]; stem_of(d,nm); const char *e=nm; for(const char *p=nm;*p;p++) if(*p=='.') e=p+1; char tag[6]; int n=0; for(;e[n]&&n<4&&e!=nm;n++) tag[n]=(e[n]>='a'&&e[n]<='z')? e[n]-32 : e[n]; tag[n]=0;
+    char nm[NAMEMAX]; stem_of(d,nm); const char *e=nm; for(const char *p=nm;*p;p++) if(*p=='.') e=p+1; char tag[20]; int n=0; for(int i=0;i<4&&*e&&e!=nm;i++) n+=u8put(tag+n,ch_upper(u8next(&e))); tag[n]=0;
     if(n){ const struct font *tf=ui(FS_BOLD,10); int w=ui_width(tf,tag,n)+10; gfx_round_rect(x+28-w/2,y+38,w,15,4,ext_color(nm)); ui_text(tf,x+28-w/2+5,y+38+(15-ui_lineh(tf))/2,tag,n,0xFFFFFF); }
   }
 }
@@ -79,37 +80,36 @@ void desktop_draw(void){
     icon_graphic(x+(ICON_W-56)/2,y+8,d);
     if(ren && ren_idx==i){                                         /* in-place rename box */
       int bw=ICON_W-6; gfx_round_rect(x+3,y+68,bw,22,5,0x4C7BC4); gfx_round_rect(x+4,y+69,bw-2,20,4,0xFFFFFF);
-      int shown=renlen; while(shown>0 && ui_width(f,renbuf+(renlen-shown),shown)>bw-14) shown--;
+      int shown=renlen; while(shown>0 && ui_width(f,renbuf+(renlen-shown),shown)>bw-14) shown=renlen-u8fwd(renbuf,renlen-shown);
       if(ren_fresh && shown>0) gfx_rect(x+9,y+72,ui_width(f,renbuf+(renlen-shown),shown),15,0xBFD6FA);
       ui_text(f,x+9,y+69+(20-ui_lineh(f))/2,renbuf+(renlen-shown),shown,0x111827); int cw=ui_width(f,renbuf+(renlen-shown),shown); gfx_rect(x+9+cw,y+72,1,14,0x2563EB);
       continue;
     }
-    char lab[70]; stem_of(d,lab); int n=(int)strlen(lab);
-    int maxw=ICON_W-10; if(ui_width(f,lab,n)>maxw){ while(n>0 && ui_width(f,lab,n)+ui_width(f,"..",2)>maxw) n--; lab[n++]='.'; lab[n++]='.'; lab[n]=0; }
+    char lab[NAMEMAX+4]; stem_of(d,lab); int n=(int)strlen(lab);
+    int maxw=ICON_W-10; if(ui_width(f,lab,n)>maxw){ while(n>0 && ui_width(f,lab,n)+ui_width(f,"..",2)>maxw) n=u8back(lab,n); lab[n++]='.'; lab[n++]='.'; lab[n]=0; }
     int tw=ui_width(f,lab,n), tx=x+(ICON_W-tw)/2, ty=y+70;
     ui_text(f,tx+1,ty+1,lab,n,0x0A1226); ui_text(f,tx,ty,lab,n,0xFFFFFF);
   }
 }
 static void open_icon(int i){ if(i>=0&&i<nic) wm_open(ic[i].path); }
 static void unique_name(const char *base,const char *ext,char *out){
-  for(int k=1;k<100;k++){ char t[100]; if(k==1) snprintf_(t,sizeof t,"/Desktop/%s%s",base,ext); else snprintf_(t,sizeof t,"/Desktop/%s (%d)%s",base,k,ext); if(!fs_find(t)){ unsigned j=0; for(;t[j]&&j<127;j++) out[j]=t[j]; out[j]=0; return; } }
+  for(int k=1;k<100;k++){ char t[120]; if(k==1) snprintf_(t,sizeof t,"/Desktop/%s%s",base,ext); else snprintf_(t,sizeof t,"/Desktop/%s (%d)%s",base,k,ext); if(!fs_find(t)){ unsigned j=0; for(;t[j]&&j<127;j++) out[j]=t[j]; out[j]=0; return; } }
   out[0]=0;
 }
 static void start_rename(int i){ if(i<0||i>=nic) return; ren=1; ren_idx=i; stem_of(&ic[i],renbuf); renlen=(int)strlen(renbuf); ren_fresh=1; dsel=i; desk_focus=1; wm_dirty(); }          /* all selected: typing replaces the name */
 static void commit_rename(void){
   if(!ren) return; ren=0; if(ren_idx<0||ren_idx>=nic||!renlen){ wm_dirty(); return; }
-  if(!ic[ren_idx].isdir && shell_is_link(ic[ren_idx].name) && renlen<60){ memcpy(renbuf+renlen,ic[ren_idx].name+strlen(ic[ren_idx].name)-4,5); renlen+=4; }     /* (it stays a shortcut) */
+  if(!ic[ren_idx].isdir && shell_is_link(ic[ren_idx].name)){ memcpy(renbuf+renlen,ic[ren_idx].name+strlen(ic[ren_idx].name)-4,5); renlen+=4; }     /* (it stays a shortcut) */
   if(!stricmp(renbuf,ic[ren_idx].name)){ wm_dirty(); return; }
-  char np[128]; snprintf_(np,sizeof np,"/Desktop/%s",renbuf);
-  char keep[64]; unsigned k=0; for(;renbuf[k]&&k<63;k++) keep[k]=renbuf[k]; keep[k]=0;
-  if(fs_rename(ic[ren_idx].path,np)==0){ scan(); for(int i=0;i<nic;i++) if(!stricmp(ic[i].name,keep)) dsel=i; }
+  char np[FS_PATH+8]; snprintf_(np,sizeof np,"/Desktop/%s",renbuf);
+  if(fs_rename(ic[ren_idx].path,np)==0){ scan(); for(int i=0;i<nic;i++) if(!stricmp(ic[i].name,renbuf)) dsel=i; }
   wm_dirty();
 }
 static void do_action(int act){
   char p[128];
   switch(act){
-    case A_NEWDIR: unique_name("New folder","",p); if(p[0] && fs_mkdir(p)==0){ scan(); for(int i=0;i<nic;i++){ char q[128]; snprintf_(q,sizeof q,"/Desktop/%s",ic[i].name); if(!stricmp(q,p)){ start_rename(i); break; } } } break;
-    case A_NEWTXT: unique_name("New Text Document",".txt",p); if(p[0]){ struct ramfile *f=fs_create(p); if(f){ fs_flush(); scan(); for(int i=0;i<nic;i++){ char q[128]; snprintf_(q,sizeof q,"/Desktop/%s",ic[i].name); if(!stricmp(q,p)){ start_rename(i); break; } } } } break;
+    case A_NEWDIR: unique_name(tr("New folder"),"",p); if(p[0] && fs_mkdir(p)==0){ scan(); for(int i=0;i<nic;i++) if(!stricmp(ic[i].name,p+9)){ start_rename(i); break; } } break;      /* (behind "/Desktop/") */
+    case A_NEWTXT: unique_name(tr("New Text Document"),".txt",p); if(p[0]){ struct ramfile *f=fs_create(p); if(f){ fs_flush(); scan(); for(int i=0;i<nic;i++) if(!stricmp(ic[i].name,p+9)){ start_rename(i); break; } } } break;
     case A_TERM: proc_spawn_cwd("terminal","terminal /Desktop","/Desktop"); break;
     case A_REFRESH: scan(); break;
     case A_ADD: wm_start_menu(); break;                            /* (it says what to do there) */
@@ -122,12 +122,12 @@ static void do_action(int act){
   wm_dirty();
 }
 static void ctx_setup(int icon){
-  ctx_icon=icon; ctx_n=0; ctx_cb=0;
+  ctx_icon=icon; ctx_n=0; ctx_cb=0;                                              /* lang: the menu (tools/dev/langcheck.py) */
   if(icon>=0){ ctx_lab[ctx_n]="Open"; ctx_act[ctx_n++]=A_OPEN; if(ends(ic[icon].name,".exe") || shell_is_link(ic[icon].name)){ ctx_lab[ctx_n]="Pin to the dock"; ctx_act[ctx_n++]=A_PIN; } ctx_lab[ctx_n]="Rename"; ctx_act[ctx_n++]=A_RENAME; ctx_lab[ctx_n]=0; ctx_act[ctx_n++]=0; ctx_lab[ctx_n]="Delete"; ctx_act[ctx_n++]=A_DELETE; }
   else { ctx_lab[ctx_n]="Add a program..."; ctx_act[ctx_n++]=A_ADD; ctx_lab[ctx_n]="New folder"; ctx_act[ctx_n++]=A_NEWDIR; ctx_lab[ctx_n]="New text document"; ctx_act[ctx_n++]=A_NEWTXT; ctx_lab[ctx_n]=0; ctx_act[ctx_n++]=0;
-         ctx_lab[ctx_n]="Open terminal here"; ctx_act[ctx_n++]=A_TERM; ctx_lab[ctx_n]="Refresh"; ctx_act[ctx_n++]=A_REFRESH; }
+         ctx_lab[ctx_n]="Open terminal here"; ctx_act[ctx_n++]=A_TERM; ctx_lab[ctx_n]="Refresh"; ctx_act[ctx_n++]=A_REFRESH; }      /* lang: end */
 }
-#define CW_ 220
+#define CW_ (ui_lang? 270 : 220)
 static int ctx_h(void){ int h=12; for(int i=0;i<ctx_n;i++) h+= ctx_lab[i]? 32 : 9; return h; }
 static int ctx_item_at(int mx,int my){
   if(!ctx||mx<ctx_x||mx>=ctx_x+CW_||my<ctx_y||my>=ctx_y+ctx_h()) return -1;
@@ -142,12 +142,12 @@ void desktop_ask(const char *title,const char *text,const char *yes,const char *
 static void ask_answer(int yes){ ask=0; wm_dirty(); if(askq.cb){ void (*cb)(int)=askq.cb; askq.cb=0; cb(yes); return; } if(yes){ fs_remove_tree(ask_path); scan(); dsel=-1; } }
 static void ask_draw(void){
   int x,y; ask_pos(&x,&y); wm_shadow(x,y,ASK_W,ASK_H); wm_panel(x,y,ASK_W,ASK_H,12);
-  const struct font *f=ui(FS_REGULAR,14), *b=ui(FS_BOLD,14); char t[100]; int n=(int)strlen(ask_name);
-  snprintf_(t,sizeof t,"Delete \"%s\"?",ask_name);
-  while(n>1 && ui_width(b,t,(int)strlen(t))>ASK_W-40){ n--; char s[64]; memcpy(s,ask_name,(u64)n); s[n]=0; snprintf_(t,sizeof t,"Delete \"%s...\"?",s); }
-  const char *say= askq.cb? askq.text : shell_is_link(ask_path)? "Only the shortcut goes, not what it opens." : "This cannot be undone."; if(askq.cb) snprintf_(t,sizeof t,"%s",askq.title);
+  const struct font *f=ui(FS_REGULAR,14), *b=ui(FS_BOLD,14); char t[NAMEMAX+60]; int n=(int)strlen(ask_name);
+  snprintf_(t,sizeof t,tr("Delete \"%s\"?"),ask_name);
+  while(n>1 && ui_width(b,t,(int)strlen(t))>ASK_W-40){ n=u8back(ask_name,n); char s[NAMEMAX+4]; memcpy(s,ask_name,(u64)n); memcpy(s+n,"...",4); snprintf_(t,sizeof t,tr("Delete \"%s\"?"),s); }
+  const char *say=tr(askq.cb? askq.text : shell_is_link(ask_path)? "Only the shortcut goes, not what it opens." : "This cannot be undone."); if(askq.cb) snprintf_(t,sizeof t,"%s",tr(askq.title));
   ui_text(b,x+20,y+20,t,(int)strlen(t),0xF3F4F6); ui_text(f,x+20,y+48,say,(int)strlen(say),0xC9CED6);
-  const char *const lab[2]={askq.cb? askq.yes : "Delete",askq.cb? askq.no : "Cancel"};
+  const char *const lab[2]={tr(askq.cb? askq.yes : "Delete"),tr(askq.cb? askq.no : "Cancel")};
   for(int i=0;i<2;i++){ int bx=x+ASK_W-220+i*106, by=y+ASK_H-50, l=(int)strlen(lab[i]);
     if(i==0) gfx_round_rect(bx,by,96,34,8,askq.cb? wm_accent() : ask_hover==0? 0xEF4444 : 0xDC2626); else gfx_round_rect_alpha(bx,by,96,34,8,0xFFFFFF,ask_hover==1? 60 : 36);
     ui_text(f,bx+48-ui_width(f,lab[i],l)/2,by+(34-ui_lineh(f))/2,lab[i],l,0xFFFFFF); }
@@ -160,7 +160,7 @@ void desktop_ctx_draw(int over_dock){
   for(int i=0;i<ctx_n;i++){
     if(!ctx_lab[i]){ gfx_rect_alpha(ctx_x+12,y+4,CW_-24,1,0xFFFFFF,36); y+=9; continue; }
     if(i==ctx_hover) gfx_round_rect_alpha(ctx_x+6,y,CW_-12,30,8,0xFFFFFF,30);
-    ui_text(f,ctx_x+18,y+(30-ui_lineh(f))/2,ctx_lab[i],(int)strlen(ctx_lab[i]),ctx_act[i]==A_DELETE? 0xF87171 : 0xF3F4F6); y+=32;
+    const char *l=tr(ctx_lab[i]); ui_text(f,ctx_x+18,y+(30-ui_lineh(f))/2,l,(int)strlen(l),ctx_act[i]==A_DELETE? 0xF87171 : 0xF3F4F6); y+=32;
   }
 }
 int desktop_ctx_click(int mx,int my){                               /* returns 1 if the click was consumed */
@@ -193,12 +193,12 @@ void desktop_rclick(int mx,int my){
 void desktop_defocus(void){ desk_focus=0; if(ren){ ren=0; } ctx=0; wm_dirty(); }
 int desktop_has_focus(void){ return desk_focus; }
 int desktop_key(int vk,int ch){                                      /* returns 1 if consumed */
-  if(ask){ if(ch==13||ch=='y') ask_answer(1); else if(vk==0x1B||ch=='n') ask_answer(0); return 1; }
+  if(ask){ if(ch==13||vk=='Y') ask_answer(1); else if(vk==0x1B||vk=='N') ask_answer(0); return 1; }
   if(ren){
     if(ch==13) commit_rename();
     else if(ch==27||vk==0x1B){ ren=0; wm_dirty(); }
-    else if(ch==8){ if(ren_fresh){ renlen=0; renbuf[0]=0; ren_fresh=0; } else if(renlen) renbuf[--renlen]=0; wm_dirty(); }
-    else if(ch>=32 && ch<127 && (ren_fresh? (renlen=0,renbuf[0]=0,ren_fresh=0,1) : 1) && renlen<60 && !(ch=='/'||ch=='\\'||ch==':'||ch=='*'||ch=='?'||ch=='"'||ch=='<'||ch=='>'||ch=='|')){ renbuf[renlen++]=(char)ch; renbuf[renlen]=0; wm_dirty(); }
+    else if(ch==8){ if(ren_fresh){ renlen=0; renbuf[0]=0; ren_fresh=0; } else { renlen=u8back(renbuf,renlen); renbuf[renlen]=0; } wm_dirty(); }
+    else if(ch>=32 && ch!=127 && !(ch=='/'||ch=='\\'||ch==':'||ch=='*'||ch=='?'||ch=='"'||ch=='<'||ch=='>'||ch=='|') && (ren_fresh? (renlen=0,renbuf[0]=0,ren_fresh=0,1) : 1) && renlen<NAMEMAX-12){ renlen+=u8put(renbuf+renlen,(u32)ch); renbuf[renlen]=0; wm_dirty(); }
     return 1;
   }
   if(ctx){ if(vk==0x1B||ch==27){ ctx=0; wm_dirty(); return 1; } }

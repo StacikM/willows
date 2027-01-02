@@ -3,10 +3,10 @@
 #define MAXTI 32
 #define TI_W 28
 #define TI_PX 20
-struct ti { u8 used, hidden, hasguid; int owner; u32 uid, msg, ver; u64 hwnd; u8 guid[16]; char tip[128]; u32 px[TI_PX*TI_PX]; };
+struct ti { u8 used, hidden, hasguid; int owner; u32 uid, msg, ver; u64 hwnd; u8 guid[16]; char tip[256]; u32 px[TI_PX*TI_PX]; };
 static struct ti tis[MAXTI];
 static int ti_hover=-1;                                              /* place in the row */
-static struct { int on, icon, hover; u32 t; u64 hwnd; u32 uid; char title[64], text[256]; u32 px[32*32]; } bal;     /* icon: 0 none, 1 px */
+static struct { int on, icon, hover; u32 t; u64 hwnd; u32 uid; char title[130], text[520]; u32 px[32*32]; } bal;     /* icon: 0 none, 1 px */
 #define BAL_W 340
 #define BAL_TIME 8000
 static int ti_room(void){ return gfx_w<1200? 4 : 8; }
@@ -60,7 +60,9 @@ static void ti_popups(void){
     u32 c= bal.hover==2? 0xFFFFFF : 0x94A3B8; gfx_line_aa(x+BAL_W-22,y+14,x+BAL_W-14,y+22,24,c); gfx_line_aa(x+BAL_W-14,y+14,x+BAL_W-22,y+22,24,c); }
   if(ti_hover>=0 && ti_hover<n && !tray_open && !get(g_menu_win) && tis[at[ti_hover]].tip[0]) tooltip(ti_x0()+ti_hover*TI_W+TI_W/2,dock_y()-8,tis[at[ti_hover]].tip);
 }
-static void ti_text(char *out,int max,const u8 *p,int chars,int wide){ int k=0; for(int i=0;i<chars && k<max-1;i++){ u32 c= wide? ((const u16*)p)[i] : p[i]; if(!c) break; if(c=='\r') continue; out[k++]= c=='\n' || c=='\t'? ' ' : c<0x80? (char)c : '?'; } out[k]=0; }
+static void ti_text(char *out,int max,const u8 *p,int chars,int wide){
+  int n=0, k=0; if(wide) n=u16nto8((const u16*)p,chars,out,max); else { for(;n<chars && n<max-1 && p[n];n++) out[n]=(char)p[n]; out[n]=0; }
+  for(int i=0;i<n;i++) if(out[i]!='\r') out[k++]= out[i]=='\n' || out[i]=='\t'? ' ' : out[i]; out[k]=0; }
 /* NOTIFYICONDATA: cbSize 0, hWnd 8, uID 16, uFlags 20, uCallbackMessage 24, hIcon 32, szTip 40; behind it the A and W versions differ */
 static i32 notify_icon(u32 op,const u8 *d,int wide){
   static const u16 off[2][8]={ {168,172,176,432,436,500,504,520}, {296,300,304,816,820,948,952,968} };     /* dwState, dwStateMask, szInfo, uVersion, szInfoTitle, dwInfoFlags, guidItem, hBalloonIcon */

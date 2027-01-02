@@ -79,7 +79,7 @@ static struct kobj *ko_new(int kind){
   set_err(8); return 0;
 }
 static int name_eq(const char *a, const char *b){ for(;*a||*b;a++,b++) if((*a|32)!=(*b|32)) return 0; return 1; }
-static void w2a_(const u16 *w, char *a, int n){ int i=0; for(;w&&w[i]&&i<n-1;i++) a[i]=w[i]<0x80? (char)w[i] : '?'; a[i]=0; }
+#define w2a_ u16to8
 static struct kobj *ko_named(const char *name, int kind, int create, int *existed){   /* names: "Local\x" and "Global\x" mean x */
   if(existed) *existed=0;
   if(!name || !*name) return create? ko_new(kind) : 0;
@@ -661,10 +661,10 @@ static char *thread_name_slot(HANDLE h){
   return 0;
 }
 static u32 WINAPI_ t_SetThreadDescription(HANDLE h, const u16 *d){
-  char *n=thread_name_slot(h); if(!n) return 0xC0000008; int i=0; for(;d && d[i] && i<31;i++) n[i]= d[i]<0x80? (char)d[i] : '?'; n[i]=0; return 0;
+  char *n=thread_name_slot(h); if(!n) return 0xC0000008; u16to8(d,n,32); return 0;
 }
 static u32 WINAPI_ t_GetThreadDescription(HANDLE h, u16 **d){
-  char *n=thread_name_slot(h); u16 *s=heap_alloc_prog(64); if(!s) return 0xC0000017; int i=0; for(;n && n[i];i++) s[i]=(u8)n[i]; s[i]=0; if(d) *d=s; return 0;
+  char *n=thread_name_slot(h); u16 *s=heap_alloc_prog(64); if(!s) return 0xC0000017; u8to16(n,s,32); if(d) *d=s; return 0;
 }
 static BOOL WINAPI_ t_SetThreadPriority(HANDLE h, int p){ (void)h;(void)p; return 1; }
 static int WINAPI_ t_GetThreadPriority(HANDLE h){ (void)h; return 0; }

@@ -4,8 +4,8 @@
 typedef u32 DWORD; typedef i32 BOOL; typedef u64 HANDLE;
 void win32_set_last_error(u32 e);
 static void *K32(const char *n){ return win32_resolve("kernel32",n); }
-static void w2a(const u16 *w, char *a, int n){ int i=0; for(;w&&w[i]&&i<n-1;i++) a[i]= w[i]<0x80? (char)w[i] : '?'; a[i]=0; }
-static int a2w(const char *a, u16 *w, int n){ int i=0; for(;a[i]&&i<n-1;i++) w[i]=(u8)a[i]; w[i]=0; return i; }
+#define w2a u16to8
+#define a2w u8to16
 #define ERR_BROKEN_PIPE 109
 #define ERR_NO_DATA 232
 #define ERR_PIPE_CONNECTED 535
@@ -307,8 +307,7 @@ static BOOL WINAPI i_SetFileInformationByHandle(u64 h, int cls, void *info, DWOR
   switch(cls){
     case 3: case 22: {                                                                   /* FileRenameInfo(Ex): flags/replace at 0, name length at 16, name at 20 */
       if(n<20){ e=87; break; }
-      u32 len=*(u32 *)(in+16)/2; char t[520]; u32 i=0; const u16 *w=(const u16 *)(in+20);
-      for(;i<len && i<519;i++) t[i]= w[i]<0x80? (char)w[i] : '_'; t[i]=0;
+      char t[520]; u16nto8((const u16 *)(in+20),(int)(*(u32 *)(in+16)/2),t,sizeof t);
       const char *p=t; if(p[0]=='\\' && p[1]=='?' && p[2]=='?' && p[3]=='\\') p+=4; if(p[0]=='\\' && p[1]=='\\' && p[2]=='?' && p[3]=='\\') p+=4;   /* \??\C:\... */
       int replace= cls==3? in[0]!=0 : (*(u32 *)in&1)!=0;
       e=fs_handle_rename(h,p,replace);
@@ -329,8 +328,8 @@ static BOOL WINAPI i_GetFileInformationByHandleEx(u64 h, int cls, void *info, DW
   switch(cls){
     case 0: if(n<40) break; memset(o,0,40); for(int i=0;i<4;i++) *(u64 *)(o+i*8)=t; *(u32 *)(o+32)=attr; return 1;            /* FileBasicInfo */
     case 1: if(n<24) break; memset(o,0,24); *(u64 *)o=(f->size+4095)&~4095ull; *(u64 *)(o+8)=f->size; *(u32 *)(o+16)=1; o[21]=(u8)f->isdir; return 1;   /* FileStandardInfo */
-    case 2: { if(n<6) break; u32 k=0, max=(n-4)/2; u16 *w=(u16 *)(o+4);                 /* FileNameInfo: the path without the drive */
-      if(k<max) w[k++]='\\'; for(const char *q=f->name; *q && k<max; q++) w[k++]= *q=='/'? '\\' : (u8)*q;
+    case 2: { if(n<6) break; u32 k=0, max=(n-4)/2; u16 *w=(u16 *)(o+4), t[FS_PATH+1];   /* FileNameInfo: the path without the drive */
+      u8to16(f->name,t,FS_PATH+1); if(k<max) w[k++]='\\'; for(const u16 *q=t; *q && k<max; q++) w[k++]= *q=='/'? '\\' : *q;
       *(u32 *)o=k*2; return 1; }
     case 9: if(n<8) break; *(u32 *)o=attr; *(u32 *)(o+4)=0; return 1;                    /* FileAttributeTagInfo */
     default: win32_set_last_error(87); return 0;
@@ -345,7 +344,7 @@ static BOOL WINAPI i_GetDiskFreeSpaceExW(const u16 *p, u64 *avail, u64 *total, u
 static DWORD final_path(u64 h, char *out, DWORD n, int wide){
   struct ramfile *f=fs_handle_file(h); if(!f){ win32_set_last_error(ERR_INVALID_HANDLE); return 0; }
   char t[FS_PATH+8]="\\\\?\\"; int k=4+fs_winpath(f->name,t+4,sizeof t-4);
-  if(wide){ if(n<=(DWORD)k) return (DWORD)k+1; a2w(t,(u16*)out,(int)n); } else { if(n<=(DWORD)k) return (DWORD)k+1; memcpy(out,t,k+1); } return (DWORD)k;
+  if(wide){ k=u8len16(t); if(n<=(DWORD)k) return (DWORD)k+1; a2w(t,(u16*)out,(int)n); } else { if(n<=(DWORD)k) return (DWORD)k+1; memcpy(out,t,k+1); } return (DWORD)k;
 }
 static DWORD WINAPI i_GetFinalPathNameByHandleA(u64 h, char *out, DWORD n, DWORD fl){ (void)fl; return final_path(h,out,n,0); }
 static DWORD WINAPI i_GetFinalPathNameByHandleW(u64 h, u16 *out, DWORD n, DWORD fl){ (void)fl; return final_path(h,(char*)out,n,1); }

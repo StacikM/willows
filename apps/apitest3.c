@@ -311,12 +311,46 @@ static void window_checks(void){
   check("a key's character comes before the key's release", got && API(user32, PeekMessageA)(&m, w, 0x100, 0x109, 1) && m.message == 0x102 && m.wParam == 'a' && API(user32, PeekMessageA)(&m, w, 0x100, 0x109, 1) && m.message == 0x101);
   hook_checks(w, dc); API(user32, DestroyWindow)(w);
 }
+/* Russian: text between UTF-16, UTF-8 and the old code pages, file names, letters' case, and dates as Windows writes them */
+typedef struct { DWORD attr, ct[2], at[2], wt[2], sizeHigh, sizeLow, r0, r1; WCHAR name[260], alt[14]; } FINDW;
+IMP(kernel32, int, MultiByteToWideChar, (UINT, DWORD, const char*, int, WCHAR*, int))
+IMP(kernel32, int, WideCharToMultiByte, (UINT, DWORD, const WCHAR*, int, char*, int, const char*, BOOL*))
+IMP(kernel32, HANDLE, FindFirstFileW, (const WCHAR*, FINDW*))
+IMP(kernel32, int, lstrcmpiW, (const WCHAR*, const WCHAR*))
+IMP(kernel32, int, GetDateFormatEx, (const WCHAR*, DWORD, const SYSTEMTIME*, const WCHAR*, WCHAR*, int, const WCHAR*))
+IMP(kernel32, DWORD, LocaleNameToLCID, (const WCHAR*, DWORD))
+IMP(kernel32, DWORD, GetUserDefaultLCID, (void))
+IMP(kernel32, int, GetUserDefaultLocaleName, (WCHAR*, int))
+IMP(user32, WCHAR*, CharUpperW, (WCHAR*))
+static int same(const WCHAR *a, const WCHAR *b){ while(*a && *a == *b){ a++; b++; } return *a == *b; }
+static void text_checks(void){
+  WCHAR w[64]; char b[64]; BOOL lost = 0;
+  int n = API(kernel32, MultiByteToWideChar)(65001, 0, u8"Ёж, мир", -1, w, 64), m = API(kernel32, WideCharToMultiByte)(65001, 0, w, -1, b, 64, 0, 0);
+  check("UTF-8 to UTF-16 and back", n == 8 && same(w, W("Ёж, мир")) && m == 13 && !strcmp(b, u8"Ёж, мир"));
+  n = API(kernel32, MultiByteToWideChar)(1251, 0, "\xCF\xF0\xE8\xE2\xE5\xF2 \xA8", -1, w, 64); m = API(kernel32, WideCharToMultiByte)(1251, 0, W("Ёж漢"), -1, b, 64, 0, &lost);
+  check("code page 1251", n == 9 && same(w, W("Привет Ё")) && m == 4 && !strcmp(b, "\xA8\xE6?") && lost);
+  n = API(kernel32, WideCharToMultiByte)(65001, 0, W("мир"), -1, b, 5, 0, 0); check("a buffer that is too small is an error, not half a letter", !n && API(kernel32, GetLastError)() == 122);
+  const char *old = u8"C:\\Temp\\Письмо маме.txt"; API(kernel32, CreateDirectoryA)("C:\\Temp", 0); DWORD k = 0; FINDW fd;
+  HANDLE h = API(kernel32, CreateFileW)(W("C:\\Temp\\Письмо маме.txt"), 0x40000000, 0, 0, 2, 0, 0); API(kernel32, WriteFile)(h, "hello", 5, &k, 0); API(kernel32, CloseHandle)(h);
+  check("a Russian file name, and the same in capitals", has_text(old, "hello") && has_text(u8"C:\\TEMP\\ПИСЬМО МАМЕ.TXT", "hello"));
+  h = API(kernel32, FindFirstFileW)(W("C:\\Temp\\письмо*.txt"), &fd); check("FindFirstFileW gives the name as it was written", h != (HANDLE)~0ull && same(fd.name, W("Письмо маме.txt")));
+  API(kernel32, FindClose)(h); check("DeleteFile", API(kernel32, DeleteFileA)(old) && !has_text(old, "hello"));
+  WCHAR up[] = u"ёлка, été"; check("capital letters", same(API(user32, CharUpperW)(up), W("ЁЛКА, ÉTÉ")) && !API(kernel32, lstrcmpiW)(W("Ёлка"), W("ёЛКА")));
+  SYSTEMTIME t = {2027, 1, 0, 2, 0, 0, 0, 0}; n = API(kernel32, GetDateFormatEx)(W("ru-RU"), 0, &t, W("dddd, d MMMM yyyy"), w, 64, 0);
+  check("a date in Russian", n && same(w, W("суббота, 2 января 2027")) && API(kernel32, LocaleNameToLCID)(W("ru-RU"), 0) == 0x419);
+}
+/* `apitest3 language`: what programs are told about the user's language, and a text of Willows' own (TESTS.sh, after Russian was chosen in Settings) */
+static int language(void){
+  WCHAR w[16]; char b[32] = "", d[64] = ""; SYSTEMTIME t = {2027, 1, 0, 2, 0, 0, 0, 0}; API(kernel32, GetUserDefaultLocaleName)(w, 16); API(kernel32, WideCharToMultiByte)(65001, 0, w, -1, b, 32, 0, 0);
+  API(kernel32, GetDateFormatA)(0x400, 2, &t, 0, d, 64); printf("%04x %s, %s, %s\n", API(kernel32, GetUserDefaultLCID)(), b, d, T("Delete")); return 0;
+}
 int main(int argc, char **argv){
+  if(argc > 1 && !strcmp(argv[1], "language")) return language();
   if(argc > 1 && !strcmp(argv[1], "argv")){ own_argv(); return 7; }
   if(argc > 1 && !strcmp(argv[1], "gdi")){
     HANDLE hi = API(kernel32, GetModuleHandleA)(0); WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = wndproc; wc.hInstance = hi; wc.lpszClassName = "WGDITEST"; wc.hCursor = API(user32, LoadCursorA)(0, (const char*)32512ull); API(user32, RegisterClassA)(&wc);
     wnd = API(user32, CreateWindowExA)(0, "WGDITEST", "GDI showcase", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 660, 470, 0, 0, hi, 0);
     MSG msg; while(API(user32, GetMessageA)(&msg, 0, 0, 0)){ API(user32, TranslateMessage)(&msg); API(user32, DispatchMessageA)(&msg); } return 0;
   }
-  verbose = argc > 1; run_checks(); exception_checks(); path_checks(); stack_checks(); system_checks(); fiber_checks(); window_checks(); argv_checks(); printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
+  verbose = argc > 1; run_checks(); exception_checks(); path_checks(); stack_checks(); system_checks(); fiber_checks(); window_checks(); text_checks(); argv_checks(); printf("\n%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails;
 }

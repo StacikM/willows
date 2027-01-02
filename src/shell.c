@@ -12,7 +12,7 @@ int shell_is_link(const char *n){ return ends_with(n,".lnk") || ends_with(n,".ur
 static const char *leaf_of(const char *p){ const char *l=p; for(;*p;p++) if(*p=='/'||*p=='\\') l=p+1; return l; }
 static void copy(char *d, const char *s, u32 n){ u32 i=0; for(;s[i]&&i<n-1;i++) d[i]=s[i]; d[i]=0; }
 static void text16(const u16 *w, char *out, u32 n){                       /* a shortcut's text, with %variables% filled in */
-  char t[1040]; u32 i=0; for(;w[i]&&i<sizeof t-1;i++) t[i]= w[i]<0x80? (char)w[i] : '?'; t[i]=0;
+  char t[1040]; u32 i=(u32)u16to8(w,t,sizeof t);
   u32 (WINAPI *expand)(const char*,char*,u32)=win32_resolve("kernel32","ExpandEnvironmentStringsA"); char e[512]; int var=0; for(u32 k=0;t[k];k++) var|= t[k]=='%';
   copy(out, var && expand && i<400 && expand(t,e,sizeof e)<=sizeof e? e : t, n);
 }
@@ -30,7 +30,7 @@ int shell_link(const char *path, struct link *l){
   if(!l->icon[0] || !fs_find(l->icon)){ copy(l->icon,l->target,sizeof l->icon); l->icon_index=0; }
   return l->target[0]!=0;
 }
-static void wide(u16 *d, const char *s, u32 n){ u32 i=0; for(;s[i]&&i<n-1;i++) d[i]=(u8)s[i]; d[i]=0; }
+static void wide(u16 *d, const char *s, u32 n){ u8to16(s,d,(int)n); }
 int shell_link_write(const char *path, const struct link *l){
   static struct lnk raw; static u8 out[16384]; memset(&raw,0,sizeof raw); raw.show=1; raw.icon_index=l->icon_index;
   wide(raw.target,l->target,260); wide(raw.args,l->args,1040); wide(raw.dir,l->dir,260); if(stricmp(l->icon,l->target)) wide(raw.icon,l->icon,260);
@@ -50,11 +50,11 @@ int shell_run(const char *target, const char *args, const char *dir){
 int shell_open(const char *path){
   if(shell_is_link(path)){ static struct link l; if(fs_find(path)) return shell_link(path,&l)? shell_run(l.target,l.args,l.dir) : -1; }
   char c[FS_PATH]; fs_canon(path,c,sizeof c); char full[FS_PATH+1]; unsigned k=0; full[k++]='/'; for(const char *q=c;*q;) full[k++]=*q++; full[k]=0;
-  if(!c[0] || fs_isdir(full)){ char cmd[300]; snprintf_(cmd,sizeof cmd,"files %s",full); return proc_spawn_cwd("files",cmd,""); }
+  if(!c[0] || fs_isdir(full)){ char cmd[300]; snprintf_(cmd,sizeof cmd,"files \"%s\"",full); return proc_spawn_cwd("files",cmd,""); }
   struct ramfile *f=fs_find(full); if(!f) return -1;
   const char *lf=fs_leaf(f); char cmd[300];
-  if(ends_with(lf,".exe")){ char dir[FS_PATH]; unsigned n=(unsigned)strlen(c); while(n>0 && c[n-1]!='/') n--; memcpy(dir,c,n? n-1 : 0); dir[n? n-1 : 0]=0; snprintf_(cmd,sizeof cmd,"%s",lf);
+  if(ends_with(lf,".exe")){ char dir[FS_PATH]; unsigned n=(unsigned)strlen(c); while(n>0 && c[n-1]!='/') n--; memcpy(dir,c,n? n-1 : 0); dir[n? n-1 : 0]=0; snprintf_(cmd,sizeof cmd,"\"%s\"",lf);
     if(!fs_load(f)) return -1; proc_set_next_exe(f->name); return proc_spawn_data(lf,f->data,f->size,cmd,dir); }      /* (this file, also when a built-in program has the same name) */
-  if(ends_with(lf,".html")||ends_with(lf,".htm")){ snprintf_(cmd,sizeof cmd,"browser %s",full); return proc_spawn_cwd("browser",cmd,""); }
-  (void)is_text; snprintf_(cmd,sizeof cmd,"notes %s",full); return proc_spawn_cwd("notes",cmd,"");     /* text and everything else: the editor */
+  if(ends_with(lf,".html")||ends_with(lf,".htm")){ snprintf_(cmd,sizeof cmd,"browser \"%s\"",full); return proc_spawn_cwd("browser",cmd,""); }
+  (void)is_text; snprintf_(cmd,sizeof cmd,"notes \"%s\"",full); return proc_spawn_cwd("notes",cmd,"");     /* text and everything else: the editor */
 }

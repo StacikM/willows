@@ -21,6 +21,7 @@ PY
 [ -f "$D/fat12.img" ] || { qemu-img convert -f raw -O raw "fat:floppy:12:$T/src" "$T/i" && mv "$T/i" "$D/fat12.img" && cp "$T/qemu.txt" "$D/fat12.txt"; }
 [ -f "$D/fat16.img" ] || { qemu-img convert -f raw -O raw "fat:16:$T/src" "$T/i" && mv "$T/i" "$D/fat16.img" && cp "$T/qemu.txt" "$D/fat16.txt"; }
 
+for i in fat32 exfat; do grep -q Ёлка "$D/$i.txt" 2>/dev/null || rm -f "$D/$i.img" "$D/$i.txt"; done      # (made before the Russian names were added)
 [ -f "$D/fat32.img" ] && [ -f "$D/exfat.img" ] && exit 0
 K=/lib/modules/$(uname -r); [ -r "$K/vmlinuz" ] || { echo "no readable kernel in $K: fat32.img and exfat.img are not made"; exit 0; }
 mkdir -p "$T/root/m" "$T/root/mnt" "$T/root/dev"

@@ -217,16 +217,13 @@ void gfx_blit(int x,int y,int w,int h,const u32 *src){
 /* ---- text ---- */
 int text_sharp=1;
 static int utf8(const char *s, int n, u32 *cp){                    /* decode one code point; returns bytes used */
-  u8 c=(u8)s[0];
-  if(c<0x80){ *cp=c; return 1; }
-  if((c&0xE0)==0xC0 && n>=2){ *cp=((c&0x1F)<<6)|(s[1]&0x3F); return 2; }
-  if((c&0xF0)==0xE0 && n>=3){ *cp=((c&0x0F)<<12)|((s[1]&0x3F)<<6)|(s[2]&0x3F); return 3; }
-  if((c&0xF8)==0xF0 && n>=4){ *cp=0xFFFD; return 4; }
-  *cp=c; return 1;                                                    /* Latin-1 byte or stray byte */
+  u8 c=(u8)s[0]; if(c<0x80 || n<2){ *cp=c; return 1; }
+  const char *p=s; *cp=u8next(&p); if(p-s>n){ *cp=c; return 1; } return (int)(p-s);
 }
 static const struct fglyph *glyph_of(const struct font *f, u32 cp){
   int lo=0, hi=f->nglyph-1;
   while(lo<=hi){ int mid=(lo+hi)/2; u32 c=f->g[mid].cp; if(c==cp) return &f->g[mid]; if(c<cp) lo=mid+1; else hi=mid-1; }
+  if((cp>=0x300 && cp<0x370) || (cp>=0x200B && cp<0x2010) || cp==0xFE0F || cp==0xFEFF) return NULL;      /* an accent on its own, marks without a picture: nothing, and no room */
   if(cp!='?') return glyph_of(f,'?');
   return NULL;
 }

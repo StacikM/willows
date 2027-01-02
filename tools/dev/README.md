@@ -58,5 +58,6 @@
 - LibreWolf: `mktest.sh "set MOZ_DISABLE_SOCKET_PROCESS=1 MOZ_DISABLE_CONTENT_SANDBOX=1" "/Downloads/librewolf/LibreWolf/librewolf.exe"`, then
   `MEM=6144 drive.py --reuse "until:CPU exception:200" wait30 at500,101 mb1 wait0.3 mb0 typefile:///C:/Documents/hello.html ret wait25 shot1`
   (it needs more than 3 GB of RAM; Willows uses the memory above 4 GB for programs' pages and images).
+- `langcheck.py` compares the texts in the sources (`tr("...")`, `T("...")` and the tables marked `/* lang: NAME */`) with `src/lang_ru.inc`: it lists those without a Russian translation and translations nothing uses. Exit status 0: complete.
 - `tools/mkiconfont.py` rebuilds `files/Windows/Fonts/WillowsIcons.ttf`, the caption-button icon font that DirectWrite serves as "Segoe Fluent Icons" / "Segoe MDL2 Assets".
 - With `TRACE=1` the serial log also shows pipe traffic (`[pipe]`), completion-port packets (`[iocp]`), cross-thread posted messages (`[msg]`) and top-level window activity (`[wm]`).

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "winui.h"
+#include "u8.h"
 #define IMG_MAXPIX (6 * 1000 * 1000)
 #include "web/layout.h"
 static void js_page_run(void); static void js_after(void); static int js_dispatch(int node, const char *type, int x, int y, int key);
@@ -571,7 +572,7 @@ static void paint(HANDLE dc){
   for(int b = 0; b < 3; b++){ fill(dc, 8 + b * 38, 7, 32, 30, can[b] ? 0xFFE5E7EB : 0xFFF3F4F6); text_at(dc, fb, 8 + b * 38 + 10, 9, bl[b], 1, can[b] ? 0xFF1F2937 : 0xFFB0B5BD); }
   int ux = 8 + 3 * 38 + 6, uw = view_w + SCROLLW - ux - 10;
   fill(dc, ux, 7, uw, 30, url_focus ? 0xFF3B82F6 : 0xFFB8BEC8); fill(dc, ux + 1, 8, uw - 2, 28, 0xFFFFFFFF);
-  int shown = url_len; while(shown > 0 && font_w(fs, url_text + (url_len - shown), shown) > uw - 24) shown--;
+  int shown = url_len; while(shown > 0 && font_w(fs, url_text + (url_len - shown), shown) > uw - 24) shown = url_len - u8_fwd(url_text, url_len - shown);
   if(url_focus && url_sel) fill(dc, ux + 8, 11, font_w(fs, url_text + (url_len - shown), shown) + 4, 22, 0xFFBFD7FF);
   text_at(dc, fs, ux + 10, 12, url_text + (url_len - shown), shown, 0xFF1F2937);
   if(url_focus && !url_sel){ int cw = font_w(fs, url_text + (url_len - shown), shown); fill(dc, ux + 10 + cw, 12, 1, 20, 0xFF1F2937); }
@@ -676,14 +677,14 @@ static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
       if(url_focus){
         if(c == 13){ url_sel = 0; if(url_len) navigate(url_text, 1); }
         else if(c == 27){ url_focus = 0; repaint(); }
-        else if(c == 8){ if(url_sel){ url_len = 0; url_text[0] = 0; url_sel = 0; repaint(); } else if(url_len){ url_text[--url_len] = 0; repaint(); } }
-        else if((c >= 32 && c < 127) || (c >= 160 && c < 256)){ if(url_sel){ url_len = 0; url_sel = 0; } if(url_len < 598){ if(c >= 160){ url_text[url_len++] = (char)(0xC0 | (c >> 6)); c = 0x80 | (c & 0x3F); } url_text[url_len++] = (char)c; url_text[url_len] = 0; } repaint(); }
+        else if(c == 8){ if(url_sel){ url_len = 0; url_text[0] = 0; url_sel = 0; repaint(); } else if(url_len){ url_len = u8_back(url_text, url_len); url_text[url_len] = 0; repaint(); } }
+        else if(u8_types(c)){ if(url_sel){ url_len = 0; url_sel = 0; } if(url_len < 596){ url_len += u8_put(url_text + url_len, c); url_text[url_len] = 0; } repaint(); }
       } else if(g_focus >= 0){
         int n = g_focus; const char *cv = ctl_value(n); int l = (int)strlen(cv);
         if(c == 13){ if(ctl_type(n) == 5){ char *nv = malloc(l + 2); memcpy(nv, cv, l); nv[l] = '\n'; nv[l + 1] = 0; free(N(n).value); N(n).value = nv; } else { int f = form_of(n); if(f >= 0) submit_form(f, -1); } }
         else if(c == 27){ g_focus = -1; }
         else if(c == 8){ if(l > 0){ char *nv = strdup(cv); int k = l - 1; while(k > 0 && ((unsigned char)nv[k] & 0xC0) == 0x80) k--; nv[k] = 0; free(N(n).value); N(n).value = nv; } }
-        else if((c >= 32 && c < 127) || (c >= 160 && c < 256)){ char *nv = malloc(l + 3); memcpy(nv, cv, l); if(c >= 160){ nv[l++] = (char)(0xC0 | (c >> 6)); c = 0x80 | (c & 0x3F); } nv[l] = (char)c; nv[l + 1] = 0; free(N(n).value); N(n).value = nv; }
+        else if(u8_types(c)){ char *nv = malloc(l + 4); memcpy(nv, cv, l); l += u8_put(nv + l, c); nv[l] = 0; free(N(n).value); N(n).value = nv; }
         if(js_ctx && g_focus >= 0 && c != 13){ js_dispatch(g_focus, "input", 0, 0, 0); js_after(); }
         repaint();
       } else {

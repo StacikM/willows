@@ -7,6 +7,7 @@
 #include <ctype.h>
 #include <stdarg.h>
 #include "winui.h"
+#include "u8.h"
 
 static int strncasecmp_(const char *a, const char *b, int n){ for(; n; n--, a++, b++){ int x = tolower((unsigned char)*a), y = tolower((unsigned char)*b); if(x != y) return x - y; if(!x) return 0; } return 0; }
 static int stricmp_(const char *a, const char *b){ for(;; a++, b++){ int x = tolower((unsigned char)*a), y = tolower((unsigned char)*b); if(x != y) return x - y; if(!x) return 0; } }
@@ -14,7 +15,7 @@ static int stricmp_(const char *a, const char *b){ for(;; a++, b++){ int x = tol
 /* ---------------------------------------------------------------- screen model */
 #define MAXL 3000
 #define MAXC 240
-struct cell { unsigned char ch, col, bg; };
+struct cell { unsigned short ch; unsigned char col, bg; };        /* ch: the character (Unicode), 0: nothing was written here */
 static struct cell scr[MAXL][MAXC];
 static int head, nl = 1, ocol, ocolor, obg;               /* ring of lines; current output line is nl-1 */
 static int cols = 80, rows = 24, cw = 9, chh = 20, view_off;
@@ -35,13 +36,20 @@ static void goto_line(int t){                          /* move the cursor to rin
   ovr = -1; while(nl - 1 < t) new_line();
   ovr = (t == nl - 1) ? -1 : t;
 }
-static void put_char(unsigned char c){
+static void put_char(unsigned c){
   if(c == '\n') new_line();
   else if(c == '\r') ocol = 0;
   else if(c == '\b'){ if(ocol) ocol--; }
   else if(c == '\t'){ do put_char(' '); while(ocol % 8); }
-  else if(c >= 32 || c >= 128){ if(ocol >= cols || ocol >= MAXC) new_line(); LINE(curl())[ocol].ch = c; LINE(curl())[ocol].col = ocolor; LINE(curl())[ocol].bg = obg; ocol++; }
+  else if(c >= 32){ if(ocol >= cols || ocol >= MAXC) new_line(); LINE(curl())[ocol].ch = c > 0xFFFF ? 0xFFFD : c; LINE(curl())[ocol].col = ocolor; LINE(curl())[ocol].bg = obg; ocol++; }
 }
+static void put_byte(unsigned char b){                 /* output is UTF-8, and a program's may stop in the middle of a character: the rest comes with the next piece */
+  static unsigned part, left;
+  if(left && (b & 0xC0) == 0x80){ part = part << 6 | (b & 0x3F); if(!--left) put_char(part); return; }
+  if(left){ left = 0; put_char(0xFFFD); }
+  if(b < 0x80) put_char(b); else if(b < 0xC2 || b > 0xF4) put_char(0xFFFD); else { left = u8n_(b) - 1; part = b & (0x3F >> left); }
+}
+static void put_bytes(const char *s, int n){ for(int i = 0; i < n; i++) put_byte((unsigned char)s[i]); }
 static void csi(char f, int *p, int np){               /* cursor movement and erase, as sent by SetConsoleCursorPosition, system("cls") etc. */
   int a = np > 0 && p[0] ? p[0] : 1; if(ocol >= cols && f >= 'A' && f <= 'D') ocol = cols - 1;      /* after a full row the cursor is still on its last character */
   switch(f){
@@ -88,7 +96,7 @@ static void term_write(const char *s){                /* interprets ESC[..m colo
       continue;
     }
     if(*s == 27) continue;
-    put_char((unsigned char)*s);
+    put_byte((unsigned char)*s);
   }
 }
 
@@ -128,7 +136,9 @@ static int write_file(const char *name, const char *data, int len){
   API(kernel32, CloseHandle)(h); return 1;
 }
 static void print_sanitized(const char *s, int n){          /* only printable characters reach the screen */
-  for(int i = 0; i < n; i++){ unsigned char c = s[i]; if(c == '\n' || c == '\t' || (c >= 32 && c < 127)) outp("%c", c); else if(c == '\r'){} else outp("."); }
+  for(int i = 0; i < n;){ unsigned char c = s[i]; int l = u8n_(c);
+    if(l > 1 && i + l <= n){ const char *p = s + i; unsigned u = u8_next(&p); if(u != 0xFFFD && u >= 160){ outp("%.*s", l, s + i); i += l; continue; } }
+    if(c == '\n' || c == '\t' || (c >= 32 && c < 127)) outp("%c", c); else if(c == '\r'){} else outp("."); i++; }
 }
 
 /* ---------------------------------------------------------------- commands: fn(argc, argv, piped input or NULL) */
@@ -787,9 +797,12 @@ static void show_prompt(void){
   prompt_len = ocol; prompting = 1; inlen = incur = 0; inbuf[0] = 0; hpos = -1; view_off = 0;
 }
 static void set_input(const char *s){ snprintf(inbuf, sizeof inbuf, "%s", s); inlen = incur = (int)strlen(inbuf); }
-static void insert_char(int c){ if(inlen >= (int)sizeof inbuf - 2 || prompt_len + inlen >= cols - 2) return; memmove(inbuf + incur + 1, inbuf + incur, inlen - incur + 1); inbuf[incur++] = (char)c; inlen++; }
+static void insert_char(int c){
+  char b[4]; int n = u8_put(b, c); if(inlen + n >= (int)sizeof inbuf - 1 || prompt_len + u8_count(inbuf, inlen) >= cols - 2) return;
+  memmove(inbuf + incur + n, inbuf + incur, inlen - incur + 1); memcpy(inbuf + incur, b, n); incur += n; inlen += n; }
+static void cut_input(int a, int b){ memmove(inbuf + a, inbuf + b, inlen - b + 1); inlen -= b - a; incur = a; }      /* without the bytes a..b */
 static void submit(void){
-  prompting = 0; for(int i = 0; i < inlen; i++) put_char((unsigned char)inbuf[i]); put_char('\n');
+  prompting = 0; put_bytes(inbuf, inlen); put_char('\n');
   char line[200]; snprintf(line, sizeof line, "%s", inbuf);
   if(inlen){ if(nhist == 0 || strcmp(history[nhist - 1], line)){ if(nhist == 64){ memmove(history[0], history[1], 63 * 200); nhist--; } snprintf(history[nhist++], 200, "%s", line); } }
   { char *p = line; while(*p == ' ') p++; if(*p) run_line(p); }
@@ -799,15 +812,15 @@ static void complete(void){
   int start = incur; while(start > 0 && inbuf[start - 1] != ' ') start--;
   char prefix[100]; int pl = incur - start; if(pl > 99) pl = 99; memcpy(prefix, inbuf + start, pl); prefix[pl] = 0;
   int first = 1; for(int i = 0; i < start; i++) if(inbuf[i] != ' ') first = 0;
-  static char matches[300][64]; int nm = 0;
+  static char matches[300][200]; int nm = 0;
   if(first){ for(int i = 0; i < NCMDS && nm < 300; i++) if(!strncasecmp_(cmds[i].name, prefix, pl) && cmds[i].name[0] != '?') snprintf(matches[nm++], 64, "%s", cmds[i].name); }
   else { WIN32_FIND_DATAA fd; HANDLE h = API(kernel32, FindFirstFileA)("*", &fd);
-    if(h != (HANDLE)~0ull){ do { if(!is_dots(fd.name) && !strncasecmp_(fd.name, prefix, pl) && nm < 300) snprintf(matches[nm++], 64, "%s", fd.name); } while(API(kernel32, FindNextFileA)(h, &fd)); API(kernel32, FindClose)(h); } }
+    if(h != (HANDLE)~0ull){ do { if(!is_dots(fd.name) && u8_starts(fd.name, prefix) && nm < 300) snprintf(matches[nm++], 200, "%s", fd.name); } while(API(kernel32, FindNextFileA)(h, &fd)); API(kernel32, FindClose)(h); } }
   if(!nm) return;
-  int common = (int)strlen(matches[0]); for(int i = 1; i < nm; i++){ int k = 0; while(k < common && tolower((unsigned char)matches[0][k]) == tolower((unsigned char)matches[i][k])) k++; common = k; }
-  if(common > pl){ char add[64]; memcpy(add, matches[0] + pl, common - pl); add[common - pl] = 0; for(char *a = add; *a; a++) insert_char(*a); if(nm == 1) insert_char(' '); }
+  int common = (int)strlen(matches[0]); for(int i = 1; i < nm; i++){ int k = 0; while(k < common && tolower((unsigned char)matches[0][k]) == tolower((unsigned char)matches[i][k])) k++; common = u8_cut(matches[0], k); }
+  if(common > pl){ char add[200]; memcpy(add, matches[0] + pl, common - pl); add[common - pl] = 0; for(const char *a = add; *a;) insert_char(u8_next(&a)); if(nm == 1) insert_char(' '); }
   else if(nm > 1){                                                        /* show the possibilities, then the prompt again */
-    prompting = 0; for(int i = 0; i < inlen; i++) put_char((unsigned char)inbuf[i]); put_char('\n'); ocolor = 8;
+    prompting = 0; put_bytes(inbuf, inlen); put_char('\n'); ocolor = 8;
     for(int i = 0; i < nm; i++){ term_write(matches[i]); term_write("  "); } ocolor = 0; put_char('\n');
     char keep[200]; snprintf(keep, sizeof keep, "%s", inbuf); int kc = incur; show_prompt(); set_input(keep); incur = kc;
   }
@@ -822,8 +835,8 @@ static void draw_cells(HANDLE dc, int row, const struct cell *c, int n, int col0
   int i = 0; while(i < n){
     while(i < n && (!c[i].ch || c[i].ch == ' ')) i++;
     if(i >= n) break;
-    int j = i; char run[16]; int rl = 0; unsigned char col = c[i].col;
-    while(j < n && rl < 8 && c[j].ch && c[j].ch != ' ' && c[j].col == col){ run[rl++] = (char)c[j].ch; j++; }
+    int j = i; char run[32]; int rl = 0; unsigned char col = c[i].col;
+    while(j < n && j - i < 8 && c[j].ch && c[j].ch != ' ' && c[j].col == col) rl += u8_put(run + rl, c[j++].ch);
     API(gdi32, SetTextColor)(dc, palette[col % 9]); API(gdi32, TextOutA)(dc, PADX + (col0 + i) * cw, PADY + row * chh, run, rl); i = j;
   }
 }
@@ -838,16 +851,16 @@ static void paint(HANDLE dc){
     draw_cells(dc, r, LINE(li), used, 0);
   }
   if(prompting && view_off == 0){                                             /* the line being edited + cursor */
-    int row = anchored_top ? nl - 1 : rows - 1; struct cell tmp[MAXC]; int n = inlen; if(n > MAXC) n = MAXC;
-    for(int i = 0; i < n; i++){ tmp[i].ch = (unsigned char)inbuf[i]; tmp[i].col = 7; tmp[i].bg = 0; }   /* bg too: left unset it was stack garbage (random coloured blocks behind typed letters) */
+    int row = anchored_top ? nl - 1 : rows - 1; struct cell tmp[MAXC]; int n = 0;
+    for(const char *s = inbuf; *s && n < MAXC; n++){ tmp[n].ch = u8_next(&s); tmp[n].col = 7; tmp[n].bg = 0; }   /* bg too: left unset it was stack garbage (random coloured blocks behind typed letters) */
     draw_cells(dc, row, tmp, n, prompt_len);
-    if(blink){ int cx = PADX + (prompt_len + incur) * cw; fill(dc, cx, PADY + row * chh + 1, cw, chh - 2, 0xF6823B);
-      if(incur < inlen){ char ch = inbuf[incur]; API(gdi32, SetTextColor)(dc, 0x1A110C); API(gdi32, TextOutA)(dc, cx, PADY + row * chh, &ch, 1); } }
+    if(blink){ int cx = PADX + (prompt_len + u8_count(inbuf, incur)) * cw; fill(dc, cx, PADY + row * chh + 1, cw, chh - 2, 0xF6823B);
+      if(incur < inlen){ API(gdi32, SetTextColor)(dc, 0x1A110C); API(gdi32, TextOutA)(dc, cx, PADY + row * chh, inbuf + incur, u8_fwd(inbuf, incur) - incur); } }
   }
   if(job_reads && curvis && blink && view_off == 0){                         /* a program waits for typing: its cursor */
     int li = curl(), row = anchored_top ? li : li - (bottom - (rows - 1));
     if(row >= 0 && row < rows && ocol < cols){ int cx = PADX + ocol * cw; fill(dc, cx, PADY + row * chh + 1, cw, chh - 2, 0xF6823B);
-      char ch = (char)LINE(li)[ocol].ch; if(ch && ch != ' '){ API(gdi32, SetTextColor)(dc, 0x1A110C); API(gdi32, TextOutA)(dc, cx, PADY + row * chh, &ch, 1); } }
+      unsigned ch = LINE(li)[ocol].ch; char b[4]; if(ch && ch != ' '){ API(gdi32, SetTextColor)(dc, 0x1A110C); API(gdi32, TextOutA)(dc, cx, PADY + row * chh, b, u8_put(b, ch)); } }
   }
   if(view_off > 0){ char t[40]; snprintf(t, sizeof t, "[scrolled %d lines - End to return]", view_off); API(gdi32, SetTextColor)(dc, 0x80726B); API(gdi32, TextOutA)(dc, PADX, PADY + 0 * chh, t, (int)strlen(t)); }
 }
@@ -867,22 +880,22 @@ static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
       int c = (int)wp; view_off = 0;
       if(!prompting) return 0;
       if(c == 13) submit();
-      else if(c == 8){ if(incur){ memmove(inbuf + incur - 1, inbuf + incur, inlen - incur + 1); incur--; inlen--; } }
+      else if(c == 8){ if(incur) cut_input(u8_back(inbuf, incur), incur); }
       else if(c == 9) complete();
-      else if(c == 3){ prompting = 0; for(int i = 0; i < inlen; i++) put_char((unsigned char)inbuf[i]); term_write("^C\n"); show_prompt(); }
+      else if(c == 3){ prompting = 0; put_bytes(inbuf, inlen); term_write("^C\n"); show_prompt(); }
       else if(c == 12){ c_clear(0, 0, 0); show_prompt(); }
       else if(c == 1) incur = 0; else if(c == 5) incur = inlen;
-      else if(c == 21){ memmove(inbuf, inbuf + incur, inlen - incur + 1); inlen -= incur; incur = 0; }
+      else if(c == 21) cut_input(0, incur);
       else if(c == 11){ inbuf[incur] = 0; inlen = incur; }
-      else if(c == 23){ int s = incur; while(s > 0 && inbuf[s - 1] == ' ') s--; while(s > 0 && inbuf[s - 1] != ' ') s--; memmove(inbuf + s, inbuf + incur, inlen - incur + 1); inlen -= incur - s; incur = s; }
-      else if(c >= 32 && c < 127) insert_char(c);
+      else if(c == 23){ int s = incur; while(s > 0 && inbuf[s - 1] == ' ') s--; while(s > 0 && inbuf[s - 1] != ' ') s--; cut_input(s, incur); }
+      else if(u8_types(c)) insert_char(c);
       blink = 1; repaint(); return 0;
     }
     case WM_KEYDOWN: {
       int vk = (int)wp; if(!prompting) return 0;
-      if(vk == 0x25){ if(incur) incur--; } else if(vk == 0x27){ if(incur < inlen) incur++; }
+      if(vk == 0x25) incur = u8_back(inbuf, incur); else if(vk == 0x27) incur = u8_fwd(inbuf, incur);
       else if(vk == 0x24) incur = 0; else if(vk == 0x23){ incur = inlen; view_off = 0; }
-      else if(vk == 0x2E){ if(incur < inlen){ memmove(inbuf + incur, inbuf + incur + 1, inlen - incur); inlen--; } }
+      else if(vk == 0x2E){ if(incur < inlen) cut_input(incur, u8_fwd(inbuf, incur)); }
       else if(vk == 0x26){ if(nhist){ if(hpos < 0) hpos = nhist; if(hpos > 0) hpos--; set_input(history[hpos]); } }
       else if(vk == 0x28){ if(hpos >= 0){ hpos++; if(hpos >= nhist){ hpos = -1; set_input(""); } else set_input(history[hpos]); } }
       else if(vk == 0x21){ scroll_by(rows - 2); return 0; } else if(vk == 0x22){ scroll_by(-(rows - 2)); return 0; }
@@ -921,7 +934,7 @@ int main(int argc, char **argv){
   HANDLE hi = API(kernel32, GetModuleHandleA)(0);
   WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = wndproc; wc.hInstance = hi; wc.lpszClassName = "WTERMINAL"; wc.hCursor = API(user32, LoadCursorA)(0, (const char*)32512ull);
   API(user32, RegisterClassA)(&wc);
-  hwnd = API(user32, CreateWindowExA)(0, "WTERMINAL", "Terminal", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 860, 520, 0, 0, hi, 0);
+  hwnd = API(user32, CreateWindowExA)(0, "WTERMINAL", T("Terminal"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 860, 520, 0, 0, hi, 0);
   if(!hwnd) return 1;
   hfont = API(gdi32, CreateFontA)(-15, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0, "Courier New");
   { HANDLE dc = API(user32, BeginPaint)(hwnd, &(PAINTSTRUCT){0}); API(gdi32, SelectObject)(dc, hfont); SIZE sz; API(gdi32, GetTextExtentPoint32A)(dc, "M", 1, &sz); TEXTMETRICA tm; API(gdi32, GetTextMetricsA)(dc, &tm); cw = sz.cx > 0 ? sz.cx : 9; chh = tm.tmHeight > 0 ? tm.tmHeight : 20; }

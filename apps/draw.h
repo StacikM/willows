@@ -1,6 +1,7 @@
 /* Drawing for the built-in programs that paint their whole window themselves (Files, Settings): an off-screen 32-bit picture, shapes with
    smooth edges and GDI text in it, and the accent colour chosen in Settings. Copy it to the window with one BitBlt from `mdc`, so that it
    never flickers. Include after winui.h. */
+#include "u8.h"
 typedef unsigned int u32; typedef unsigned long long u64;
 
 /* ---- colours, 0xRRGGBB ---- */
@@ -88,7 +89,7 @@ static void txt(int x, int y, HANDLE f, const char *s, int n, u32 c){ if(n < 0) 
 /* text vertically centred on cy, cut with "..." to fit maxw; returns the width drawn */
 static int txtc(int x, int cy, int maxw, HANDLE f, const char *s, u32 c){
   int n = (int)strlen(s), w = tw(f, s, n), y = cy - fh(f) / 2;
-  if(maxw > 0 && w > maxw){ char b[300]; int dots = tw(f, "...", 3); while(n > 0 && tw(f, s, n) + dots > maxw) n--; if(n > 290) n = 290; memcpy(b, s, n); memcpy(b + n, "...", 4); txt(x, y, f, b, -1, c); return tw(f, b, -1); }
+  if(maxw > 0 && w > maxw){ char b[300]; int dots = tw(f, "...", 3); if(n > 290) n = u8_cut(s, 290); while(n > 0 && tw(f, s, n) + dots > maxw) n = u8_back(s, n); memcpy(b, s, n); memcpy(b + n, "...", 4); txt(x, y, f, b, -1, c); return tw(f, b, -1); }
   txt(x, y, f, s, n, c); return w;
 }
 static void txt_mid(int cx, int cy, int maxw, HANDLE f, const char *s, u32 c){ int w = tw(f, s, -1); if(w > maxw) w = maxw; txtc(cx - w / 2, cy, maxw, f, s, c); }

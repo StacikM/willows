@@ -239,7 +239,7 @@ static u64 file_info(const char *path,u32 attr,u8 *fi,u32 fl,int wide){
   char type[80]; const char *e=0; for(const char *q=l;*q;q++) if(*q=='.') e=q+1; char up[16]; int k=0; for(;e && e[k] && k<15;k++) up[k]=e[k]>='a'&&e[k]<='z'? e[k]-32 : e[k]; up[k]=0;
   ksnprintf(type,sizeof type, dir? "File folder" : !stricmp(up,"EXE")? "Application" : up[0]? "%s File" : "File",up);
   for(int part=0;part<2;part++){ if(!(fl&(part? 0x400 : 0x200))) continue; const char *s= part? type : l; u8 *d=fi+16+(part? 260*cs : 0); int max= part? 80 : 260, i=0;
-    for(;s[i] && i<max-1;i++) if(wide) ((u16*)d)[i]=(u8)s[i]; else d[i]=(u8)s[i]; if(wide) ((u16*)d)[i]=0; else d[i]=0; }
+    if(wide) u8to16(s,(u16*)d,max); else { for(;s[i] && i<max-1;i++) d[i]=(u8)s[i]; d[i]=0; } }
   return 1;
 }
 static u64 WINAPI w_SHGetFileInfoA(const char *path,u32 attr,u8 *fi,u32 n,u32 fl){ (void)n; return fl&8 || !path? 0 : file_info(path,attr,fi,fl,0); }      /* (item id lists: there are none here) */

@@ -27,15 +27,15 @@ static struct vol_drive *mount(int d, u64 base, u64 sectors){
 }
 static void unmount(struct vol_drive *v){ fs_unmount(v->id); fat_close(v->v); v->id=0; }
 static void look(int d, int quiet){
-  static u8 b[136*512]; static struct part p[16]; u64 total=disk_sectors(d); char t[96], what[40]="";
+  static u8 b[136*512]; static struct part p[16]; u64 total=disk_sectors(d); char t[200], what[40]="";
   if(d==fs_disk() || fs_willows_disk(d,0)) return;
   struct vol_drive *first=mount(d,0,total); int n=0, r= first? 1 : disk_read(d,0,136,b);
   if(!first && !r){                                                       /* no file system on the whole drive: its partitions */
     n=parts_read(b,34*512,total,p,16); if(n<=0) parts_name(b,sizeof b,what,sizeof what);
     for(int i=0;i<n;i++){ struct vol_drive *v=mount(d,p[i].start,p[i].sectors); if(!first) first=v; }
     for(int i=0;i<n && !first;i++){ if(p[i].start<=0xFFFFFFFFu-136 && !disk_read(d,(u32)p[i].start,136,b)) parts_name(b,sizeof b,what,sizeof what); if(what[0]) break; } }
-  if(first) ksnprintf(t,sizeof t,"%s (%s) is ready: open it in Files",first->label[0]? first->label : "USB drive",first->name);
-  else { ksnprintf(t,sizeof t,what[0]? "This USB drive is %s: Willows can't open that yet" : "This USB drive can't be read",what); kdbg("  [usb] %s: nothing on it that can be read (%s)\n",disk_name(d),r? "it does not answer" : what); }
+  if(first) ksnprintf(t,sizeof t,tr("%s (%s) is ready: open it in Files"),first->label[0]? first->label : tr("USB drive"),first->name);
+  else { ksnprintf(t,sizeof t,tr(what[0]? "This USB drive is %s: Willows can't open that yet" : "This USB drive can't be read"),what); kdbg("  [usb] %s: nothing on it that can be read (%s)\n",disk_name(d),r? "it does not answer" : what); }
   if(!quiet) tray_note_usb(t);
 }
 void vol_service(void){                                                    /* the main loop */

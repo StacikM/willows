@@ -4,7 +4,7 @@
 //! that run in circles end at the size they should have, and names cannot contain anything that means something in a path. The tests at the
 //! end run on the host (`rustc --test src/rust/src/fat.rs`, see TESTS.sh), some of them on images made by QEMU and Linux.
 extern crate alloc;
-use alloc::{vec, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 
 /// Whole 512-byte sectors, counted from the start of the drive.
 pub trait Disk { fn read(&mut self, lba: u64, buf: &mut [u8]) -> bool; }
@@ -57,25 +57,37 @@ pub fn filetime(date: u16, time: u16) -> u64 {
     (days * 86400 + secs) * 10_000_000
 }
 
-/// Willows' file names are ASCII: accents are dropped ("été" -> "ete"), other letters become `_`.
-fn push_ascii(out: &mut Vec<u8>, c: u16) {
-    const LATIN: &[u8; 64] = b"AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo-ouuuuyty";
-    let a = match c {
-        0x300..=0x36F | 0xDC00..=0xDFFF | 0xFE00..=0xFE0F => return,                             // accents on their own (Macs), second halves
-        0x20..=0x7E => match c as u8 { b'/' | b'\\' | b':' | b'*' | b'?' | b'"' | b'<' | b'>' | b'|' => b'_', a => a },
-        0xA0 => b' ',
-        0xC0..=0xFF => LATIN[(c - 0xC0) as usize],
-        0x152 => b'O', 0x153 => b'o', 0x178 => b'Y',
-        0x2010..=0x2015 => b'-', 0x2018 | 0x2019 => b'\'',
-        _ => b'_',
-    };
-    if out.len() < 200 { out.push(a); }
+/// A name as Willows keeps it: UTF-8, without what no name may hold; at most 200 bytes (a letter that does not fit is left out whole).
+fn utf8(name: impl IntoIterator<Item = u16>) -> Vec<u8> {
+    let mut out = String::new();
+    for c in char::decode_utf16(name) {
+        let c = match c.unwrap_or('_') {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'..='\x1F' | '\x7F' => '_',
+            // Macs write an accent after its letter. Together they are one letter, as everybody else writes it
+            m @ '\u{300}'..='\u{36F}' => match out.chars().last().and_then(|l| composed(l, m)) { Some(one) => { out.pop(); one }, None => m },
+            c => c,
+        };
+        if out.len() + c.len_utf8() > 200 { break; }
+        out.push(c);
+    }
+    let n = out.trim_end_matches([' ', '.']).len(); out.truncate(n);                             // Windows ignores these at the end; and "..", "." are no names
+    out.into_bytes()
 }
-fn ascii(name: impl IntoIterator<Item = u16>) -> Vec<u8> {
-    let mut out = Vec::new();
-    for c in name { push_ascii(&mut out, c); }
-    while matches!(out.last(), Some(b' ' | b'.')) { out.pop(); }                                 // Windows ignores these at the end; and "..", "." are no names
-    out
+fn composed(letter: char, accent: char) -> Option<char> {
+    const ALL: [(char, &str, &str); 8] = [('\u{300}', "AEIOUaeiou", "ÀÈÌÒÙàèìòù"), ('\u{301}', "AEIOUYaeiouyГКгк", "ÁÉÍÓÚÝáéíóúýЃЌѓќ"), ('\u{302}', "AEIOUaeiou", "ÂÊÎÔÛâêîôû"),
+        ('\u{303}', "ANOano", "ÃÑÕãñõ"), ('\u{306}', "ИиУуGg", "ЙйЎўĞğ"), ('\u{308}', "AEIOUaeiouyЕеІі", "ÄËÏÖÜäëïöüÿЁёЇї"), ('\u{30A}', "Aa", "Åå"), ('\u{327}', "CcSs", "ÇçŞş")];
+    let (_, from, to) = ALL.iter().find(|a| a.0 == accent)?;
+    to.chars().nth(from.chars().position(|c| c == letter)?)
+}
+/// The old 8.3 names and labels are in the code page of the PC that wrote them, which they do not say. Two letters beyond ASCII next to
+/// each other are taken for Russian (866); a single one is an accented letter of some Western page: `_`.
+fn old_letters(b: &[u8]) -> Vec<u16> {
+    let high = |i: usize| b.get(i).is_some_and(|c| matches!(c, 0x80..=0xAF | 0xE0..=0xF1));
+    (0..b.len()).map(|i| match b[i] {
+        c if c < 0x80 => c as u16,
+        c if high(i) && (high(i + 1) || i > 0 && high(i - 1)) => match c { 0x80..=0xAF => 0x410 + (c - 0x80) as u16, 0xE0..=0xEF => 0x440 + (c - 0xE0) as u16, 0xF0 => 0x401, _ => 0x451 },
+        _ => b'_' as u16,
+    }).collect()
 }
 
 /// The long name before a FAT entry comes in pieces of 13 letters, last piece first.
@@ -100,10 +112,8 @@ impl LongName {
 }
 fn short_name(e: &[u8]) -> Vec<u8> {
     let part = |r: core::ops::Range<usize>, lower: bool| {
-        let mut v = Vec::new();
-        for i in r { let c = if i == 0 && e[0] == 5 { 0xE5 } else { e[i] }; push_ascii(&mut v, if c < 0x80 { if lower { c.to_ascii_lowercase() as u16 } else { c as u16 } } else { b'_' as u16 }); }
-        while v.last() == Some(&b' ') { v.pop(); }
-        v
+        let b: Vec<u8> = r.map(|i| match e[i] { 5 if i == 0 => 0xE5, c if lower => c.to_ascii_lowercase(), c => c }).collect();
+        utf8(old_letters(&b))
     };
     let (mut n, ext) = (part(0..8, e[12] & 8 != 0), part(8..11, e[12] & 16 != 0));
     if !ext.is_empty() { n.push(b'.'); n.extend(ext); }
@@ -136,8 +146,7 @@ impl<D: Disk> Vol<D> {
             v.kind = if small == 0 { Kind::Fat32 } else if v.clusters < 4085 { Kind::Fat12 } else { Kind::Fat16 };
             v.root = if v.kind == Kind::Fat32 { Node { first: le32(&b, 44) & 0x0FFF_FFFF, flags: 0, valid: DIR_MAX } }
                      else { Node { first: 0, flags: FIXED_ROOT, valid: roots * SEC } };
-            for at in if small == 0 { 71..82 } else { 43..54 } { push_ascii(&mut v.label, if b[at] < 0x80 { b[at] as u16 } else { b'_' as u16 }); }
-            while v.label.last() == Some(&b' ') { v.label.pop(); }
+            v.label = utf8(old_letters(&b[if small == 0 { 71..82 } else { 43..54 }]));
             if v.label == b"NO NAME" || b[if small == 0 { 66 } else { 38 }] != 0x29 { v.label.clear(); }
         }
         let holds = v.table_len * SEC * 8 / match v.kind { Kind::Fat12 => 12, Kind::Fat16 => 16, _ => 32 };          // clusters the table has room for
@@ -232,8 +241,8 @@ impl<D: Disk> Vol<D> {
                     if e[0] == 0xE5 { long.left = 0; continue; }
                     let attr = e[11];
                     if attr & 0x3F == 0x0F { long.piece(e); continue; }
-                    let full = long.take(e).map(|w| ascii(w.iter().copied()));
-                    if attr & 8 != 0 { if is_root { self.label = e[..11].iter().map(|&c| if (0x20..0x7F).contains(&c) { c } else { b'_' }).collect(); while self.label.last() == Some(&b' ') { self.label.pop(); } } continue; }
+                    let full = long.take(e).map(|w| utf8(w.iter().copied()));
+                    if attr & 8 != 0 { if is_root { self.label = utf8(old_letters(&e[..11])); } continue; }
                     if e[0] == b'.' || attr & 6 == 6 { continue; }                                  // hidden system folders ("System Volume Information")
                     let name = match full { Some(f) if !f.is_empty() => f, _ => short_name(e) };
                     let hi = if self.kind == Kind::Fat32 { le16(e, 20) as u32 } else { 0 };
@@ -243,7 +252,7 @@ impl<D: Disk> Vol<D> {
                     continue;
                 }
                 match e[0] {
-                    0x83 => if is_root { self.label = ascii((0..(e[1] as usize).min(11)).map(|i| le16(e, 2 + 2 * i))); },
+                    0x83 => if is_root { self.label = utf8((0..(e[1] as usize).min(11)).map(|i| le16(e, 2 + 2 * i))); },
                     0x85 => {
                         let (attr, t) = (le16(e, 4), le32(e, 12));
                         left = e[1]; want = 0; name.clear();
@@ -262,7 +271,7 @@ impl<D: Disk> Vol<D> {
                 if left > 0 {
                     left -= 1;
                     if left == 0 { if let Some(f) = file.take() {
-                        let a = ascii(name.drain(..));
+                        let a = utf8(name.drain(..));
                         if want > 0 && !a.is_empty() { each(Entry { name: &a, size: if f.dir { 0 } else { f.size }, ..f }); }
                     } }
                 }
@@ -357,8 +366,13 @@ mod tests {
         assert_eq!(filetime((20 << 9) | (2 << 5) | 29, 0), (11016 * 86400 + 11644473600) * 10_000_000);       // 29 February 2000
     }
     #[test] fn names() {
-        assert_eq!(ascii("Photo été.jpg".encode_utf16()), b"Photo ete.jpg"); assert_eq!(ascii("e\u{301}\u{1F600}x. ".encode_utf16()), b"e_x");
-        assert_eq!(ascii("..".encode_utf16()), b""); assert_eq!(ascii("a/b\\c:d".encode_utf16()), b"a_b_c_d");
+        let n = |s: &str| String::from_utf8(utf8(s.encode_utf16())).unwrap();
+        assert_eq!(n("Photo été.jpg"), "Photo été.jpg"); assert_eq!(n("e\u{301}\u{1F600}x. "), "é\u{1F600}x"); assert_eq!(n("и\u{306}е\u{308}q\u{301}"), "йёq\u{301}");
+        assert_eq!(n(".."), ""); assert_eq!(n("a/b\\c:d"), "a_b_c_d"); assert_eq!(n("Фото с моря.JPG"), "Фото с моря.JPG");
+        assert_eq!(n(&"ж".repeat(150)), "ж".repeat(100)); assert_eq!(utf8([0xD800, 0x41]), b"_A");
+        let old = |b: &[u8]| String::from_utf8(utf8(old_letters(b))).unwrap();
+        assert_eq!(old(b"\x94\x8E\x92\x8E    "), "ФОТО"); assert_eq!(old(b"CAF\x90"), "CAF_"); assert_eq!(old(b"WILLOWS    "), "WILLOWS");
+        for c in "AEIOUYaeiouyГКгкИиУуANOanoGgCcSsЕеІі".chars() { for a in '\u{300}'..='\u{36F}' { let _ = composed(c, a); } }
     }
     /// FAT_IMAGES=a.img=a.txt,...: every image must hold exactly the files its list names, "path size fnv1a" (tools/dev/fatimages.sh)
     #[test] fn images() {

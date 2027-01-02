@@ -38,6 +38,6 @@ def records(f):
         if len(name) == 127: name += h[256:].split(b"\0")[0]
         size, alloc = struct.unpack_from("<QQ", h, 136); kind = h[128]
         if kind == FILE: alloc = max(alloc, (size + 511) // 512)
-        yield kind, name.decode("latin-1"), size, struct.unpack_from("<I", h, 152)[0], at + 512
+        yield kind, name.decode("utf-8", "backslashreplace"), size, struct.unpack_from("<I", h, 152)[0], at + 512
         at += 512 + alloc * 512
     if at != end: die("the list of what is saved on it is damaged.")

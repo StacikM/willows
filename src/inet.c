@@ -20,7 +20,7 @@ static int url_parse(struct url *u, const char *s){
   if(*s!='/'){ u->path[0]='/'; u->path[1]=0; if(*s) return -1; } else { int k=0; while(*s && k<511) u->path[k++]=*s++; u->path[k]=0; }
   return 0;
 }
-static void w2a(const u16 *w, char *out, int max){ int i=0; for(;w&&w[i]&&i<max-1;i++) out[i]=w[i]>127? '?' : (char)w[i]; out[i]=0; }
+static void w2a(const u16 *w, char *out, int max){ if(w) u16to8(w,out,max); else out[0]=0; }
 
 /* ---- raw I/O over plain TCP or TLS ---- */
 static int net_read(struct hc *c, void *buf, u32 n){

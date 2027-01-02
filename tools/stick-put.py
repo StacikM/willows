@@ -28,7 +28,7 @@ elif os.path.isdir(src):
         todo += [(os.path.join(d, n), "/".join(here + [n])) for n in sorted(files)]
 else: die(f"{src} does not exist.")
 for name in folders + [n for _, n in todo]:
-    if len(name.encode()) > 126 or not name.isascii(): die(f"the name {name} is too long or has special letters.")
+    if len(name.encode()) > 126: die(f"the name {name} is too long.")
 
 dev, size = target(sys.argv[1])
 with open(dev, "rb") as f:

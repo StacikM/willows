@@ -172,7 +172,7 @@ without the file it uses one core and leaves the others asleep. Settings writes 
     looks into it (`vol_folder` in `src/fs.c`), and folders nobody has used for a while leave the table when it is full (`vol_evict`).
   - Contents are loaded like those of saved files. When the drive is pulled out, its names go, and handles that are still open return errors.
     `usb_disk_plug(i)` counts, so another stick in the same place is noticed.
-  - Names in Willows are ASCII: `é` becomes `e`, what has no such letter `_`, and a name that then exists twice gets `~2`.
+  - Names are UTF-8 in Willows, as on its own disk; a name that exists twice gets `~2`.
 - A `[stall]` line in the log means the desktop stood still for over a second (`stall_check` in `src/proc.c`). It says how long the
   kernel waited for a disk, the longest time without a thread switch and where in the code that was (long: one call held everything up;
   short: too many threads wanted the CPU), and which programs had the CPU.
@@ -266,6 +266,15 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
   `FileOpenDialog`/`FileSaveDialog`, with `IShellItem`), all drawn by Willows' own dialog (`src/boxes.inc`), with the usual folders and the USB
   drives at its left. `SHBrowseForFolder` and `FOS_PICKFOLDERS` show the same window with folders only. Not done: file-type filters, several
   files at once, and the 32-bit `OPENFILENAME`.
+- Text is UTF-8 in the kernel, in file names and in Willows' own programs; `src/string.c` converts to and from the programs' UTF-16 and
+  compares names without regard to case (Latin, Greek and Cyrillic letters). The narrow (`...A`) functions speak UTF-8 too: the ANSI,
+  OEM and console code pages are 65001, as Windows 10 allows. Programs can still ask for 1251, 1252 and 866 by number.
+- Language (`src/lang.c`): the setting `language` (`en`, `ru`) decides Willows' own texts and the locale programs are told (many pick
+  their language from it when they start). `tr("English text")` looks the translation up in `src/lang_ru.inc`; Willows' programs reach it
+  as `T("...")` (`WillowsText` in kernel32). Tables whose texts reach `tr` later stand between `/* lang: NAME */` and `/* lang: end */`, so that
+  `tools/dev/langcheck.py` finds them. The Terminal's texts, the installer, `wificon` and the browser's own messages are English only.
+- Keyboard (`src/keyboard.c`): `layout` is `us` or `azerty`; with `russian=1`, Alt+Shift (or a click on the letters beside the clock) switches to
+  Russian (the standard ЙЦУКЕН layout). Ctrl shortcuts stay where they are on the Latin layout.
 - Text goes through one font API (`ui_text`, `ui_width`; `src/font.c`); `src/fontdata.c` holds Open Sans and Hack with three
   coverage values per pixel, one for each of its red, green and blue parts (`text_sharp`; Settings > Display > Soft averages them).
   `src/dwrite.c` serves DirectWrite to programs that use it. Regenerate the glyph bitmaps (needs FreeType) with
@@ -395,7 +404,7 @@ ES modules, Web Workers, canvas, media, iframes.
 - **System queries** (`src/nt.c`): `NtQuerySystemInformation`, `NtQueryInformationProcess/Token`, `NtQueryObject`, version queries.
 
 ## Test programs
-`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 60
+`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 68
 checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `shelltest` (MinGW-w64 too) checks shortcuts, icons, the
 tray, the taskbar and what installers, git and Firefox Portable need: 40 checks; `shelltest gui` shows the first ones, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 63 checks.
 `tlstest` (MinGW-w64) checks Windows' encryption, certificates, socket events and what git's helpers need, with github.com; `tlstest local` also with

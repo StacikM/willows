@@ -13,6 +13,8 @@ static int num(const char *v){ int neg= *v=='-', t=0; if(neg) v++; for(;*v>='0'&
 static void apply(const char *k, const char *v){
   int n=num(v);
   if(ieq(k,"layout")) kb_set_layout(ieq(v,"azerty")||ieq(v,"fr") ? 1 : 0);
+  else if(ieq(k,"language")) lang_set(v);
+  else if(ieq(k,"russian")) kb_set_russian(n);
   else if(ieq(k,"theme")) wm_set_theme(n);
   else if(ieq(k,"volume")) audio_master= n<0? 0 : n>100? 100 : n;
   else if(ieq(k,"text")) text_sharp=!ieq(v,"soft");
@@ -72,9 +74,9 @@ static int WINAPI k_WillowsQuery(const char *k, char *out, unsigned n){
   if(ieq(k,"power_button")) return acpi_power_button()? ksnprintf(out,n,"yes") : 0;
   if(ieq(k,"touchpad")) return tp_name()? ksnprintf(out,n,"%s",tp_name()) : 0;
   if(ieq(k,"sound")) return hda_present()? ksnprintf(out,n,"HD Audio") : 0;
-  if(ieq(k,"battery")) return !battery.present? 0 : ksnprintf(out,n,"%d %% %s",battery.percent,battery.charging? "(charging)" : battery.ac==1? "(plugged in)" : "");
-  if(ieq(k,"network")){ char ip[20]; if(!net_up()) return ksnprintf(out,n,"Not connected"); net_ip_str(net_ip(),ip); return ksnprintf(out,n,"%s, address %s",wifi_link()? "Wi-Fi" : "Cable",ip); }
-  if(ieq(k,"version")){ struct disk_info di; int d=fs_disk(); return d>=0 && disk_info(d,&di) && di.version[0]? ksnprintf(out,n,"0.9, built %s",di.version) : ksnprintf(out,n,"0.9"); }
+  if(ieq(k,"battery")) return !battery.present? 0 : ksnprintf(out,n,"%d %% %s",battery.percent,tr(battery.charging? "(charging)" : battery.ac==1? "(plugged in)" : ""));
+  if(ieq(k,"network")){ char ip[20]; if(!net_up()) return ksnprintf(out,n,"%s",tr("Not connected")); net_ip_str(net_ip(),ip); return ksnprintf(out,n,tr("%s, address %s"),tr(wifi_link()? "Wi-Fi" : "Cable"),ip); }
+  if(ieq(k,"version")){ struct disk_info di; int d=fs_disk(); return d>=0 && disk_info(d,&di) && di.version[0]? ksnprintf(out,n,tr("0.9, built %s"),di.version) : ksnprintf(out,n,"0.9"); }
   return 0;
 }
 static int WINAPI k_WillowsGetSetting(const char *k, char *out, unsigned n){ const char *v=k?settings_get(k):0; if(!v||!out||!n) return 0; unsigned i=0; for(;v[i]&&i+1<n;i++) out[i]=v[i]; out[i]=0; return (int)i; }

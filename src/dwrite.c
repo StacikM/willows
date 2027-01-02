@@ -141,7 +141,7 @@ static int load_font(struct font *f, u8 *data, u64 size, int index){
   f->ok=1; return 1;
 }
 static int wcmp_ci(const wc *a, const wc *b){ for(;;a++,b++){ u32 x=*a, y=*b; if(x>='A'&&x<='Z') x+=32; if(y>='A'&&y<='Z') y+=32; if(x!=y) return (int)x-(int)y; if(!x) return 0; } }
-static void a2w(const char *a, wc *w, int max){ int i=0; for(;a[i]&&i<max-1;i++) w[i]=(u8)a[i]; w[i]=0; }
+static void a2w(const char *a, wc *w, int max){ u8to16(a,(u16*)w,max); }
 static int wlen_(const wc *s){ int n=0; while(s[n]) n++; return n; }
 
 /* ---- the system font collection ---- */
@@ -468,7 +468,7 @@ static struct com factory; static void **vt_factory;
 static HRESULT M fc_qi(struct com *o, const struct guid *g, void **out){ return qi(o,g,&IID_Factory,0,out,"Factory"); }
 static HRESULT M fc_syscoll(struct com *o, void **out, BOOL check){ (void)o;(void)check; scan_fonts(); addref_out(out,&sys_coll); return S_OK; }
 static HRESULT M fc_filereference(struct com *o, const wc *path, const u64 *time, void **out){
-  (void)o;(void)time; char p[300]; int k=0; for(;path[k]&&k<299;k++) p[k]= path[k]<0x80? (char)path[k] : '?'; p[k]=0;
+  (void)o;(void)time; char p[300]; u16to8((const u16*)path,p,sizeof p);
   struct ramfile *f=fs_find(p); if(!f||f->isdir) return DWRITE_E_FILENOTFOUND;
   char canon[FS_PATH+1]; unsigned c=0; canon[c++]='/'; for(const char *s=f->name;*s;) canon[c++]=*s++; canon[c]=0;
   *out=file_for_path(canon); return *out? S_OK : E_OUTOFMEMORY;
