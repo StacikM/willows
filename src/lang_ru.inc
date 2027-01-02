@@ -28,6 +28,12 @@
 {"%s (%s) is ready: open it in Files","%s (%s) подключён: откройте его в «Файлах»"},
 {"This USB drive is %s: Willows can't open that yet","На этом USB-диске %s: Willows пока не умеет это открывать"},
 {"This USB drive can't be read","Не удалось прочитать этот USB-диск"},
+{"Everything is saved on %s (%s): you can pull it out now","Всё сохранено на %s (%s): теперь его можно вынуть"},
+{"%s (%s) was pulled out too early: the last files are not saved on it","%s (%s) вынули слишком рано: последние файлы на нём не сохранены"},
+{"Something could not be saved on %s (%s). Plug it in again and check your files.","Не всё удалось сохранить на %s (%s). Подключите его снова и проверьте файлы."},
+{"%s is not saved: there is not enough room on %s (%s)","Файл %s не сохранён: на %s (%s) не хватает места"},
+{"%s is not saved: it is too big for %s (%s)","Файл %s не сохранён: он слишком большой для %s (%s)"},
+{"%s is not saved: %s (%s) does not take it","Файл %s не сохранён: не удалось записать его на %s (%s)"},
 
 /* ---- the Start menu, turning off ---- */
 {"Start","Пуск"}, {"Programs","Программы"}, {"Demos","Демо"}, {"Demos & tests","Демо и тесты"}, {"(no programs)","(нет программ)"}, {"user","пользователь"},
@@ -55,7 +61,8 @@
 {"There is nothing to paste. Select a file or folder and choose Copy first.","Вставлять нечего. Сначала выберите файл или папку и нажмите «Копировать»."},
 {"\"%s\" is already in this folder.\n\nYes: replace it with the one you copied.\nNo: keep both.","«%s» уже есть в этой папке.\n\nДа: заменить его скопированным.\nНет: оставить оба."},
 {"A folder can't be copied into itself.","Папку нельзя скопировать в неё саму."}, {" - Copy"," - копия"},
-{"There is not enough room on this computer's disk.","На диске компьютера не хватает места."},
+{"There is not enough room on this computer's disk.","На диске компьютера не хватает места."}, {"There is not enough room on the USB drive.","На USB-диске не хватает места."},
+{"This file is too big for the USB drive: it can only hold files up to 4 GB.","Этот файл слишком большой для USB-диска: на нём помещаются файлы до 4 ГБ."},
 {"There is not enough memory for a file this big.","Не хватает памяти для такого большого файла."},
 {"The drive could not be read. Was it pulled out?","Не удалось прочитать диск. Его вынули?"}, {"It could not be copied.","Не удалось скопировать."},
 {"\n\n%d of %d files were copied.","\n\nСкопировано файлов: %d из %d."}, {"Delete the folder \"%s\"?","Удалить папку «%s»?"},

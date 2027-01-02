@@ -5,7 +5,7 @@
 //! through the kernel's wait helpers. `Box`, `Vec`, `String` and friends from `alloc` work on the kernel heap.
 //!
 //! - [`cert`]: reads the certificates servers send (untrusted data from the internet).
-//! - [`fat`]: reads FAT12, FAT16, FAT32 and exFAT, for USB drives (untrusted data from anybody's stick).
+//! - [`fat`]: reads and writes FAT12, FAT16, FAT32 and exFAT, for USB drives (untrusted data from anybody's stick).
 //! - [`kernel`]: the C functions and data Rust calls.
 //! - [`log`]: `kprint!`, `kprintln!` and `kdbg!`.
 //! - [`panic`]: the kernel's panic path (`kernel_panic` from C, CPU faults in the kernel, Rust's `panic!`).

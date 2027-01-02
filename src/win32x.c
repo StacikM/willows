@@ -107,13 +107,13 @@ static u32 WINAPI x_GetDriveTypeA(const char *p){ return drive_type(drive_of(p))
 static u32 WINAPI x_GetDriveTypeW(const u16 *p){ return drive_type(drive_ofw(p)); }
 void fs_disk_usage(u64 *used, u64 *total);
 static BOOL WINAPI x_GetDiskFreeSpaceExA(const char *p, u64 *a, u64 *t, u64 *f){   /* C: = the saved-data area of the boot disk */
-  int l=drive_of(p); if(l!='C'){ const struct vol_drive *v=vol_drive(l); if(!v){ last_error=3; return 0; } if(a) *a=0; if(t) *t=v->bytes; if(f) *f=0; return 1; }      /* (nothing can be written there) */
+  int l=drive_of(p); if(l!='C'){ const struct vol_drive *v=vol_drive(l); if(!v){ last_error=3; return 0; } u64 fr=vol_free(v->id); if(a) *a=fr; if(t) *t=v->bytes; if(f) *f=fr; return 1; }
   u64 used, total; fs_disk_usage(&used,&total); u64 fr= used<total? total-used : 0;
   if(a) *a=fr; if(t) *t=total; if(f) *f=fr; return 1;
 }
 static BOOL WINAPI x_GetVolumeInformationA(const char *r, char *vn, DWORD vl, DWORD *sn, DWORD *mc, DWORD *fl, char *fs, DWORD fl2){
   int l=drive_of(r); if(l!='C'){ const struct vol_drive *v=vol_drive(l); if(!v){ last_error=3; return 0; }
-    if(vn&&vl) ksnprintf(vn,vl,"%s",v->label); if(sn) *sn=v->id; if(mc) *mc=255; if(fl) *fl=0x80002; if(fs&&fl2>5) strcpy_(fs,v->wfs? "WFS" : "FAT32"); return 1; }      /* FILE_READ_ONLY_VOLUME */
+    if(vn&&vl) ksnprintf(vn,vl,"%s",v->label); if(sn) *sn=v->id; if(mc) *mc=255; int w=vol_writable(v->id); if(fl) *fl= w? 2 : 0x80002; if(fs&&fl2>5) strcpy_(fs,v->wfs? "WFS" : vol_max(v->id)>0xFFFFFFFFull? "exFAT" : "FAT32"); return 1; }      /* FILE_READ_ONLY_VOLUME */
   if(vn&&vl>7) strcpy_(vn,"Willows"); if(sn) *sn=0x57494C4C; if(mc) *mc=255; if(fl) *fl=0x3; if(fs&&fl2>4) strcpy_(fs,"WFS"); return 1;
 }
 static BOOL WINAPI x_FlushFileBuffers(HANDLE h){ h=std_target(h); return pipe_is_handle(h)? pipe_flush(h) : 1; }

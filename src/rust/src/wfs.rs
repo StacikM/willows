@@ -148,7 +148,7 @@ mod c {
     }
     /// `struct vnode` in src/kernel.h
     #[repr(C)]
-    pub struct CNode { first: u32, flags: u32, valid: u64 }
+    pub struct CNode { first: u32, flags: u32, valid: u64, at: u32, n: u32 }
     type Each = extern "C" fn(ctx: *mut c_void, name: *const u8, dir: i32, size: u64, time: u64, node: *const CNode);
 
     /// NULL: no saved files there. Closed with `wfs_close`.
@@ -165,7 +165,7 @@ mod c {
     pub extern "C" fn wfs_list(v: &mut Vol<Drive>, dir: &CNode, ctx: *mut c_void, each: Each) -> i32 {
         v.list(dir.first, |name, dir, size, i| {
             let mut n = [0u8; MAX_PATH]; n[..name.len()].copy_from_slice(name.as_bytes());              // (a name is shorter than its path)
-            each(ctx, n.as_ptr(), dir as i32, size, 0, &CNode { first: i, flags: 0, valid: size });
+            each(ctx, n.as_ptr(), dir as i32, size, 0, &CNode { first: i, flags: 0, valid: size, at: 0, n: 0 });
         });
         1
     }

@@ -98,10 +98,10 @@ int wm_messagebox(u64 owner, const char *text, const char *caption, u32 type){
 struct filedlg { struct dlgst d; int fresh, saving, folder, nlen,   /* fresh: the suggested name is selected, typing replaces it; folder: a folder is asked for, not a file */
  sel, scroll, ne, up, gen, lastsel; u32 lastclick; char dir[FS_PATH], name[256]; struct ramfile *ents[2000]; };
 static const char *const fd_place[4] = /* lang: places */ {"Desktop", "Documents", "Downloads", ""};      /* lang: end */
-/* what stands in the sidebar's row i: the folder (canonical), and its label; 0: no such row. USB drives can only be read: none when saving */
+/* what stands in the sidebar's row i: the folder (canonical), and its label; 0: no such row. When saving, only the USB drives that can be written */
 static int fd_side(struct filedlg *d, int i, char *dir, char *label, int max){
   if(i < 4){ cpy(dir, fd_place[i], FS_PATH); ksnprintf(label, (u64)max, "%s", tr(i == 3 ? "This PC (C:)" : fd_place[i])); return 1; }
-  if(!d->saving) for(int l = 'D', k = 4; l <= 'Z'; l++){ const struct vol_drive *v = vol_drive(l); if(!v || k++ != i) continue;
+  for(int l = 'D', k = 4; l <= 'Z'; l++){ const struct vol_drive *v = vol_drive(l); if(!v || (d->saving && !vol_writable(v->id)) || k++ != i) continue;
     dir[0] = (char)l; dir[1] = ':'; dir[2] = 0; ksnprintf(label, (u64)max, "%s (%c:)", v->label[0] ? v->label : tr("USB drive"), l); return 2; }
   return 0;
 }

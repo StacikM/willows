@@ -94,7 +94,7 @@ extern volatile int audio_master, audio_muted;                    /* the volume 
 void audio_proc_exit(int pid); void winmm_proc_exit(int pid);
 /* usb.c: xHCI USB controllers - keyboards, mice and hubs, and USB storage as the saved-files disk */
 void usb_init(void); void usb_poll(void); void usb_service(void); int usb_disks(void); int usb_disk_ok(int d); u32 usb_disk_plug(int d);
-void usb_disk_drain(void); void usb_write_pump(void); u32 usb_write_queued(void); int usb_write_failed(void); int usb_disk_read(int d, u32 lba, u32 n, void *buf); int usb_disk_write(int d, u32 lba, u32 n, const void *buf); u64 usb_disk_sectors(int d); const char *usb_disk_name(int d);
+void usb_disk_drain(void); void usb_write_pump(void); u32 usb_write_queued(void); int usb_write_failed(int ix); int usb_settled(int ix); int usb_disk_read(int d, u32 lba, u32 n, void *buf); int usb_disk_write(int d, u32 lba, u32 n, const void *buf); u64 usb_disk_sectors(int d); const char *usb_disk_name(int d);
 void ci_push(int vk, int ch, int down); void ci_key(int vk, int ch); int ci_count(void); int ci_pop(int *vk, int *ch, int *down, int *st, int remove); void ci_flush(void);   /* console input events */
 extern volatile u32 panic_key;         /* when Ctrl+Alt+Shift+F12 was pressed; 0: it was not (proc.c) */
 int kb_event(int *vk, int *ch); void kb_flush(void);   /* key-down events: virtual-key code + translated char */
@@ -259,18 +259,32 @@ extern volatile int kb_desktop; void kb_inject(u32 c);
 struct export { const char *dll, *name; void *fn; };
 extern const struct export wm_exports[], fs_exports[]; extern const unsigned wm_nexports, fs_nexports;
 /* fs.c: flat RAM filesystem (files come from GRUB modules; fopen/fwrite can create and modify) */
-struct vnode { u32 first, flags; u64 valid; };                            /* where a file on a USB drive is (src/rust/src/fat.rs: CNode) */
-struct ramfile { char name[FS_PATH]; u8 *data; u64 size, cap; int used; u8 persist, dirty, isdir, boot, heapd, part, pshift, pin, moving, listed; u32 disk, used_t; u64 parts; u64 mtime; u32 vol; struct vnode node; };
-/* vol: not 0 for what is on a USB drive, which is called "D:/..." and can only be read: the drive's number (vol.c). listed: a folder there whose contents are in the table (fs.c) */
+struct vnode { u32 first, flags; u64 valid; u32 at, n; };                 /* where a file on a USB drive is (src/rust/src/fat.rs: CNode) */
+#define VNODE_READONLY 4                                                  /* in flags: the file is marked as read-only there */
+struct ramfile { char name[FS_PATH]; u8 *data; u64 size, cap; int used; u8 persist, dirty, isdir, boot, heapd, part, pshift, pin, moving, listed, refused; u32 disk, used_t, dirty_t; u64 parts; u64 mtime; u32 vol; struct vnode node; };
+/* vol: not 0 for what is on a USB drive, which is called "D:/...": the drive's number (vol.c). listed: a folder there whose contents are in the table (fs.c).
+   There, dirty means that the drive does not have the contents yet, moving that they are being written, refused that they could not be; dirty_t: since when */
 int fs_winpath(const char *canon, char *out, int max);                    /* "Desktop/a.txt" -> "C:\Desktop\a.txt", "D:/a" -> "D:\a"; returns the length */
-void fs_mount(const char *drive, u32 vol, const struct vnode *root); void fs_unmount(u32 vol);
+void fs_mount(const char *drive, u32 vol, const struct vnode *root); int fs_unmount(u32 vol);      /* how many files were not saved yet */
+int fs_vol_save(int all); int fs_vol_unsaved(u32 vol);                    /* changed files go to their USB drives: a little of it, or all. Is there anything left for this one? */
 /* vol.c: USB drives, one letter for each partition that can be read. vol_drive: 0 when that letter is not there */
-struct vol_drive { u32 id; int disk; u32 plug; u8 wfs; void *v; u64 bytes; char name[4], label[40]; };
+struct vol_drive { u32 id; int disk; u32 plug; u8 wfs, closing; void *v; u64 bytes; u32 changed; char name[4], label[40]; };      /* changed: when something was last written (0: everything is on the drive for good) */
+/* Writing: 0, or a Windows error code. above: the folder "dir" is in (0: dir is the drive itself). See fat.rs for what the vnodes are */
+int vol_writable(u32 id); u64 vol_free(u32 id); u64 vol_max(u32 id); int vol_settled(u32 id); void vol_flush(void); void vol_trouble(u32 id, const char *file, u32 err);
+u32 vol_create(u32 id, const struct vnode *above, struct vnode *dir, const char *name, int folder, u64 time, struct vnode *out);
+u32 vol_remove(u32 id, const struct vnode *dir, const struct vnode *f, int folder);
+u32 vol_rename(u32 id, const struct vnode *from, struct vnode *f, const struct vnode *above, struct vnode *to, const char *name);
+void *vol_store(u32 id, u64 size, u32 *err); u32 vol_fill(u32 id, void *s, u64 pos, const void *buf, u64 n); u32 vol_finish(u32 id, void *s, const struct vnode *dir, struct vnode *f, u64 time); void vol_abort(u32 id, void *s);
 void vol_service(void); const struct vol_drive *vol_drive(int letter); int vol_read(u32 id, const struct vnode *f, u64 pos, void *buf, u64 n);
 int vol_list(u32 id, const struct vnode *dir, void *ctx, void (*each)(void *ctx, const char *name, int dir, u64 size, u64 filetime, const struct vnode *node));
 /* fat.rs: FAT12/16/32 and exFAT. fat_open: 0 if there is none; fat_list: 1 ok, 0 not read to the end; fat_read: 0 ok, -1 */
 void *fat_open(int disk, u64 base, u64 total, struct vnode *root); void fat_close(void *v); void fat_label(void *v, char *out, u64 max); int fat_read(void *v, const struct vnode *f, u64 pos, void *buf, u64 n);
 int fat_list(void *v, const struct vnode *dir, void *ctx, void (*each)(void *ctx, const char *name, int dir, u64 size, u64 filetime, const struct vnode *node));
+/* fatwrite.rs, the same with errors as above. fat_scan: looks for free room, 1 = there is more to look at; fat_quiet: nothing more to write for now */
+int fat_scan(void *v); int fat_writable(const void *v); u64 fat_free(const void *v); u64 fat_max(const void *v); int fat_quiet(void *v);
+u32 fat_create(void *v, const struct vnode *above, struct vnode *dir, const char *name, int folder, u64 time, struct vnode *out); u32 fat_remove(void *v, const struct vnode *dir, const struct vnode *f, int folder);
+u32 fat_rename(void *v, const struct vnode *from, struct vnode *f, const struct vnode *above, struct vnode *to, const char *name);
+void *fat_store(void *v, u64 size, u32 *err); u32 fat_fill(void *v, const void *s, u64 pos, const void *buf, u64 n); u32 fat_finish(void *v, void *s, const struct vnode *dir, struct vnode *f, u64 time); void fat_abort(void *v, void *s);
 /* wfs.rs: the saved files of another copy of Willows; the root folder is the vnode with 0. wfs_scan: looks at one more record, 0 = that was all */
 void *wfs_open(int disk, u64 sectors); int wfs_scan(void *v); void wfs_close(void *v); int wfs_read(void *v, const struct vnode *f, u64 pos, void *buf, u64 n);
 int wfs_list(void *v, const struct vnode *dir, void *ctx, void (*each)(void *ctx, const char *name, int dir, u64 size, u64 filetime, const struct vnode *node));

@@ -167,8 +167,15 @@ without the file it uses one core and leaves the others asleep. Settings writes 
   in the log names a save that took too long.
 - USB drives are `D:`, `E:` ... (`src/vol.c`, called from the System process's loop): every partition with FAT12, FAT16, FAT32 or exFAT on it, and
   the saved files of a stick that has another Willows on it (`src/rust/src/wfs.rs`; its list is read a little at a time, and `System`, where the Wi-Fi
-  passwords are, is left out). They are only read, never written: a drive can be pulled out at any time, and a mistake of ours cannot cost anybody their files.
-  Programs that try get error 19 (`ERROR_WRITE_PROTECT`). `src/rust/src/fat.rs` reads the file systems (untrusted data).
+  passwords are, is left out). `src/rust/src/fat.rs` reads the FAT ones and exFAT (untrusted data), `fatwrite.rs` writes them. A stick with another Willows on it can only be
+  read, and so can a stick whose file system looks damaged: programs that try get error 19 (`ERROR_WRITE_PROTECT`).
+  - A drive can be pulled out at any time, so nothing is ever written over: new contents go to free clusters, then the table (both copies of the FAT, or
+    exFAT's bitmap) is written, then the folder's entry switches over to them in one sector, and only then are the old clusters free again. Pulled
+    out in between, there is the old file or the new one, and at worst some lost room that a disk check gives back. The "not clean" mark is set before the first write.
+  - Making, deleting and renaming goes to the drive at once. What a program writes stays in memory and is saved as a whole when it
+    has been quiet for a second (`fs_vol_save`, a piece at a time from the System process's loop); `CopyFile` to a drive does not go
+    through memory (`copy_to_vol`). Once everything is on the drive, its cache is emptied, the "not clean" mark goes and a message says it can be pulled
+    out (`rest` in `src/vol.c`).
   - Their files are in the same table as those of `C:\`, under names like `D:/Photos/a.jpg`. A folder is read when somebody first
     looks into it (`vol_folder` in `src/fs.c`), and folders nobody has used for a while leave the table when it is full (`vol_evict`).
   - Contents are loaded like those of saved files. When the drive is pulled out, its names go, and handles that are still open return errors.

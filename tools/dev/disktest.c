@@ -41,6 +41,13 @@ void ahci_init(void){}
 /* no USB drives here (usbtest tests them in a VM) */
 const struct vol_drive *vol_drive(int letter){ return 0; } int vol_read(u32 id, const struct vnode *f, u64 pos, void *buf, u64 n){ return -1; }
 int vol_list(u32 id, const struct vnode *dir, void *ctx, void (*each)(void*,const char*,int,u64,u64,const struct vnode*)){ return 0; }
+u32 usb_write_queued(void){ return 0; }
+int vol_writable(u32 id){ return 0; } u64 vol_free(u32 id){ return 0; } u64 vol_max(u32 id){ return 0; } int vol_settled(u32 id){ return 1; } void vol_trouble(u32 id, const char *file, u32 err){}
+u32 vol_create(u32 id, const struct vnode *above, struct vnode *dir, const char *name, int folder, u64 time, struct vnode *out){ return 19; }
+u32 vol_remove(u32 id, const struct vnode *dir, const struct vnode *f, int folder){ return 19; }
+u32 vol_rename(u32 id, const struct vnode *from, struct vnode *f, const struct vnode *above, struct vnode *to, const char *name){ return 19; }
+void *vol_store(u32 id, u64 size, u32 *err){ *err=19; return 0; } u32 vol_fill(u32 id, void *s, u64 pos, const void *buf, u64 n){ return 19; }
+u32 vol_finish(u32 id, void *s, const struct vnode *dir, struct vnode *f, u64 time){ return 19; } void vol_abort(u32 id, void *s){}
 
 static u32 rnd(u32 n);
 /* ---------- the disk: only the saved-data area really exists ---------- */

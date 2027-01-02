@@ -3,7 +3,7 @@
    and copied to the window with one BitBlt, so it never flickers.
    Top bar: back / forward / up, a clickable path (click empty space to type one), search.
    Command bar: new folder, copy, paste, rename, delete, list / grid view.  Right-click for a context menu.
-   USB drives are in the sidebar while they are plugged in ("/D:/Photos" here, D:\Photos to the user). They can only be read. */
+   USB drives are in the sidebar while they are plugged in ("/D:/Photos" here, D:\Photos to the user). Some can only be read (locked(): a stick with Willows on it). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -91,13 +91,14 @@ static void sort_ents(void){                                      /* (a camera's
 }
 static void refilter(void){ nvis = 0; for(int i = 0; i < nents; i++) if(ci_has(ents[ord[i]].name, q)) vis[nvis++] = ord[i]; if(sel >= nvis) sel = nvis - 1; }
 /* ---- USB drives: looked for once a second ---- */
-static struct drive { char letter, name[80]; DWORD id; } drives[8]; static int ndrives;
+static struct drive { char letter, name[80]; DWORD id, flags; } drives[8]; static int ndrives;
 static int usb_path(const char *p){ return p[0] == '/' && p[1] && p[2] == ':' && (!p[3] || p[3] == '/'); }
 static int on_usb(void){ return usb_path(cwd); }
+static int locked(void){ if(!on_usb()) return 0; for(int i = 0; i < ndrives; i++) if(drives[i].letter == cwd[1]) return (drives[i].flags & 0x80000) != 0; return 1; }      /* FILE_READ_ONLY_VOLUME */
 static int drives_read(void){                                      /* 1: something changed */
   struct drive d[8]; int n = 0; DWORD m = API(kernel32, GetLogicalDrives)(); memset(d, 0, sizeof d);
   for(int l = 'D'; l <= 'Z' && n < 8; l++) if(m >> (l - 'A') & 1){
-    char root[4] = {(char)l, ':', '\\', 0}, label[60] = ""; if(!API(kernel32, GetVolumeInformationA)(root, label, sizeof label, &d[n].id, 0, 0, 0, 0)) continue;
+    char root[4] = {(char)l, ':', '\\', 0}, label[60] = ""; if(!API(kernel32, GetVolumeInformationA)(root, label, sizeof label, &d[n].id, 0, &d[n].flags, 0, 0)) continue;
     d[n].letter = (char)l; snprintf(d[n].name, sizeof d[n].name, "%s (%c:)", label[0] ? label : T("USB drive"), l); n++; }
   int same = n == ndrives && !memcmp(d, drives, sizeof d); ndrives = n; memcpy(drives, d, sizeof d); return !same;
 }
@@ -176,7 +177,7 @@ static DWORD WINAPI copy_thread(void *arg){ (void)arg; copy_tree(job.from, job.t
     strcpy(job.to, job.old); }
   job.on = 2; return 0; }
 static void paste(void){
-  char from[400], dir[300], name[260], stem[260], ext[32] = ""; if(job.on || on_usb()) return;
+  char from[400], dir[300], name[260], stem[260], ext[32] = ""; if(job.on || locked()) return;
   if(!clip_item(from, sizeof from)){ API(user32, MessageBoxA)(hwnd, T("There is nothing to paste. Select a file or folder and choose Copy first."), T("Paste"), 0x40); return; }
   win_path(cwd, dir, sizeof dir); int l = (int)strlen(dir); if(l && dir[l - 1] == '\\') dir[--l] = 0;
   int fl = (int)strlen(from); while(fl > 3 && from[fl - 1] == '\\') from[--fl] = 0; if(fl <= 3) return;
@@ -196,18 +197,18 @@ static void paste(void){
 }
 static void job_end(void){                                           /* (the timer, once the thread is through) */
   char keep[260]; snprintf(keep, sizeof keep, "%s", strrchr(job.to, '\\') + 1); job.on = 0; reload(keep); invalidate(); if(!job.failed) return;
-  /* lang: why */ const char *why = job.err == 112 ? "There is not enough room on this computer's disk." : job.err == 8 ? "There is not enough memory for a file this big." : job.err == 1117 || job.err == 2 || job.err == 3 ? "The drive could not be read. Was it pulled out?" : "It could not be copied."; /* lang: end */
+  /* lang: why */ const char *why = job.err == 112 && job.to[0] != 'C' ? "There is not enough room on the USB drive." : job.err == 112 ? "There is not enough room on this computer's disk." : job.err == 223 ? "This file is too big for the USB drive: it can only hold files up to 4 GB." : job.err == 8 ? "There is not enough memory for a file this big." : job.err == 1117 || job.err == 2 || job.err == 3 ? "The drive could not be read. Was it pulled out?" : "It could not be copied."; /* lang: end */
   char m[600]; int n = snprintf(m, sizeof m, "%s", T(why)); if(job.files > 1) snprintf(m + n, sizeof m - n, T("\n\n%d of %d files were copied."), job.done, job.files); API(user32, MessageBoxA)(hwnd, m, T("Copy"), 0x30);
 }
-static void start_rename(void){ struct entry *e = cur_ent(); if(!e || on_usb()) return; edit = E_RENAME; snprintf(ebuf, sizeof ebuf, "%s", e->name); elen = (int)strlen(ebuf); search_focus = 0; invalidate(); }
+static void start_rename(void){ struct entry *e = cur_ent(); if(!e || locked()) return; edit = E_RENAME; snprintf(ebuf, sizeof ebuf, "%s", e->name); elen = (int)strlen(ebuf); search_focus = 0; invalidate(); }
 static void new_folder(void){
-  char name[80], p[400]; if(on_usb()) return; snprintf(name, sizeof name, "%s", T("New folder"));
+  char name[80], p[400]; if(locked()) return; snprintf(name, sizeof name, "%s", T("New folder"));
   for(int k = 2; k < 100; k++){ full_path(name, p, sizeof p); if(API(kernel32, GetFileAttributesA)(p) == 0xFFFFFFFF) break; snprintf(name, sizeof name, "%s (%d)", T("New folder"), k); }
   full_path(name, p, sizeof p); API(kernel32, CreateDirectoryA)(p, 0);
   qlen = 0; q[0] = 0; reload(name); start_rename();
 }
 static void delete_sel(void){
-  struct entry *e = cur_ent(); if(!e || on_usb()) return; char msg[500], p[600];
+  struct entry *e = cur_ent(); if(!e || locked()) return; char msg[500], p[600];
   int mn = snprintf(msg, sizeof msg, T(e->isdir ? "Delete the folder \"%s\"?" : "Delete \"%s\"?"), e->name); snprintf(msg + mn, sizeof msg - mn, "\n\n%s", T("This cannot be undone."));
   if(API(user32, MessageBoxA)(hwnd, msg, T("Delete"), 0x34) != 6) return;
   int was = sel; full_path(e->name, p, sizeof p); if(e->isdir) rm_tree(p, 0); else API(kernel32, DeleteFileA)(p);
@@ -359,7 +360,7 @@ static int cmd_button(int x, int id, const char *label, int enabled, int glyph){
 }
 static void draw_cmdbar(void){
   rect(0, TB, cw, CB, C_BG); rect(0, TB + CB - 1, cw, 1, C_LINE);
-  int x = 10, has = cur_ent() != 0, can = !on_usb();
+  int x = 10, has = cur_ent() != 0, can = !locked();
   x += cmd_button(x, H_NEW, "New folder", can, 0) + 4; rect(x + 2, TB + 13, 1, 18, C_LINE); x += 9;
   if(cw > 740){ char t[400]; x += cmd_button(x, H_COPY, "Copy", has, 3) + 2; x += cmd_button(x, H_PASTE, "Paste", can && !job.on && clip_item(t, sizeof t), 4) + 4; rect(x + 2, TB + 13, 1, 18, C_LINE); x += 9; }
   x += cmd_button(x, H_RENAME, "Rename", has && can, 1) + 2; cmd_button(x, H_DELETE, "Delete", has && can, 2);
@@ -396,7 +397,7 @@ static void draw_status(void){
   if(qlen) n += snprintf(t + n, sizeof t - n, T(" matching \"%s\""), q);
   struct entry *e = cur_ent();
   if(e){ n += snprintf(t + n, sizeof t - n, "      %s", T("1 item selected")); if(!e->isdir){ char s[32]; fmt_size(e->size, s, 32); snprintf(t + n, sizeof t - n, "   %s", s); } }
-  else if(on_usb()) snprintf(t + n, sizeof t - n, "      %s", T("USB drive: you can open and copy what is on it, but not change it"));
+  else if(locked()) snprintf(t + n, sizeof t - n, "      %s", T("USB drive: you can open and copy what is on it, but not change it"));
   if(job.on) snprintf(t, sizeof t, T("Copying %d of %d: %s      Esc stops"),job.done + job.failed + 1 > job.files ? job.files : job.done + job.failed + 1, job.files, job.now);
   txtc(16, y + STH / 2 + 1, cw - 32, f_small, t, C_MUTED);
 }
@@ -455,7 +456,7 @@ static void draw_grid(void){
 static void draw_empty(void){
   int cx = SW + (cw - SW) / 2, cy = cy0() + (cy1() - cy0()) / 2 - 30;
   if(qlen){ ring(cx, cy - 4, 18, 3, 0xC9CED6); seg(cx + 13, cy + 9, cx + 22, cy + 18, 3.5f, 0xC9CED6); char t[300]; snprintf(t, sizeof t, T("No results for \"%s\""), q); txt_mid(cx, cy + 40, cw - SW - 40, f_semi, t, C_TEXT); txt_mid(cx, cy + 62, cw - SW - 40, f_small, T("Try a different name."), C_MUTED); }
-  else { ic_folder(cx - 32, cy - 36, 64); txt_mid(cx, cy + 40, 400, f_semi, T("This folder is empty"), C_TEXT); txt_mid(cx, cy + 62, 400, f_small, on_usb() ? "" : T("Right-click to create a new folder."), C_MUTED); }
+  else { ic_folder(cx - 32, cy - 36, 64); txt_mid(cx, cy + 40, 400, f_semi, T("This folder is empty"), C_TEXT); txt_mid(cx, cy + 62, 400, f_small, locked() ? "" : T("Right-click to create a new folder."), C_MUTED); }
 }
 static void draw_scrollbar(void){
   int top = list_top(), vh = view_h(), chh = content_h(); if(chh <= vh) return;
@@ -471,8 +472,8 @@ static int menu_open, menu_x, menu_y, menu_n; static struct { const char *l; int
 static void menu_add(const char *l, int cmd, int on){ if(menu_n < 10){ menu_it[menu_n].l = T(l); menu_it[menu_n].cmd = cmd; menu_it[menu_n].on = on; menu_n++; } }
 static int menu_h(void){ int h = 8; for(int i = 0; i < menu_n; i++) h += menu_it[i].cmd ? MROW : 9; return h; }
 static void open_menu(int mx, int my){
-  menu_n = 0; struct entry *e = cur_ent(); int can = !on_usb(); char t[400];
-  if(e){ menu_add("Open", M_OPEN, 1); menu_add("Copy", M_COPY, 1); menu_add("Add to the desktop", M_DESK, can); menu_add("-", 0, 0); menu_add("Rename", M_RENAME, can); menu_add("Delete", M_DELETE, can); menu_add("-", 0, 0); menu_add("Copy path to search", M_PATH, 1); }
+  menu_n = 0; struct entry *e = cur_ent(); int can = !locked(); char t[400];
+  if(e){ menu_add("Open", M_OPEN, 1); menu_add("Copy", M_COPY, 1); menu_add("Add to the desktop", M_DESK, !on_usb()); menu_add("-", 0, 0); menu_add("Rename", M_RENAME, can); menu_add("Delete", M_DELETE, can); menu_add("-", 0, 0); menu_add("Copy path to search", M_PATH, 1); }
   else { menu_add("New folder", M_NEW, can); menu_add("Paste", M_PASTE, can && !job.on && clip_item(t, sizeof t)); menu_add("Refresh", M_REFRESH, 1); menu_add("-", 0, 0); menu_add("View as list", M_LIST, 1); menu_add("View as grid", M_GRID, 1); menu_add("-", 0, 0); menu_add("Go up a level", M_UP, cwd[1] != 0); }
   int w = 210, h = menu_h(); menu_x = mx + w > cw - 4 ? cw - 4 - w : mx; menu_y = my + h > ch - 4 ? my - h : my; if(menu_y < 4) menu_y = 4; if(menu_x < 4) menu_x = 4;
   menu_open = 1; invalidate();

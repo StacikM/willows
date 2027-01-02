@@ -17,7 +17,7 @@ int disk_busy(int d){ return SATA(d)? ahci_busy(d-1) : USB(d)? usb_write_busy() 
 /* Can a read start at once? If not, the write under way is the last one for the moment: reads go before the writes that are queued (and
    see what is in them). A program that waits must not wait in disk_read, where everything stands still, but ask this until it is 1. */
 int disk_ready(int d){ return SATA(d)? ahci_ready(d-1) : USB(d)? usb_read_ready() : 1; }
-int disk_write_failed(int d){ return SATA(d)? ahci_failed(d-1) : USB(d)? usb_write_failed() : 0; }  /* since the last time this was asked */
+int disk_write_failed(int d){ return SATA(d)? ahci_failed(d-1) : USB(d)? usb_write_failed(d-16) : 0; }  /* since the last time this was asked */
 void disk_pump(void){ usb_write_pump(); ahci_pump(); }
 void disk_drain(void){ disk_doing="emptying its cache"; usb_disk_drain(); ahci_drain(); disk_doing=0; }                                           /* everything on the disks for good */
 

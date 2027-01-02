@@ -660,11 +660,12 @@ static struct { int stage; struct dev *d; u32 k, tag, t, t0; } W;          /* st
 #define READ_FIRST 1000
 static u32 rd_until, wq_since; static int rd_now;                          /* somebody wants to read until then; since when the first write in the queue waits; reading now: no new write */
 static int reads_first(void){ return rd_now || ((i32)(rd_until-ticks)>0 && (u32)(ticks-wq_since)<READ_FIRST); }
-static int sync_ix=-1; static u32 sync_t;                                /* the disk written to since its cache was last emptied, and when that was */
+static u32 sync_set, sync_now, sync_t;                                   /* the disks written to since their caches were last emptied (a bit for each), those that should do it at once, and when the last one did */
+static int sync_next(void){ u32 s= sync_set&sync_now? sync_set&sync_now : (u32)(ticks-sync_t)>=10000? sync_set : 0; return s? __builtin_ctz(s) : -1; }
 static struct dev *disk(int ix){ struct dev *d= ix>=0 && ix<ndisks? disks[ix] : 0; return d && d->msc_ok? d : 0; }
 static int disk_place(void){
   if(ndisks<8) return ndisks;
-  for(int i=0;i<8;i++){ int queued= disks[i] || i==sync_ix || 16+i==fs_disk(); for(struct wq *w=wq_head;w;w=w->next) if(w->ix==i) queued=1; if(!queued) return i; }
+  for(int i=0;i<8;i++){ int queued= disks[i] || (sync_set>>i&1) || 16+i==fs_disk(); for(struct wq *w=wq_head;w;w=w->next) if(w->ix==i) queued=1; if(!queued) return i; }
   return -1;
 }
 static void wq_pop(void){ struct wq *w=wq_head; wq_head=w->next; if(!wq_head) wq_tail=0; wq_bytes-=w->n*512; heap_free(w); }
@@ -672,12 +673,12 @@ static void w_begin(struct dev *d, const u8 *cb, u32 k){ W.d=d; W.k=k; W.tag=msc
 static void w_done(int ok){                                                /* the answer is in, or it went wrong: then once more, waiting for it */
   u32 ms=ticks-W.t0; static int said; if(ms>700 && said<20){ said++; kdbg("  [usb] %s took %u ms to %s\n",W.d->name,ms,W.k? "write" : "empty its cache"); }
   W.stage=0; wq_since=ticks; if(!W.k){ sync_t=ticks; return; }
-  struct wq *w=wq_head; if(!ok && rw(w->ix,w->lba,w->n,w->data,1)) wq_failed=1;
-  sync_ix=w->ix; wq_pop();
+  struct wq *w=wq_head; if(!ok && rw(w->ix,w->lba,w->n,w->data,1)) wq_failed|=1<<w->ix;
+  sync_set|=1u<<w->ix; wq_pop();
 }
 static void w_forget(struct dev *d){ if(W.stage && W.d==d) W.stage=0; }      /* unplugged (the writes for it are dropped by the pump) */
 void usb_write_pump(void){
-  if(!wq_head && !W.stage && sync_ix<0) return;
+  if(!wq_head && !W.stage && !sync_set) return;
   static int busy; if(busy) return; busy=1;
   if(W.stage){ struct dev *d=W.d;
     int dci= W.stage==3? d->bin : d->bout; struct ep *p=&d->ep[dci]; u8 *csw=d->ctl+1088;
@@ -689,17 +690,23 @@ void usb_write_pump(void){
     else w_done(!csw[12]);                                                 /* (refusing to empty the cache is fine: it has none, then) */
   }
   if(!W.stage && !reads_first()){ u8 cb[16]; memset(cb,0,16); struct dev *d;
-    while(wq_head && !disk(wq_head->ix)){ wq_failed=1; wq_pop(); }
+    while(wq_head && !disk(wq_head->ix)){ wq_failed|=1<<wq_head->ix; wq_pop(); }
     if(wq_head){ struct wq *w=wq_head; cb[0]=0x2A; cb[2]=(u8)(w->lba>>24); cb[3]=(u8)(w->lba>>16); cb[4]=(u8)(w->lba>>8); cb[5]=(u8)w->lba; cb[8]=(u8)w->n;   /* (at most 240 sectors) */
       memcpy(wbuf,w->data,w->n*512); w_begin(disk(w->ix),cb,w->n); }
-    else if(sync_ix>=0 && (u32)(ticks-sync_t)>=10000){ d=disk(sync_ix); sync_ix=-1; if(d){ cb[0]=0x35; w_begin(d,cb,0); } } }
+    else { int i=sync_next(); if(i>=0){ d=disk(i); sync_set&=~(1u<<i); sync_now&=~(1u<<i); if(d){ cb[0]=0x35; w_begin(d,cb,0); } } } }
   busy=0;
 }
 u32 usb_write_queued(void){ return wq_bytes; }                             /* bytes on their way */
 int usb_write_busy(void){ return wq_head || W.stage; }
-int usb_write_failed(void){ int r=wq_failed; wq_failed=0; return r; }      /* since the last time this was asked */
+int usb_write_failed(int ix){ int r=wq_failed>>ix&1; wq_failed&=~(1<<ix); return r; }      /* since the last time this was asked */
+/* Is everything that was written to this drive on it for good? Asking makes it empty its cache as soon as nothing else is waiting. */
+int usb_settled(int ix){
+  for(struct wq *w=wq_head;w;w=w->next) if(w->ix==ix) return 0;
+  if(!disk(ix)) return 1;
+  if(sync_set>>ix&1){ sync_now|=1u<<ix; return 0; }
+  return !W.stage || W.d!=disk(ix); }
 static void wq_wait(u32 most){ while(wq_bytes>most || (!most && W.stage)){ usb_poll(); usb_write_pump(); __asm__ volatile("pause"); } }
-void usb_disk_drain(void){ rd_until=sync_t=ticks; wq_wait(0); if(sync_ix>=0){ sync_t=ticks-10000; usb_write_pump(); wq_wait(0); } }                 /* everything on the stick for good: before turning off */
+void usb_disk_drain(void){ rd_until=sync_t=ticks; wq_wait(0); for(int i=0;i<8 && sync_set;i++){ sync_now=sync_set; usb_write_pump(); wq_wait(0); } }                 /* everything on the stick for good: before turning off */
 int usb_disks(void){ return ndisks; }
 int usb_disk_ok(int d){ return disk(d)!=0; }                              /* (0: unplugged) */
 int usb_read_ready(void){ rd_until=ticks+200; return !W.stage; }
@@ -713,7 +720,7 @@ int usb_disk_read(int d, u32 lba, u32 n, void *buf){
 int usb_disk_write(int ix, u32 lba, u32 n, const void *buf){
   const u8 *p=buf; if(!disk(ix)) return -1;
   while(n){ u32 k= n>MSC_MAX? MSC_MAX : n; wq_wait(16u<<20);                /* (more than that only when everything is saved at once) */
-    struct wq *w=heap_alloc(sizeof *w+k*512); if(!w){ wq_wait(0); if(rw(ix,lba,n,(void*)p,1)) return -1; sync_ix=ix; return 0; }
+    struct wq *w=heap_alloc(sizeof *w+k*512); if(!w){ wq_wait(0); if(rw(ix,lba,n,(void*)p,1)) return -1; sync_set|=1u<<ix; return 0; }
     w->next=0; w->ix=ix; w->lba=lba; w->n=k; memcpy(w->data,p,k*512); if(wq_tail) wq_tail->next=w; else { wq_head=w; wq_since=ticks; } wq_tail=w; wq_bytes+=k*512;
     p+=k*512; lba+=k; n-=k; }
   return 0;

@@ -46,6 +46,7 @@ if python3 tools/dev/langcheck.py >"$OUT/langcheck.txt" 2>&1; then pass "every t
 
 # ---- drivers for hardware QEMU does not have, on the host, all at the same time: the USB input parser (descriptors of real devices,
 #      then damaged ones), the Realtek network and Qualcomm Wi-Fi drivers on pretend chips, the touchpad driver on pretend pads ----
+pw=""; command -v rustc >/dev/null && { tools/dev/fattest.sh >"$OUT/fatwrite.txt" 2>&1 & pw=$!; }      # (writing USB sticks: half a minute, beside these)
 if echo 'int main(void){ return 0; }' | gcc -fsanitize=address,undefined -x c -o build/dev/asantest - 2>/dev/null; then
   hosttest(){   # hosttest NAME DEFINE [MORE FOR GCC]: exit status 0 passed, 1 failed or did not build
     gcc -D$2 -O1 -fsanitize=address,undefined -Wall -o build/dev/$1 tools/dev/$1.c ${3-} >"$OUT/$1.txt" 2>&1 && build/dev/$1 >>"$OUT/$1.txt" 2>&1; }
@@ -78,6 +79,10 @@ else skip "parts.rs, shell.rs, cert.rs, wfs.rs (Rust is not installed)"; fi
 # pretend USB sticks with FAT12, FAT16, FAT32 and exFAT, written by Linux and QEMU (made once, then kept in build/dev/fat)
 FAT=build/dev/fat; tools/dev/fatimages.sh >"$OUT/fatimages.txt" 2>&1; fats=
 for i in fat12 fat16 fat32 exfat; do if [ -s $FAT/$i.img ] && [ -s $FAT/$i.txt ]; then fats="$fats${fats:+,}$PWD/$FAT/$i.img=$PWD/$FAT/$i.txt"; else skip "$i.img could not be made (see $OUT/fatimages.txt)"; fi; done
+if [ -n "$pw" ]; then wait $pw; r=$?
+  if [ $r = 0 ]; then pass "writing USB sticks: eight kinds, pulled out at any moment, whole for fsck (fatwrite.rs)"
+  elif [ $r = 3 ]; then skip "fattest.sh (no dosfstools and exfatprogs: tools/dev/getfsck.sh)"; else fail "writing USB sticks (fattest.sh)" "see $OUT/fatwrite.txt"; fi
+else skip "fattest.sh (Rust is not installed)"; fi
 if command -v rustc >/dev/null && [ -n "$fats" ]; then
   if rustc --edition 2021 -O --test -o build/dev/fattest src/rust/src/fat.rs >"$OUT/fattest.txt" 2>&1 && FAT_IMAGES=$fats build/dev/fattest >>"$OUT/fattest.txt" 2>&1; then pass "reading USB sticks: FAT12 to exFAT, and damaged ones (fat.rs)"; else fail "fat.rs" "see $OUT/fattest.txt"; fi
 else skip "fat.rs (needs Rust and the pretend sticks)"; fi
@@ -488,6 +493,16 @@ if [ -s $FAT/fat32.txt ] && mk "usbtest wait D: 1 60 > /Documents/wait.txt" "usb
   usbs="$usbs usbplug"; plug='mon:device_add usb-storage,bus=xhci.0,drive=plug,id=plug'
   export QEMU_EXTRA="-device qemu-xhci,id=xhci -blockdev driver=raw,node-name=plug,read-only=on,file.driver=file,file.filename=$FAT/fat32.img"
   loadvm usbplug "" 'until:desktop after:60' wait3 "$plug" 'until:is D:30' wait6 'mon:device_del plug' wait5 "$plug" off:90; unset QEMU_EXTRA; fi
+# writing to copies of them: on 4 cores, and a slow stick that is pulled out in the middle of a copy. Afterwards every file that was there
+# before must be there unchanged, and Linux's fsck must find nothing worse than lost room
+wrote=
+for i in fat32 exfat; do [ -s $FAT/$i.txt ] || continue
+  if TD=$CORES mk "usbtest wait D: 1 30 > /Documents/wait.txt" "usbtest write D: > /Documents/write.txt" "usbtest big D: 60 > /Documents/big.txt" "usbtest list D: C:\\Documents\\list.txt > /Documents/wait.txt" "shutdown"; then
+    wrote="$wrote usbwrite$i"; cp --sparse=always $FAT/$i.img "$OUT/usbwrite$i.img"; export CPUS=4 STICK="$OUT/usbwrite$i.img"; loadvm usbwrite$i "" off:120; unset CPUS STICK; fi
+  if mk "usbtest wait D: 1 60 > /Documents/wait.txt" "usbtest big D: 60 > /Documents/big.txt" "usbtest wait D: 1 60 > /Documents/wait.txt" "usbtest list D: C:\\Documents\\list.txt > /Documents/wait.txt" "shutdown"; then
+    wrote="$wrote usbyank$i"; cp --sparse=always $FAT/$i.img "$OUT/usbyank$i.img"
+    export QEMU_EXTRA="-device qemu-xhci,id=xhci -object throttle-group,id=slow,x-bps-write=6000000 -blockdev driver=throttle,node-name=plug,throttle-group=slow,file.driver=raw,file.file.driver=file,file.file.filename=$OUT/usbyank$i.img"
+    loadvm usbyank$i "" 'until:desktop after:60' wait3 "$plug" 'until:command line. usbtest big:60' wait5 'mon:device_del plug' wait3 "$plug" off:120; unset QEMU_EXTRA; fi; done
 for v in $usbs; do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done
   s="$OUT/serial-$v.txt" c="$OUT/disk-$v/Documents" i=${v#usb}; [ $i = plug ] && i=fat32
   LC_ALL=C sort "$FAT/$i.txt" >"$OUT/$v.want"; LC_ALL=C sort "$c/list.txt" >"$OUT/$v.got" 2>/dev/null
@@ -498,6 +513,17 @@ for v in $usbs; do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do slee
   elif [ "$(grep -c '^/' "$c/copy.txt")" != "$(grep -c '^/[^/]*$' "$FAT/$i.txt")" ] || [ -n "$(LC_ALL=C sort "$c/copy.txt" | LC_ALL=C comm -23 - "$OUT/$v.want")" ]; then fail "USB drive ($i): copying from it" "see $c/copy.txt"
   elif ! cmp -s "$FAT/$i.img" "$OUT/$i.img"; then fail "USB drive ($i): something was written to it" "compare $FAT/$i.img and $OUT/$i.img"
   else pass "USB drive with $i: $(wc -l <"$OUT/$v.got") files read, copied, nothing written"; fi; rm -f "$OUT/$i.img"; done
+fsck_stick(){ ( PATH=$PWD/build/dev/fsck/bin:$PATH:/usr/sbin:/sbin; command -v fsck.fat >/dev/null && command -v fsck.exfat >/dev/null || { echo "no fsck"; exit 3; }      # fsck_stick KIND IMAGE: 0 whole
+  if [ $1 = exfat ]; then fsck.exfat -n "$2"; else fsck.fat -n "$2" | grep -v '^fsck\|irty bit\|^Free cluster summary\|^Leaving\|^ *Reclaimed\|^$\| files, ' | grep . && exit 1; exit 0; fi ); }
+for v in $wrote; do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done
+  s="$OUT/serial-$v.txt" c="$OUT/disk-$v/Documents" i=${v#usbwrite}; i=${i#usbyank}
+  LC_ALL=C sort "$FAT/$i.txt" >"$OUT/$v.want"; LC_ALL=C sort "$c/list.txt" >"$OUT/$v.got" 2>/dev/null; fsck_stick $i "$OUT/$v.img" >"$OUT/$v.fsck" 2>&1; r=$?
+  if grep -q 'CPU exception\|\*\*\* PANIC\|\[stall\]' "$s" || [ "$(cat "$OUT/off-$v")" != 0 ]; then fail "writing to a USB drive ($v): a crash, the desktop stood still, or it did not turn off" "see $s"
+  elif [ -n "$(LC_ALL=C comm -23 "$OUT/$v.want" "$OUT/$v.got")" ]; then fail "writing to a USB drive ($v): a file that was on it is gone or changed" "compare $OUT/$v.want and $OUT/$v.got"
+  elif [ $r != 0 ] && [ $r != 3 ]; then fail "writing to a USB drive ($v): fsck finds mistakes" "see $OUT/$v.fsck"
+  elif [ $v = usbyank$i ]; then if grep -q 'copy to the drive (error 1117)' "$c/big.txt" && grep -q 'pulled out too early' "$s"; then pass "a USB stick ($i) pulled out in the middle of a copy: nothing that was on it is lost"; else fail "pulling out a USB stick ($i) in the middle of a copy" "see $c/big.txt and $s"; fi
+  elif [ "$(cat "$c/write.txt" "$c/big.txt" | grep -c 'ALL TESTS PASSED')" = 2 ] && grep -q 'everything is saved' "$s"; then pass "writing to a USB drive with $i: files, folders, 60 MB$([ $r = 3 ] || echo ', whole for fsck')"
+  else fail "writing to a USB drive ($i)" "see $c/write.txt and $c/big.txt"; fi; [ $r = 3 ] && skip "fsck of $v (no dosfstools and exfatprogs: tools/dev/getfsck.sh)"; rm -f "$OUT/$v.img"; done
 rm -f "$FAT/willows.img" "$FAT/willows.txt"
 [ -n "$usbs" ] || skip "USB drives (no pretend sticks)"
 
