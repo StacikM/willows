@@ -108,7 +108,7 @@ distributed by its own project under its own license.
 | `files/` | Files copied onto the disk at boot (`C:\Documents`, fonts in `C:\Windows\Fonts`). |
 | `tools/` | Build scripts (disk image, PE writer, C/DLL builders) and `tools/dev/`, the test and debugging tools. |
 | `third_party/` | BearSSL (TLS) and uACPI (the firmware's ACPI code). |
-| `docs/` | Documentation. |
+| `docs/` | Documentation, and the website (`index.html` and `site/`, for GitHub Pages; no build step, it loads nothing from other servers). |
 
 ## Development
 - `./TESTS.sh` builds everything and runs the tests headless in QEMU (`--all` for the long set); it never touches `willows.img`.

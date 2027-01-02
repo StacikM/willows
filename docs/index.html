@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Willows</title>
+<meta name="description" content="A small operating system that runs Windows programs on its own kernel. Free, open source, and written entirely by AI.">
+<meta property="og:title" content="Willows">
+<meta property="og:description" content="A small operating system that runs Windows programs on its own kernel.">
+<meta property="og:image" content="https://willows.stacik.dev/site/desktop.webp">
+<link rel="icon" href="site/logo.svg" type="image/svg+xml">
+<link rel="preload" href="site/OpenSans-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+/* One page, no build step and nothing loaded from anywhere else. The font, the wallpaper and the logo are the ones Willows itself uses. */
+@font-face{font-family:"Open Sans";src:url(site/OpenSans-Regular.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Open Sans";src:url(site/OpenSans-Bold.woff2) format("woff2");font-weight:700;font-display:swap}
+:root{color-scheme:light;--night:#0c1630;--leaf:#0b6b42;--mint:#5eead4;--ink:#10231d;--soft:#456056;--pale:#eef6ef;--line:#c9dccd}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:#fff;color:var(--ink);font:17px/1.6 "Open Sans",system-ui,sans-serif;overflow-x:clip}
+img{display:block;max-width:100%;height:auto}
+a{color:var(--leaf)}
+h1,h2,h3{line-height:1.12;margin:0;text-wrap:balance}
+h1{font-size:clamp(34px,5.4vw,58px)}
+h2{font-size:clamp(27px,3.6vw,40px)}
+h3{font-size:20px}
+p{margin:0;max-width:64ch}
+:focus-visible{outline:3px solid var(--mint);outline-offset:3px;border-radius:6px}
+.band{padding:clamp(48px,7vw,96px) max(5vw,18px)}
+.in{max-width:1160px;margin:auto}
+
+.top{background:var(--night) url(site/wallpaper.webp) center top/cover;color:#fff;padding-top:0;padding-bottom:0;overflow:hidden}
+.top a{color:#fff}
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:4px 26px;padding:18px 0}
+nav a{text-decoration:none;padding:10px 0}
+nav a:hover{text-decoration:underline}
+nav .name{display:flex;align-items:center;gap:12px;font-weight:700;font-size:21px;margin-right:auto}
+.say{padding:clamp(28px,5vw,64px) 0 clamp(28px,4vw,48px);display:grid;gap:20px}
+.say p{font-size:clamp(17px,1.7vw,20px);max-width:56ch}
+.go{display:flex;flex-wrap:wrap;gap:12px;margin-top:6px}
+.go a{padding:13px 22px;border-radius:10px;font-weight:700;text-decoration:none;border:2px solid #ffffff8c}
+.go a:hover{background:#ffffff24}
+.go a:first-child{background:var(--mint);border-color:var(--mint);color:#06281f}
+.go a:first-child:hover{background:#8ff3e3}
+.top img.shot{width:100%;border-radius:12px 12px 0 0;box-shadow:0 0 0 1px #ffffff2e,0 30px 80px #00000080}
+
+.runs{display:grid;gap:clamp(44px,6vw,80px)}
+.runs>div{display:grid;grid-template-columns:5fr 7fr;gap:clamp(20px,4vw,56px);align-items:center}
+.runs>div:nth-child(odd) img{order:-1}
+.runs>div:nth-child(odd){grid-template-columns:7fr 5fr}
+.runs img{border-radius:10px;box-shadow:0 0 0 1px #0000001f,0 14px 40px #0c163033}
+.runs p{margin-top:12px;color:var(--soft)}
+
+.tree{background:var(--pale)}
+.tree .in{display:grid;grid-template-columns:6fr 5fr;gap:clamp(24px,5vw,72px);align-items:center}
+.tree svg{width:100%;height:auto;display:block}
+.tree dl{margin:26px 0 0;display:grid;gap:20px}
+.tree dt{font-weight:700;font-size:19px}
+.tree dd{margin:3px 0 0;color:var(--soft)}
+
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:clamp(24px,5vw,72px);margin-top:32px}
+.cols h3{padding-bottom:12px;border-bottom:3px solid var(--leaf)}
+.cols div+div h3{border-color:#b9853a}
+.cols ul{list-style:none;margin:0;padding:0}
+.cols li{padding:13px 0;border-bottom:1px solid var(--line)}
+
+.try{background:var(--night);color:#fff}
+.try a{color:var(--mint)}
+.try ol{list-style:none;padding:0;margin:36px 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,3vw,40px)}
+.try li{display:grid;grid-template-rows:subgrid;grid-row:span 3;gap:12px;align-content:start}
+.try li p{color:#cdd8ea;font-size:16px}
+.code{position:relative;align-self:start}
+pre{margin:0;padding:16px;background:#050b1b;border:1px solid #2c3d66;border-radius:10px;overflow-x:auto;font:14px/1.7 Hack,ui-monospace,Consolas,monospace;min-height:82px}
+button{position:absolute;bottom:8px;right:8px;min-height:38px;padding:0 13px;font:inherit;font-size:14px;color:#fff;background:#22335c;border:0;border-radius:7px;cursor:pointer}
+button:hover{background:#30467c}
+.warn{margin-top:32px;padding-top:22px;border-top:1px solid #2c3d66;color:#cdd8ea}
+.warn b{color:#fff}
+
+.about .in{display:grid;grid-template-columns:5fr 7fr;gap:clamp(20px,4vw,56px)}
+.about p+p{margin-top:16px}
+footer{background:var(--pale);padding:28px max(5vw,18px);font-size:15px;color:var(--soft)}
+footer .in{display:flex;flex-wrap:wrap;gap:8px 28px}
+footer span{margin-right:auto}
+
+@media(max-width:820px){
+  .runs>div,.runs>div:nth-child(odd),.tree .in,.cols,.about .in{grid-template-columns:minmax(0,1fr)}
+  .runs>div:nth-child(odd) img{order:0}
+  .try ol{grid-template-columns:minmax(0,1fr)}
+  .try li{grid-row:auto;grid-template-rows:none}
+  pre{min-height:0}
+  nav .name{width:100%}
+}
+@media(max-width:480px){nav{font-size:15px;column-gap:16px}}
+</style>
+</head>
+<body>
+
+<header class="top band"><div class="in">
+  <nav>
+    <a class="name" href="#top"><img src="site/logo.svg" width="40" height="40" alt="">Willows</a>
+    <a href="#runs">What it runs</a><a href="#how">How it works</a><a href="#pcs">Your PC</a><a href="https://github.com/StacikM/willows">GitHub</a>
+  </nav>
+  <div class="say" id="top">
+    <h1>It runs Windows programs, and it isn't Windows.</h1>
+    <p>Willows is a small operating system with its own kernel, its own desktop, and its own version of the Windows functions that programs need. It's free and open source.</p>
+    <div class="go"><a href="#try">Try it</a><a href="https://github.com/StacikM/willows">See the source</a></div>
+  </div>
+  <img class="shot" src="site/desktop.webp" width="1280" height="720" alt="The Willows desktop with a terminal and the file manager open">
+</div></header>
+
+<main>
+<section class="band" id="runs"><div class="in runs">
+  <div>
+    <div><h2>A real web browser</h2>
+    <p>LibreWolf, a version of Firefox, runs as its normal Windows download: many processes, secure connections, extensions and downloads. Willows fetches it for you from its official site.</p></div>
+    <img src="site/librewolf.webp" width="1280" height="720" loading="lazy" alt="LibreWolf running in Willows, showing the project's page on GitHub">
+  </div>
+  <div>
+    <div><h2>A photo editor</h2>
+    <p>PhotoCraft expects a graphics card. Willows has no graphics card driver, so the processor does the drawing instead. It's slower, and it works.</p></div>
+    <img src="site/photocraft.webp" width="1280" height="720" loading="lazy" alt="PhotoCraft in Willows with a hand-drawn green willow">
+  </div>
+  <div>
+    <div><h2>A desktop you can make your own</h2>
+    <p>Pick a wallpaper or use your own picture, and put the taskbar on any side of the screen in any colour. It speaks English and Russian. It also comes with Files, Notes, a terminal and a small browser of its own.</p></div>
+    <img src="site/settings.webp" width="1280" height="720" loading="lazy" alt="Willows settings with a choice of wallpapers">
+  </div>
+</div></section>
+
+<section class="band tree" id="how"><div class="in">
+  <svg viewBox="0 0 760 640" role="img" aria-label="A willow: the programs are its branches, the Windows functions its crown, the kernel its trunk">
+    <path d="M0 590Q380 540 760 590V640H0Z" fill="#cfe3d1"/>
+    <path d="M362 596Q374 440 370 190H392Q388 440 404 596Z" fill="#8d7a5c"/><path d="M384 596Q386 440 383 190H392Q388 440 404 596Z" fill="#6f5f46"/>
+    <g fill="none" stroke-linecap="round" stroke-width="15">
+      <path d="M381 170C230 70 50 130 52 500" stroke="#0b6b42"/><path d="M381 170C532 70 712 130 710 500" stroke="#0b6b42"/>
+      <path d="M381 170C270 80 114 150 122 465" stroke="#178a55"/><path d="M381 170C492 80 648 150 640 465" stroke="#178a55"/>
+      <path d="M381 170C300 90 184 170 192 512" stroke="#2fa96d"/><path d="M381 170C462 90 578 170 570 512" stroke="#2fa96d"/>
+      <path d="M381 170C330 105 254 190 262 480" stroke="#58c48c"/><path d="M381 170C432 105 508 190 500 480" stroke="#58c48c"/>
+    </g>
+    <circle cx="381" cy="170" r="30" fill="#2fc4a5"/>
+    <g font-family="Open Sans,sans-serif" font-weight="700" font-size="27" text-anchor="middle" fill="#10231d">
+      <text x="381" y="40">Windows functions</text><path d="M381 54V126" stroke="#10231d" stroke-width="3"/>
+      <text x="157" y="556">Programs</text>
+      <text x="381" y="630">Kernel</text>
+    </g>
+  </svg>
+  <div>
+    <h2>Three parts, all its own</h2>
+    <dl>
+      <div><dt>Programs</dt><dd>Ordinary 64-bit .exe files, loaded just as they are. Many 32-bit ones don't work yet.</dd></div>
+      <div><dt>Windows functions</dt><dd>About 2,100 of them: windows, files, threads, sound, networking, encryption. When a program asks Windows for something, Willows answers.</dd></div>
+      <div><dt>Kernel</dt><dd>Starts the PC, shares the processor and memory, and talks to the drives, USB, network and Wi-Fi. Mostly C, with some C++ and Rust. It isn't based on Linux.</dd></div>
+    </dl>
+  </div>
+</div></section>
+
+<section class="band" id="pcs"><div class="in">
+  <h2>Will it work on your PC?</h2>
+  <p style="margin-top:14px">It runs on an Acer Aspire E 15 laptop and on a desktop PC from 2009. On anything else you'd be the first to know, and a virtual machine is the easy way to look around.</p>
+  <div class="cols">
+    <div><h3>Works</h3><ul>
+      <li>64-bit PCs with BIOS or UEFI, starting from a USB stick</li>
+      <li>Installing on a SATA or older IDE drive</li>
+      <li>USB and PS/2 keyboards and mice, and laptop touchpads</li>
+      <li>Saving to FAT and exFAT USB sticks (new)</li>
+      <li>Intel e1000 network ports and Qualcomm QCA9377 Wi-Fi (Realtek 8168 ports too, but nobody has tried a real one yet)</li>
+    </ul></div>
+    <div><h3>Doesn't work yet</h3><ul>
+      <li>NVMe drives, so many newer laptops can only start it from a stick</li>
+      <li>Other Wi-Fi cards</li>
+      <li>Secure Boot, which has to be turned off</li>
+      <li>Graphics cards: games that need one are very slow</li>
+      <li>Smooth video in the browser, and microphones</li>
+      <li>The browser's security sandbox, so don't log in to anything important</li>
+    </ul></div>
+  </div>
+</div></section>
+
+<section class="band try" id="try"><div class="in">
+  <h2>Try it</h2>
+  <p style="margin-top:14px;color:#cdd8ea">There's no ready-made download yet. You build it on a Linux PC, and <a href="https://github.com/StacikM/willows#quick-start">the README lists what you need</a> for that.</p>
+  <ol>
+    <li><h3>Build it</h3><p>Makes willows.img, a disk with Willows on it.</p>
+      <div class="code"><pre>git clone https://github.com/StacikM/willows
+cd willows
+make img</pre><button type="button">Copy</button></div></li>
+    <li><h3>Look around in a window</h3><p>Starts it in QEMU, a virtual PC. Your own PC stays as it is.</p>
+      <div class="code"><pre>make run-img MEM=6144</pre><button type="button">Copy</button></div></li>
+    <li><h3>Put it on a USB stick</h3><p>Then start a real PC from it, with Secure Boot off.</p>
+      <div class="code"><pre>make usb</pre><button type="button">Copy</button></div></li>
+  </ol>
+  <p class="warn"><b>This erases things.</b> Writing the stick erases that stick, and installing Willows on a PC erases the whole drive you pick. It's a hobby project, so don't keep your only copy of anything on it.</p>
+</div></section>
+
+<section class="band about"><div class="in">
+  <h2>Written entirely by AI</h2>
+  <div>
+    <p>So far, every line of Willows was written by Anthropic's Claude. StacikM decides what gets built, tries it on real PCs and reports what breaks. This page was made the same way.</p>
+    <p>People are welcome to join in, and their work is credited as human work. <a href="https://github.com/StacikM/willows/blob/main/CONTRIBUTING.md">How to contribute</a></p>
+  </div>
+</div></section>
+</main>
+
+<footer><div class="in">
+  <span>Free software under the GNU GPL, version 3. Not connected to Microsoft.</span>
+  <a href="https://github.com/StacikM/willows/blob/main/docs/INTERNALS.md">How it works, in detail</a>
+  <a href="https://github.com/StacikM/willows/releases">Releases</a>
+  <a href="https://github.com/StacikM/willows/issues">Report a problem</a>
+</div></footer>
+
+<script>
+for (const b of document.querySelectorAll('.code button')) b.onclick = async () => {
+  const pre = b.previousElementSibling;
+  try { await navigator.clipboard.writeText(pre.textContent); b.textContent = 'Copied'; }
+  catch { getSelection().selectAllChildren(pre); b.textContent = 'Selected'; }          /* (no clipboard without https) */
+  setTimeout(() => b.textContent = 'Copy', 1500);
+};
+</script>
+</body>
+</html>
