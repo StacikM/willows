@@ -98,7 +98,7 @@ void usb_disk_drain(void); void usb_write_pump(void); u32 usb_write_queued(void)
 void ci_push(int vk, int ch, int down); void ci_key(int vk, int ch); int ci_count(void); int ci_pop(int *vk, int *ch, int *down, int *st, int remove); void ci_flush(void);   /* console input events */
 int kb_event(int *vk, int *ch); void kb_flush(void);   /* key-down events: virtual-key code + translated char */
 int wm_key_state(int vk); extern u8 kb_event_mods; extern int kb_event_sc, kb_event_latin;
-void wm_dirty(void); int kb_get_layout(void); extern volatile int kb_russian, kb_ru_on; void kb_set_russian(int on); void kb_switch(void); int kb_current(void); int kb_key_of(int lay, int code); int kb_vk_of(int lay, int sc); int kb_char_of(int lay, int sc, int sh, int ag, int cl);
+void wm_dirty(void); extern int kb_nlayouts; int kb_layout_at(int i); void kb_set_layouts(const char *v); void kb_set_latin(int k); void kb_set_russian(int on); void kb_switch(void); int kb_current(void); int kb_key_of(int lay, int code); int kb_vk_of(int lay, int sc); int kb_char_of(int lay, int sc, int sh, int ag, int cl);
 int kb_event2(int *vk, int *ch, int *up);             /* key-downs and releases (the window manager: WM_KEYUP) */
 int kb_readline(char *buf,int max);
 /* string.c */

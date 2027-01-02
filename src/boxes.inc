@@ -8,8 +8,8 @@ static u64 box_new(u64 owner, const char *title, int cw, int ch, int proc, void 
   w->style = WS_CAPTION | WS_VISIBLE; w->seq = ++g_seq; w->ext = st;
   while(get(owner) && (get(owner)->style & WS_CHILD)) owner = get(owner)->parent;
   if(get(owner) && get(owner)->owner == cur->pid) w->ownerw = owner;                     /* stays above the window it belongs to */
-  w->w = cw + 2 * FRAME; w->h = ch + FRAME + TITLE_H + FRAME; w->x = ((int)gfx_w - w->w) / 2; w->y = ((int)gfx_h - TB_H - w->h) / 2;
-  if(w->x < 0) w->x = 0; if(w->y < 0) w->y = 0;
+  w->w = cw + 2 * FRAME; w->h = ch + FRAME + TITLE_H + FRAME; struct area a = work_area(); w->x = a.x + (a.w - w->w) / 2; w->y = a.y + (a.h - w->h) / 2;
+  if(w->x < a.x) w->x = a.x; if(w->y < a.y) w->y = a.y;
   settext(w, title); ((struct box *)st)->d.modal = 1; w->visible = 1;
   u64 h = hof(w); Z[nz++] = h; raise_top(h); created = 1; dirty = 1; return h;
 }
@@ -42,7 +42,7 @@ static int mb_wrap(const struct font *f, const char *p, int w, int maxl, int dra
   }
   return nl;
 }
-static int mb_maxlines(const struct font *f){ int n = ((int)gfx_h - TB_H - 160) / ui_lineh(f); return n < 1 ? 1 : n; }
+static int mb_maxlines(const struct font *f){ int n = (work_area().h - 160) / ui_lineh(f); return n < 1 ? 1 : n; }
 static void mb_draw(struct wnd *w, int cx, int cy){
   struct msgbox *b = (struct msgbox *)w->ext; const struct font *f = ui(FS_REGULAR, 14); int x = cx + 24, y = cy + 22;
   if(b->icon){

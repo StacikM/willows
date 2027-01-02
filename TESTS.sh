@@ -234,7 +234,7 @@ else fail "making the sound test disk" "see $OUT/mktest.log"; fi
 echo "Laptop"
 if mk "sleep 1"; then
   QEMU_EXTRA="-machine kernel-irqchip=split -acpitable file=$PWD/tools/dev/battery.aml" boot 'until:acpi. battery 0:40' wait1 'mon:o /b 0x21 0xfa' 'mon:o /b 0xa1 0xff' \
-    'typeecho typed without interrupts > /Documents/ps2.txt' ret wait1 at610,686 mb1 wait0.3 mb0 wait1 at591,524 mb1 wait0.3 mb0 wait4 shot1 mon:system_powerdown wait1.5 shot2 mon:system_powerdown off:20; off=$?
+    'typeecho typed without interrupts > /Documents/ps2.txt' ret wait1 at41,686 mb1 wait0.3 mb0 wait1 at271,526 mb1 wait0.3 mb0 wait4 shot1 mon:system_powerdown wait1.5 shot2 mon:system_powerdown off:20; off=$?
   cp build/dev/serial.txt "$OUT/serial-laptop.txt"; cp build/dev/1.png "$OUT/laptop.png" 2>/dev/null; cp build/dev/2.png "$OUT/laptop-power.png" 2>/dev/null
   python3 tools/dev/datafs.py build/dev/test.img extract "$OUT/disk-laptop" >/dev/null 2>&1; l="$OUT/disk-laptop/Documents/system-log.txt"
   if grep -q 'interrupt was missed' "$OUT/serial-laptop.txt" && grep -q 'typed without interrupts' "$OUT/disk-laptop/Documents/ps2.txt" 2>/dev/null; then pass "PS/2 keyboard and mouse survive missed interrupts"; else fail "PS/2 keyboard and mouse after a missed interrupt" "see $OUT/serial-laptop.txt"; fi
@@ -270,7 +270,7 @@ else
   mk "fstest >> /Documents/fstest.txt"
   rm -f build/dev/ovmf_vars.fd
   # (the keyboard and mouse are set up again 3 s after the desktop appears, wake_silent in usb.c; then the keyboard drops out and comes back)
-  boot_pc modern 'until:< fstest.exe exited:90' 'until:port 7. silent since boot:20' wait2 'typeecho typed on a usb keyboard >> /Documents/usb.txt' ret wait2 mon:device_del\ ukbd 'until:disconnected after:10' wait1 'mon:device_add usb-kbd,bus=xhci.0,id=ukbd' wait3 'typeecho typed after it came back >> /Documents/usb.txt' ret wait4 at610,686 mb1 wait0.3 mb0 wait2 shot1
+  boot_pc modern 'until:< fstest.exe exited:90' 'until:port 7. silent since boot:20' wait2 'typeecho typed on a usb keyboard >> /Documents/usb.txt' ret wait2 mon:device_del\ ukbd 'until:disconnected after:10' wait1 'mon:device_add usb-kbd,bus=xhci.0,id=ukbd' wait3 'typeecho typed after it came back >> /Documents/usb.txt' ret wait4 at41,686 mb1 wait0.3 mb0 wait2 shot1
   cp build/dev/serial.txt "$OUT/serial-usb1.txt"; cp build/dev/1.png "$OUT/usb-start-menu.png" 2>/dev/null
   # (behind the hub: a second keyboard at full speed, as most real ones are, plugged in while running, and an absolute pointer, which has no boot protocol)
   boot_pc modern-hub 'until:< fstest.exe exited:90' 'until:usb. controller 0 port 1 :40' 'mon:device_add usb-tablet,bus=xhci.0,port=3' 'mon:device_add usb-kbd,bus=xhci.0,port=4.3,usb_version=1' wait4 'typeecho typed behind the hub >> /Documents/usb.txt' ret wait4; cp build/dev/serial.txt "$OUT/serial-usb2.txt"
@@ -320,14 +320,14 @@ ffmpeg -v error -y -f lavfi -i color=c=0xC8283C:s=1600x450 -f lavfi -i color=c=0
 if TESTDATA=$LOOK tools/dev/mktest.sh "settings" >>"$OUT/mktest.log" 2>&1; then mkdir -p build/dev/vm-look; mv build/dev/test.img build/dev/vm-look/test.img
   ( d="timeout 200 python3 tools/dev/drive.py --reuse"; export VM=look
     $d 'until:Starting settings:60' wait3 at413,630 mb1 wait0.3 mb0 wait1 typephoto.jpg ret wait3 $(printf 'wheel-1 %.0s' $(seq 15)) wait0.5 at771,315 mb1 wait0.3 mb0 wait0.5 at921,605 mb1 wait0.3 mb0 wait0.5 shot1 \
-      down down down down down wait0.5 at904,300 mb1 wait0.3 mb0 wait0.5 ctrl-shift-t wait2 typeshutdown ret off:30 >>"$OUT/drive-look.log" 2>&1; echo $? >"$OUT/off-look"; cp build/dev/vm-look/serial.txt "$OUT/serial-look1.txt"
+      down down down down down down wait0.5 at904,300 mb1 wait0.3 mb0 wait0.5 ctrl-shift-t wait2 typeshutdown ret off:30 >>"$OUT/drive-look.log" 2>&1; echo $? >"$OUT/off-look"; cp build/dev/vm-look/serial.txt "$OUT/serial-look1.txt"
     $d 'until:Starting settings:60' wait3 shot2 >>"$OUT/drive-look.log" 2>&1; cp build/dev/vm-look/serial.txt "$OUT/serial-look.txt"; cp build/dev/vm-look/2.png "$OUT/settings.png"
     python3 tools/dev/datafs.py build/dev/vm-look/test.img extract "$OUT/disk-look" >/dev/null 2>&1; rm -f build/dev/vm-look/test.img; : >"$OUT/done-look" ) &
 else fail "making the Settings test disk" "see $OUT/mktest.log"; fi
-# a program's message, tray icon and its menu, clicked; then pinning it with a right click on its dock tile (Notes, Terminal, Shell test)
+# a program's message, tray icon and its menu, clicked; then pinning it with a right click on its place in the taskbar (Notes, Terminal, Shell test)
 shellvm=; if [ -f apps/shelltest.exe ] && mk "shelltest gui"; then shellvm=shell
   loadvm shell "" 'until:shelltest gui:60' wait0.5 at1100,600 wait0.5 mb1 wait0.2 mb0 wait0.8 at1068,685 mb1 wait0.2 mb0 wait0.8 mb2 wait0.2 mb0 wait0.8 at1000,550 mb1 wait0.2 mb0 wait0.8 \
-    at720,684 mb2 wait0.3 mb0 wait1 shot2 at760,585 mb1 wait0.3 mb0 wait1 at720,684 mb2 wait0.3 mb0 wait1 at760,553 mb1 wait0.3 mb0 wait1 shot1 ctrl-shift-t wait2 typeshutdown ret off:30; fi
+    at690,684 mb2 wait0.3 mb0 wait1 shot2 at760,585 mb1 wait0.3 mb0 wait1 at690,684 mb2 wait0.3 mb0 wait1 at760,553 mb1 wait0.3 mb0 wait1 shot1 ctrl-shift-t wait2 typeshutdown ret off:30; fi
 # the screen's size, chosen in Settings (screen.c): on a BIOS PC it is kept and must still be there after another restart; on a UEFI PC nobody
 # answers, so the old one must be back
 screenvms=
@@ -337,6 +337,12 @@ if [ -n "$ovmf" ] && mk "settings display"; then screenvms="$screenvms screenefi
 langvm=; if mk "apitest3 language > /Documents/language.txt" "settings keyboard"; then langvm=lang
   loadvm lang "" 'until:settings keyboard:60' wait3 at903,230 mb1 wait0.2 mb0 wait1 ctrl-shift-t wait2 'typeecho ' mon:sendkey\ alt-shift wait0.3 typeghbdtn mon:sendkey\ alt-shift wait0.3 'type > /Documents/' \
     mon:sendkey\ alt-shift wait0.3 typevbh mon:sendkey\ alt-shift wait0.3 ret wait4 mon:system_reset 'until:(?s)settings keyboard.*settings keyboard:60' wait3 shot1 ctrl-shift-t wait2 typeshutdown ret off:30; fi
+# the taskbar (bar.inc): what programs are told with it at each side, then the left side and light glass chosen in Settings, which must still be so after
+# a restart. And the keyboard layouts: with one, Alt+Shift changes nothing (q stays q); with French turned on, it does (q is a)
+barvm=; if mk "apitest3 taskbar > /Documents/taskbar.txt" "settings taskbar"; then barvm=bar
+  loadvm bar "" 'until:settings taskbar:60' wait3 at810,230 mb1 wait0.2 mb0 wait0.8 at675,581 mb1 wait0.2 mb0 wait0.8 ctrl-shift-t wait2 'typeecho ' mon:sendkey\ alt-shift wait0.3 'typeq > /Documents/one.txt' ret wait0.5 typeexit ret wait1 \
+    at180,400 mb1 wait0.2 mb0 wait0.8 at920,395 mb1 wait0.2 mb0 wait0.8 ctrl-shift-t wait2 'typeecho ' mon:sendkey\ alt-shift wait0.3 typeq mon:sendkey\ alt-shift wait0.3 'type > /Documents/two.txt' ret wait4 \
+    mon:system_reset 'until:(?s)settings taskbar.*settings taskbar:60' wait3 shot1 ctrl-shift-t wait2 typeshutdown ret off:30; fi
 # Windows' encryption (Schannel, crypt32) and what git's helpers need, against github.com and a server of our own on this PC
 tlsvm=; if [ -f apps/tlstest.exe ] && command -v openssl >/dev/null && mk "sleep 4" "tlstest local > /Documents/tls.txt" "shutdown"; then tlsvm=tls
   python3 tools/dev/tls_server.py 200 >"$OUT/tls_server.txt" 2>&1 & tlsserver=$!; loadvm tls "" off:90; fi
@@ -368,7 +374,7 @@ for v in $corevms; do case $v in cores4) pc= ;; *) pc=modern ;; esac
 GATES=build/dev/testdata-gates; rm -rf "$GATES"; mkdir -p "$GATES/System"; echo gates >"$GATES/System/cores.cfg"; rm -f build/dev/test.img
 if TESTDATA=$GATES tools/dev/mktest.sh "sleep 2" "apitest > /Documents/g1.txt" "apitest2 > /Documents/g2.txt" "apitest3 > /Documents/g3.txt" "cxxtest > /Documents/g4.txt" "shelltest > /Documents/g5.txt" "wowtest > /Documents/g6.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1
 then loadvm gates "" off:120; else fail "making the disk for the gates" "see $OUT/mktest.log"; fi
-for v in load save msgbox look gates $startvm $shellvm $screenvms $langvm $tlsvm $oldvms $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+for v in load save msgbox look gates $startvm $shellvm $screenvms $langvm $barvm $tlsvm $oldvms $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
 for v in $oldvms; do s="$OUT/serial-$v.txt" c="$OUT/disk-$v/Documents"; ok=1
   case $v in old) what="USB 2 and older controllers: start from a stick, save on it, swap keyboards"
       grep -q 'ALL TESTS PASSED' "$c/fstest.txt" 2>/dev/null && grep -q 'ALL TESTS PASSED' "$c/t3.txt" 2>/dev/null && grep -q 'typed on old usb' "$c/u1.txt" 2>/dev/null && grep -q 'high speed' "$c/u2.txt" 2>/dev/null && grep -q 'back again' "$c/u3.txt" 2>/dev/null || ok=0 ;;
@@ -395,7 +401,7 @@ if grep -q 'gates on' "$s" && [ "$(cat "$c"/g[1-6].txt 2>/dev/null | grep -c 'AL
 then pass "the kernel's lock and gates: all API suites"; else fail "the kernel's lock and gates" "see $s and $c/g*.txt"; fi
 if [ -n "$shellvm" ]; then cp build/dev/vm-shell/1.png "$OUT/shell.png" 2>/dev/null; c="$OUT/disk-shell"; pins="$c/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar"
   if [ "$(tr -d '\r' <"$c/Documents/shelltest.txt" 2>/dev/null | tr '\n' ,)" = "tray: added,message: clicked,tray: clicked,menu: 11," ] && [ "$(cat "$OUT/off-shell")" = 0 ] && [ -s "$pins/Notes.lnk" ] && [ "$(ls "$pins" | wc -l)" = 2 ] && [ -s "$c/Desktop/Terminal.lnk" ] && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-shell.txt"
-  then pass "a program's tray icon, its message and menu, pinning to the dock and adding to the desktop, with the mouse ($OUT/shell.png)"; else fail "tray icon and pinning with the mouse" "see $c/Documents/shelltest.txt, $OUT/shell.png and $OUT/serial-shell.txt"; fi; fi
+  then pass "a program's tray icon, its message and menu, pinning to the taskbar and adding to the desktop, with the mouse ($OUT/shell.png)"; else fail "tray icon and pinning with the mouse" "see $c/Documents/shelltest.txt, $OUT/shell.png and $OUT/serial-shell.txt"; fi; fi
 if [ -n "$startvm" ]; then s="$OUT/serial-start.txt"; cp build/dev/vm-start/1.png "$OUT/starting.png" 2>/dev/null
   if stood start; then fail "starting a big program: the desktop stood still" "see $s"
   elif [ "$(grep -c '^> Starting Big.exe' "$s")" = 1 ] && tr -d '\r' <"$OUT/disk-start/Documents/opentest.txt" 2>/dev/null | grep -qx 'w: D:\\NOTES.TXT 3 9' && [ "$(cat "$OUT/off-start")" = 0 ]
@@ -408,6 +414,10 @@ if [ -n "$langvm" ]; then d="$OUT/disk-lang/Documents"; cp build/dev/vm-lang/1.p
     pass "Russian: chosen in Settings, typed, and still there after a restart ($OUT/russian.png)"; else fail "Russian" "see $d and $OUT/russian.png"; fi; fi
 pixel(){ ffmpeg -v error -i "$1" -vf "crop=1:1:$2:$3" -f rawvideo -pix_fmt rgb24 - 2>/dev/null | od -An -tu1; }            # pixel PICTURE X Y: "r g b"
 near(){ [ $# = 6 ] && [ $(( ($1-$4)*($1-$4) + ($2-$5)*($2-$5) + ($3-$6)*($3-$6) )) -le 300 ]; }
+if [ -n "$barvm" ]; then d="$OUT/disk-bar/Documents" p="$OUT/taskbar.png"; cp build/dev/vm-bar/1.png "$p" 2>/dev/null; bright(){ set -- $(pixel "$p" $1 $2); [ $# = 3 ] && [ $(($1+$2+$3)) -gt 500 ]; }
+  if grep -q 'ALL TESTS PASSED' "$d/taskbar.txt" 2>/dev/null && bright 36 150 && ! bright 1000 685 && [ "$(cat "$OUT/off-bar")" = 0 ] && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-bar.txt"
+  then pass "the taskbar at every side of the screen, and where and how it was chosen in Settings after a restart ($p)"; else fail "the taskbar at another side" "see $d/taskbar.txt and $p"; fi
+  if [ "$(tr -d '\r\n' <"$d/one.txt" 2>/dev/null)" = q ] && [ "$(tr -d '\r\n' <"$d/two.txt" 2>/dev/null)" = a ] && grep -q '^layouts=us,fr$' "$OUT/disk-bar/System/settings.cfg"; then pass "keyboard layouts: nothing to switch with one, Alt+Shift with two"; else fail "keyboard layouts" "see $d/one.txt, two.txt and $OUT/disk-bar/System/settings.cfg"; fi; fi
 c="$OUT/disk-look/System/settings.cfg"
 if [ "$(cat "$OUT/off-look")" = 0 ] && [ "$(grep -c '^theme=100$\|^accent=2$\|^clock=12$\|^layout=us$\|^program_notes=0$' "$c" 2>/dev/null)" = 5 ] && near $(pixel "$OUT/settings.png" 1200 100) 200 40 60 && near $(pixel "$OUT/settings.png" 1200 600) 20 60 180 \
   && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-look1.txt" "$OUT/serial-look.txt"; then pass "Settings: a picture as wallpaper, colour and clock survive a restart ($OUT/settings.png)"; else fail "Settings" "see $c and $OUT/settings.png"; fi
@@ -467,7 +477,7 @@ if [ $PANIC = 1 ]; then
   # endless loops: in the kernel (panic screen after 40 s) and in one program's call (only that program is closed, saving goes on)
   for k in hang hangcall; do mk "panic $k" && { mkdir -p build/dev/vm-$k; cp --sparse=always build/dev/test.img build/dev/vm-$k/test.img; }; done
   VM=hang timeout 200 python3 tools/dev/drive.py --reuse 'until:\*\*\* PANIC:80' wait3 shot1 >>"$OUT/drive.log" 2>&1 & p1=$!
-  VM=hangcall timeout 200 python3 tools/dev/drive.py --reuse 'until:freeze!. terminal.exe is closed:80' wait2 at640,686 mb1 wait0.3 mb0 wait1 shot1 >>"$OUT/drive.log" 2>&1 & p2=$!
+  VM=hangcall timeout 200 python3 tools/dev/drive.py --reuse 'until:freeze!. terminal.exe is closed:80' wait2 at41,686 mb1 wait0.3 mb0 wait1 shot1 >>"$OUT/drive.log" 2>&1 & p2=$!
   wait $p1; wait $p2; for k in hang hangcall; do cp build/dev/vm-$k/serial.txt "$OUT/serial-panic-$k.txt"; cp build/dev/vm-$k/1.png "$OUT/panic-$k.png"; rm -f build/dev/vm-$k/test.img; done
   if grep -q 'stuck in a loop' "$OUT/serial-panic-hang.txt" && grep -q 'test_hang+' "$OUT/serial-panic-hang.txt"; then pass "a frozen kernel ends in the panic screen ($OUT/panic-hang.png)"; else fail "a frozen kernel" "see $OUT/serial-panic-hang.txt"; fi
   if grep -q 'terminal.exe exited' "$OUT/serial-panic-hangcall.txt" && ! grep -q '\*\*\* PANIC' "$OUT/serial-panic-hangcall.txt"; then pass "a program stuck in a Windows call is closed, the rest goes on ($OUT/panic-hangcall.png)"; else fail "a program stuck in a call" "see $OUT/serial-panic-hangcall.txt"; fi

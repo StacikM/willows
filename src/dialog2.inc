@@ -158,7 +158,7 @@ static u64 build_dialog(const u8 *t, u64 owner_hwnd, u64 dlgproc, i64 lparam, in
   struct wnd *w = &W[idx]; memset(w, 0, sizeof *w); w->used = 1; w->owner = cur->pid; w->tid = thread_cur_tid(); w->kind = K_DIALOG; w->proc = B_DIALOG; w->style = WS_CAPTION | WS_VISIBLE; w->seq = ++g_seq;
   int child = (style & WS_CHILD) && get(owner_hwnd);                                /* a page inside another window, as installers have them */
   if(child){ w->style = style & ~(u32)WS_CAPTION; w->exstyle = ex; w->parent = owner_hwnd; w->x = DLU_X(dx); w->y = DLU_Y(dy); w->w = cw; w->h = ch; }
-  else { w->w = cw + 2 * FRAME; w->h = ch + FRAME + TITLE_H + FRAME; w->x = ((int)gfx_w - w->w) / 2 + 12 * nz; w->y = ((int)gfx_h - TB_H - w->h) / 2 - 10 + 12 * nz; if(w->x < 0) w->x = 0; if(w->y < 0) w->y = 0; }
+  else { w->w = cw + 2 * FRAME; w->h = ch + FRAME + TITLE_H + FRAME; struct area a = work_area(); w->x = a.x + (a.w - w->w) / 2 + 12 * nz; w->y = a.y + (a.h - w->h) / 2 - 10 + 12 * nz; if(w->x < a.x) w->x = a.x; if(w->y < a.y) w->y = a.y; }
   settext(w, title); w->dlgproc = dlgproc;                                                      /* (programs read and change it as DWLP_DLGPROC: installers' pages) */
   if(!child){ u64 o = owner_hwnd; while(get(o) && (get(o)->style & WS_CHILD)) o = get(o)->parent; if(get(o) && get(o) != w) w->ownerw = o; }   /* stays above its owner and gets no icon of its own in the dock */
   struct dlgst *d = kmalloc(sizeof *d, 16); d->modal = modal; d->defid = 1; w->ext = d; u64 h = hof(w);

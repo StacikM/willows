@@ -130,29 +130,32 @@ int wm_to_desktop(const char *path){                                  /* a progr
 }
 
 /* the menu of a right click on the dock or in the Start menu */
-enum { DM_OPEN=1, DM_PIN, DM_UNPIN, DM_CLOSE, DM_REMOVE, DM_DESK };
+enum { DM_OPEN=1, DM_PIN, DM_UNPIN, DM_CLOSE, DM_REMOVE, DM_DESK, DM_BAR };
 static struct link dm; static u64 dm_win; static int dm_idx;
 static void start_action(int code);
 static void close_window(u64 h){ struct wnd *w=get(h); if(!w) return; if(w->kind==K_CONSOLE) destroy(h); else if(w->kind==K_SURFACE) proc_kill(w->owner); else post(h,WM_CLOSE,0,0); }
 static void dm_do(int act){
-  dirty=1;
+  dirty=1; if(act==DM_BAR){ proc_spawn_cmd("settings","settings taskbar"); return; }
   if(act==DM_OPEN){ if(dm_idx>=0){ start_open=demo_open=0; start_action(dm_idx); } else link_open(&dm); }
-  else if(act==DM_PIN || act==DM_UNPIN){ if(!pin_set(&dm,act==DM_PIN)) tray_note("The dock has no room for more"); }
+  else if(act==DM_PIN || act==DM_UNPIN){ if(!pin_set(&dm,act==DM_PIN)) tray_note("The taskbar has no room for more"); }
   else if(act==DM_DESK){ desk_add(&dm); start_open=demo_open=0; }              /* (the Start menu goes away, to show it) */
   else if(act==DM_CLOSE) close_window(dm_win); else if(act==DM_REMOVE && dm.file[0]) fs_remove(dm.file);
 }
 static void dm_show(int mx, int my, const char *open, int can_pin){
   const char *lab[7]; int act[7], n=0;      /* lang: the menu */
   if(open){ lab[n]=open; act[n++]=DM_OPEN; }
-  if(can_pin){ lab[n]="Add to the desktop"; act[n++]=DM_DESK; int p=pin_of(&dm)>=0; lab[n]= p? "Unpin from the dock" : "Pin to the dock"; act[n++]= p? DM_UNPIN : DM_PIN; }
+  if(can_pin){ lab[n]="Add to the desktop"; act[n++]=DM_DESK; int p=pin_of(&dm)>=0; lab[n]= p? "Unpin from the taskbar" : "Pin to the taskbar"; act[n++]= p? DM_UNPIN : DM_PIN; }
   if(dm_idx>=0 && dm.file[0]){ lab[n]="Remove from this menu"; act[n++]=DM_REMOVE; }
   if(dm_win){ if(n){ lab[n]=0; act[n++]=0; } lab[n]="Close window"; act[n++]=DM_CLOSE; }      /* lang: end */
   if(n) desktop_menu(mx,my,lab,act,n,dm_do);
 }
 static void dock_rclick(int mx, int my){
-  struct dk d[MAXDK]; int n=dock_items(d), i=tb_button_at(mx,my); if(i<0 || i>=n || d[i].st) return; dm_win=d[i].win; dm_idx=-1; struct wnd *w=get(dm_win); int ok=1;
+  struct dk d[MAXDK]; int n=dock_items(d), i=tb_button_at(mx,my); struct area a=work_area();
+  if(bar_pos==BAR_BOTTOM) my=a.y+a.h-4; else if(bar_pos==BAR_TOP) my=a.y+4; else mx= bar_pos==BAR_LEFT? a.x+4 : a.x+a.w-4;      /* (the menu opens beside the bar) */
+  if(i<0){ static const char *const lab[1]= /* lang: on the bar itself */ {"Taskbar settings"}; /* lang: end */ static const int act[1]={DM_BAR}; desktop_menu(mx,my,lab,act,1,dm_do); return; }
+  if(i>=n || d[i].st) return; dm_win=d[i].win; dm_idx=-1; struct wnd *w=get(dm_win); int ok=1;
   if(d[i].pin>=0) dm=pins[d[i].pin]; else ok= w && w->kind!=K_CONSOLE && w->owner && link_of(owner_name(w),&dm);
-  dm_show(mx,tb_y()-4,ok? (dm_win? /* lang: first line */ "New window" /* lang: end */ : "Open") : 0,ok);
+  dm_show(mx,my,ok? (dm_win? /* lang: first line */ "New window" /* lang: end */ : "Open") : 0,ok);
 }
 static void start_rclick(int mx, int my, int code){
   if(code<0 || code==100 || code==101 || code==102) return; dm_win=0; dm_idx=code; int idx= code>=200? demo_idx[code-200] : main_idx[code], ok=1;

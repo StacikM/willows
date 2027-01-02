@@ -77,7 +77,8 @@ struct wnd {
   u8 notab, flash, prog_state; u16 prog; u32 *badge;              /* its button in the dock: not wanted, asking to be looked at, a progress bar (0..1000), a small picture on it (16 x 16) */
 };
 static void icon_cleanup(int pid); static u64 set_icon(struct wnd *w,u64 which,u64 h); static const u32 *window_icon(struct wnd *w,int sz); static const u32 *file_icon(const char *path,int index,int sz);
-static int ti_width(void); static void ti_draw(int by,int H); static void ti_popups(void); static int ti_over(int mx,int my); static void ti_mouse(int mx,int my);
+struct area { int x, y, w, h; }; static struct area work_area(void);              /* bar.inc: the screen without the taskbar */
+static int ti_width(void); static void ti_draw(void); static void ti_popups(void); static int ti_over(int mx,int my); static void ti_mouse(int mx,int my);
 static u32 g_seq;
 static struct wnd W[MAXW];
 static u64 Z[MAXW]; static int nz;                 /* top-level windows, back to front */
@@ -406,9 +407,10 @@ static u64 WINAPI w_CreateWindowExA(u32 ex, const char *cls, const char *name, u
   else { w->used=0; return 0; }
   w->style=style; w->exstyle=ex; w->parent=(style&WS_CHILD)? parent : 0; w->id=(style&WS_CHILD)? menu : 0; w->ownerw=(style&WS_CHILD)? 0 : parent;
   if(!(style&WS_CHILD)){
-    int n=nz;
-    w->x=(u32)x==CW_USEDEFAULT? 60+30*n : x; w->y=(u32)y==CW_USEDEFAULT? 40+30*n : y;
+    int n=nz; struct area wa=work_area();
+    w->x=(u32)x==CW_USEDEFAULT? wa.x+60+30*n : x; w->y=(u32)y==CW_USEDEFAULT? wa.y+40+30*n : y;
     w->w=(u32)cw==CW_USEDEFAULT? 640 : cw; w->h=(u32)ch==CW_USEDEFAULT? 480 : ch;
+    if(has_frame(w)){ if(wa.x && w->x>=0 && w->x<wa.x) w->x=wa.x; if(wa.y && w->y>=0 && w->y<wa.y) w->y=wa.y; }      /* (0,0 is under a taskbar at the top or the left: programs that don't ask for the work area would open there) */
   } else { w->x=x; w->y=y; w->w=cw; w->h=ch; }
   settext(w,name?name:"");
   if(!(style&WS_CHILD) && c) w->menu= menu? menu : c->menu? load_menu(c->inst? c->inst : inst,(const char*)c->menu) : 0;       /* the menu given, or the class's */
@@ -805,8 +807,7 @@ static void draw_children(u64 parent, int cx, int cy){
 }
 
 /* ---- taskbar + Start menu ---- */
-#define TB_H 68                                                   /* the strip at the bottom that belongs to the dock */
-static int tb_y(void){ return (int)gfx_h-TB_H; }
+#include "bar.inc"
 /* Start menu: real programs on the main panel; demos/tests live behind "Demos & tests" in a side panel.
    Item codes: 0.. main program, 100 demos toggle, 101 restart, 102 shut down, 200.. demo program. */
 #define MAXMAIN 53                                                /* (nine rows with the demos' tile: what fits a screen of 768) */
@@ -834,7 +835,7 @@ static void item_display(int idx, char *out, int max){
   if(idx>=SC_BASE){ cpy(out,sc[idx-SC_BASE].name,max); return; }
   app_display(app_name(idx),out,max);
 }
-/* The Start menu: a glass panel centred above the dock, a grid of program tiles (or the demos, behind a "Demos & tests" tile with a
+/* The Start menu: a glass panel beside the Start button, a grid of program tiles (or the demos, behind a "Demos & tests" tile with a
    way back), and a footer with the user and the power buttons. Codes: 0.. program, 100 demos/back toggle, 101 restart, 102 shut
    down, 200.. demo program. */
 #define SM_COLS 6
@@ -846,13 +847,13 @@ static void item_display(int idx, char *out, int max){
 static int sm_count(void){ return demo_open? 1+ndemo : nmain+(ndemo? 1 : 0); }
 static int sm_rows(void){ int n=sm_count(); return n? (n+SM_COLS-1)/SM_COLS : 1; }
 static int sm_th(void){                                            /* tile height: shrink so the menu always fits on screen */
-  int avail=tb_y()-16-SM_HEAD-SM_FOOT-2*SM_PAD, h=avail/sm_rows(); return h>92? 92 : h<52? 52 : h;
+  int avail=work_area().h-16-SM_HEAD-SM_FOOT-2*SM_PAD, h=avail/sm_rows(); return h>92? 92 : h<52? 52 : h;
 }
 static int sm_code(int g){ if(demo_open) return g==0? 100 : 200+g-1; return g<nmain? g : 100; }   /* grid position -> item code */
 static int start_h(void){ return SM_PAD+SM_HEAD+sm_rows()*sm_th()+SM_FOOT; }
-static int menu_x(void){ return ((int)gfx_w-MW)/2; }
-static int menu_dy; static u32 start_t0;
-static int menu_y(void){ return tb_y()-start_h()-6+menu_dy; }
+static int menu_d; static u32 start_t0;                              /* menu_d: how far it still has to slide out from the taskbar */
+static int menu_x(void){ struct area b=bar_area(); return bar_pos==BAR_LEFT? b.x+b.w+8-menu_d : bar_pos==BAR_RIGHT? b.x-8-MW+menu_d : bar_full? 12 : b.x; }
+static int menu_y(void){ struct area b=bar_area(); return bar_pos==BAR_BOTTOM? b.y-8-start_h()+menu_d : bar_pos==BAR_TOP? b.y+b.h+8-menu_d : bar_full? 8 : b.y; }
 static int sm_power_x(int k){ return menu_x()+MW-SM_PAD-(2-k)*48+4; }        /* the two round power buttons, bottom right */
 static int start_item_at(int mx,int my){
   int x0=menu_x(), y0=menu_y();
@@ -871,21 +872,11 @@ static int tb_windows(u64 *out){                                  /* top-level v
     out[n++]=HW(i); }
   return n;
 }
-/* The dock: a centred glass pill with the Start button and one icon per window; the tray (network, clock) is a pill of its own at
-   the right. Tiles shrink if many windows would make the dock reach the tray. */
-#define DOCK_H 54
-#define DOCK_T 50
-static int tray_w(void);
-static int dock_tile(int n){ int room=(int)gfx_w-2*(tray_w()+28)-16-10; int t=room/(n+1); return t>DOCK_T? DOCK_T : t<30? 30 : t; }
-static int dock_w(int n){ int t=dock_tile(n); return 8+t+(n? 10+n*t : 0)+8; }
-static int dock_x(int n){ return ((int)gfx_w-dock_w(n))/2; }
-static int dock_y(void){ return (int)gfx_h-DOCK_H-8; }
-static int in_start_btn(int mx,int my){ struct dk d[MAXDK]; int n=dock_items(d), x=dock_x(n)+8; return my>=tb_y() && mx>=x && mx<x+dock_tile(n); }
-static int tb_button_at(int mx,int my){
-  if(my<tb_y()) return -1;
-  struct dk d[MAXDK]; int n=dock_items(d); if(!n) return -1;
-  int t=dock_tile(n), x=dock_x(n)+8+t+10; for(int i=0;i<n;i++,x+=t) if(mx>=x&&mx<x+t) return i;
-  return -1;
+static int in_start_btn(int mx,int my){ return over_bar(mx,my) && bar_along(mx,my)<BAR_PAD+bar_lay(0).t0+3; }      /* up to the screen's corner */
+static int tb_button_at(int mx,int my){                          /* which program's tile is there, -1 none */
+  if(!over_bar(mx,my)) return -1;
+  struct dk d[MAXDK]; int n=dock_items(d); struct barlay l=bar_lay(n); int a=bar_along(mx,my)-l.first;
+  return a>=0 && a<n*l.t? a/l.t : -1;
 }
 static void clock_text(char *out){                                /* at most 9 characters with the 0 */
   int y,mo,d,h,m,s,wd; unix_to_civil(time_now(),&y,&mo,&d,&h,&m,&s,&wd);
@@ -907,61 +898,54 @@ static void logo_draw(int x,int y,int s,int lw,u32 c1,u32 c2){                 /
 void willow_logo(int x,int y,int s,u32 c1,u32 c2){ logo_draw(x,y,s,s>60? s*24/60 : 24,c1,c2); }      /* thicker when drawn large (the boot screen) */
 static void logo4_draw(int w,int h,const char *k,u32 c1,u32 c2,int v){ (void)k;(void)v; logo_draw((w-h)/2,0,h,88,c1,c2); }      /* (the fronds reach out wider than it is high) */
 /* a frosted-glass panel: a faint light outline, the blurred wallpaper tinted dark, a highlight along the top edge */
-static u32 *wp_blur;
 static void panel(int x,int y,int w,int h,int r,int tint_a){
   gfx_round_rect_alpha(x,y,w,h,r,0xFFFFFF,34);
   if(wp_blur && look_glass) gfx_glass(x+1,y+1,w-2,h-2,r-1,wp_blur,gfx_w,0x0C101C,tint_a); else gfx_round_rect(x+1,y+1,w-2,h-2,r-1,0x161B28);
   gfx_rect_alpha(x+r,y+1,w-2*r,1,0xFFFFFF,30);
 }
 void wm_panel(int x,int y,int w,int h,int r){ panel(x,y,w,h,r,165); }        /* (desktop.c: context menus) */
-static void tooltip(int cx,int by,const char *s){                    /* a small glass label centred at cx, bottom edge at by */
-  const struct font *f=ui(FS_REGULAR,13); int n=strlen(s), k=fit(f,s,n,360), w=ui_width(f,s,k)+24, h=ui_lineh(f)+12, x=cx-w/2;
-  if(x<6) x=6; if(x+w>(int)gfx_w-6) x=(int)gfx_w-6-w;
-  shadow(x,by-h,w,h); panel(x,by-h,w,h,9,190); ui_text(f,x+12,by-h+6,s,k,0xF3F4F6);
+static void tip_draw(int px,int py,int side,const char *s){          /* a small glass label next to a point: above it (BAR_BOTTOM), below, to the right or to the left */
+  const struct font *f=ui(FS_REGULAR,13); int n=strlen(s), k=fit(f,s,n,360), w=ui_width(f,s,k)+24, h=ui_lineh(f)+12, x=px-w/2, y=py-h/2;
+  if(side==BAR_BOTTOM) y=py-h; else if(side==BAR_TOP) y=py; else if(side==BAR_LEFT) x=px; else x=px-w;
+  if(x<6) x=6; if(x+w>(int)gfx_w-6) x=(int)gfx_w-6-w; if(y<6) y=6; if(y+h>(int)gfx_h-6) y=(int)gfx_h-6-h;
+  shadow(x,y,w,h); panel(x,y,w,h,9,190); ui_text(f,x+12,y+6,s,k,0xF3F4F6);
+}
+static void tooltip(int cx,int by,const char *s){ tip_draw(cx,by,BAR_BOTTOM,s); }
+static void bar_tip(int at,const char *s,int gap){                   /* ... beside the taskbar, at a place on it */
+  struct area c=bar_part(at,0,0); tip_draw(bar_pos==BAR_LEFT? c.x+c.w+gap : bar_pos==BAR_RIGHT? c.x-gap : c.x,bar_pos==BAR_TOP? c.y+c.h+gap : bar_pos==BAR_BOTTOM? c.y-gap : c.y,bar_pos,s);
 }
 #include "tray.inc"
+static void bar_mark(struct area c,int len,u32 col){                 /* under a running program's icon, at the bar's outer edge: a dot, or a line for the one in use */
+  int t= len>4? 3 : 4; if(BAR_VERT) pill(bar_pos==BAR_LEFT? c.x+1 : c.x+c.w-1-t,c.y+(c.h-len)/2,t,len,col); else pill(c.x+(c.w-len)/2,bar_pos==BAR_TOP? c.y+1 : c.y+c.h-1-t,len,t,col);
+}
 static void draw_taskbar(void){
   struct dk d_[MAXDK]; int n=dock_items(d_);
-  int t=dock_tile(n), H=DOCK_H, by=dock_y(), bx=dock_x(n), bw=dock_w(n);
-  gfx_shadow(bx,by,bw,H,18,22,90,6); panel(bx,by,bw,H,18,140);
-  /* Start: the willow on a tile that lights up */
-  int sx=bx+8, iy=by+(H-(t-6))/2;
-  if(start_open) gfx_round_rect_alpha(sx+1,iy,t-2,t-6,12,0xFFFFFF,46); else if(hover_tb==-2) gfx_round_rect_alpha(sx+1,iy,t-2,t-6,12,0xFFFFFF,26);
-  { int ls=t-18; smooth(sx+(t-ls)/2-5,by+(H-ls)/2-1,ls+10,ls,"",0x5EEAD4,0x4ADE80,0,logo4_draw); }
-  if(n){
-    gfx_rect_alpha(sx+t+4,by+14,1,H-28,0xFFFFFF,40);                              /* separator */
-    int x=sx+t+10, is=t-18; const char *tip=0; int tipx=0, tipy=by-8;
-    for(int i=0;i<n;i++,x+=t){
-      struct wnd *w=get(d_[i].win); int act=(w && d_[i].win==top_visible() && !w->minimized), hov=(hover_tb==i), ix=x+(t-is)/2, iy2=by+(H-is)/2-2; if(act) w->flash=0;
-      if(w && w->flash) gfx_round_rect_alpha(x+1,iy,t-2,t-6,12,0xF59E0B,120);                     /* the program wants to be looked at (FlashWindow) */
-      if(act) gfx_round_rect_alpha(x+1,iy,t-2,t-6,12,0xFFFFFF,36); else if(hov) gfx_round_rect_alpha(x+1,iy,t-2,t-6,12,0xFFFFFF,24);
-      if(!w && d_[i].st){ const struct start *s=&starts[d_[i].st-1]; link_icon(ix,iy2-start_hop(s,16),is,&s->l); pill(x+t/2-2,by+H-8,4,4,0x9CA3AF);      /* on its way */
-        static char st[180]; if(!tip || hov){ ksnprintf(st,sizeof st,tr("Starting %s..."),s->l.name); tip=st; tipx=x+t/2; tipy=by-16; } continue; }
-      if(!w){ const struct link *l=&pins[d_[i].pin]; link_icon(ix,iy2,is,l); if(hov){ tip=l->name; tipx=x+t/2; } continue; }      /* pinned, not running */
-      const char *on=w->kind==K_CONSOLE? "Console" : owner_name(w); wnd_icon(w,ix,iy2,is,on);
-      if(w->minimized) gfx_round_rect_alpha(ix,iy2,is,is,is/4,0x0C101C,90);   /* minimized: dimmed */
-      if(w->badge) gfx_blit_alpha(ix+is-13,iy2+is-13,16,16,w->badge,16);                          /* ITaskbarList3: SetOverlayIcon, SetProgressValue / State */
-      if(w->prog_state){ int pw=t-12, k= w->prog_state==1? pw : pw*w->prog/1000; u32 c= w->prog_state==4? 0xEF4444 : w->prog_state==8? 0xFBBF24 : 0x4ADE80;
-        gfx_round_rect(x+6,by+H-13,pw,4,2,0x1F2937); if(w->prog_state==1){ k=pw/3; gfx_round_rect(x+6+(int)((ticks/8)%(u32)(pw-k)),by+H-13,k,4,2,c); dirty=1; } else if(k>=4) gfx_round_rect(x+6,by+H-13,k,4,2,c); }
-      if(act) pill(x+t/2-8,by+H-7,16,3,ACCENT); else pill(x+t/2-2,by+H-8,4,4,0x9CA3AF);
-      if(hov){ static char dn[96]; app_display(on,dn,sizeof dn); tip= w->text&&w->text[0]? w->text : dn; tipx=x+t/2; }
-    }
-    if(tip && !desktop_ctx_open()) tooltip(tipx,tipy,tip);
-  } else if(hover_tb==-2 && !start_open) tooltip(sx+t/2,by-8,tr("Start"));
-  /* the tray pill: network and volume (tray.inc), battery, clock and date */
-  int tw=tray_w(), tx=(int)gfx_w-12-tw; draw_tray(by,H);
-  char clk[12]; clock_text(clk); int cn=(int)strlen(clk), y2,mo,d,h,mi,s,wd; unix_to_civil(time_now(),&y2,&mo,&d,&h,&mi,&s,&wd);
-  char date[40]; int dn=ksnprintf(date,sizeof date,"%s %d %s",lang_day(wd),d,lang_month(mo));
-  const struct font *cf=ui(FS_BOLD,15), *df=ui(FS_REGULAR,11);
-  int cx=tx+tw-14-88, ch=ui_lineh(cf)+ui_lineh(df), cy=by+(H-ch)/2;
-  ui_text(cf,cx+(88-ui_width(cf,clk,cn))/2,cy,clk,cn,0xF9FAFB); ui_text(df,cx+(88-ui_width(df,date,dn))/2,cy+ui_lineh(cf),date,dn,0xA5B4CB);
-  if(battery.present){                                                  /* a battery that fills up, a bolt while charging, and the percentage */
-    int p=battery.percent, x=cx-TRAY_BAT+4, y=by+H/2-6; char t[8]; int n= p<0? ksnprintf(t,sizeof t,"?") : ksnprintf(t,sizeof t,"%d%%",p); const struct font *bf=ui(FS_REGULAR,12);
-    u32 c= p>=0 && p<=10 && !battery.charging? 0xF87171 : p>=0 && p<=20 && !battery.charging? 0xFBBF24 : 0x4ADE80;
-    gfx_round_rect(x,y,22,12,3,0x9CA3AF); gfx_round_rect(x+1,y+1,20,10,2,0x161B28); gfx_rect(x+22,y+4,2,4,0x9CA3AF);
-    if(p>0){ int w=(16*p+50)/100; gfx_rect(x+3,y+3,w<1? 1 : w,6,c); }
-    if(battery.charging){ gfx_line_aa(x+13,y-1,x+9,y+6,30,0xF9FAFB); gfx_line_aa(x+9,y+6,x+13,y+6,30,0xF9FAFB); gfx_line_aa(x+13,y+6,x+9,y+13,30,0xF9FAFB); }
-    ui_text(bf,x+30,by+(H-ui_lineh(bf))/2,t,n,0xD1D5DB); gfx_rect_alpha(cx-8,by+14,1,H-28,0xFFFFFF,40); }
+  struct barlay l=bar_lay(n); bar_back();
+  /* Start: the willow on a tile of its own */
+  { struct area c=bar_part(BAR_PAD,l.t0,4); if(BAR_VERT){ c.y++; c.h-=2; } else { c.x++; c.w-=2; } int ls=c.h-10;
+    bar_tile(c,bar_r(c.h),start_open? 62 : hover_tb==-2? 44 : 24); smooth(c.x+(c.w-ls)/2-5,c.y+(c.h-ls)/2-1,ls+10,ls,"",bar_light? 0x0D9488 : 0x5EEAD4,bar_light? 0x16A34A : 0x4ADE80,0,logo4_draw); }
+  const char *tip=0; int tipat=0, tipgap=8, is=(l.t<l.t0? l.t : l.t0)-18; if(is<14) is=14; u32 dot=bar_light? 0x64748B : 0x9CA3AF;
+  if(hover_tb==-2 && !start_open){ tip=tr("Start"); tipat=BAR_PAD+l.t0/2; }
+  for(int i=0;i<n;i++){
+    int at=l.first+i*l.t; struct area c=bar_part(at,l.t,0), b=bar_part(at+1,l.t-2,4); int r=bar_r(b.w<b.h? b.w : b.h), ix=c.x+(c.w-is)/2, iy=c.y+(c.h-is)/2;
+    struct wnd *w=get(d_[i].win); int act=(w && d_[i].win==top_visible() && !w->minimized), hov=(hover_tb==i); if(act) w->flash=0;
+    if(w && w->flash) gfx_round_rect_alpha(b.x,b.y,b.w,b.h,r,0xF59E0B,120);                     /* the program wants to be looked at (FlashWindow) */
+    if(act) gfx_round_rect_alpha(b.x,b.y,b.w,b.h,r,ACCENT,bar_light? 64 : 96); else if(hov) bar_tile(b,r,30);
+    if(hov) tipat=at+l.t/2;
+    if(!w && d_[i].st){ const struct start *s=&starts[d_[i].st-1]; int up=start_hop(s,16);      /* on its way: it hops away from the edge of the screen */
+      link_icon(ix+(bar_pos==BAR_LEFT? up : bar_pos==BAR_RIGHT? -up : 0),iy+(bar_pos==BAR_BOTTOM? -up : bar_pos==BAR_TOP? up : 0),is,&s->l); bar_mark(c,4,dot);
+      static char st[180]; if(!tip || hov){ ksnprintf(st,sizeof st,tr("Starting %s..."),s->l.name); tip=st; tipat=at+l.t/2; tipgap=16; } continue; }
+    if(!w){ const struct link *k=&pins[d_[i].pin]; link_icon(ix,iy,is,k); if(hov){ tip=k->name; tipgap=8; } continue; }      /* pinned, not running */
+    const char *on=w->kind==K_CONSOLE? "Console" : owner_name(w); wnd_icon(w,ix,iy,is,on);
+    if(w->minimized) gfx_round_rect_alpha(ix,iy,is,is,is/4,bar_light? 0xE5E7EB : 0x0C101C,90);   /* minimized: dimmed */
+    if(w->badge) gfx_blit_alpha(ix+is-13,iy+is-13,16,16,w->badge,16);                          /* ITaskbarList3: SetOverlayIcon, SetProgressValue / State */
+    if(w->prog_state){ int pw=b.w-10, px=b.x+5, py=b.y+b.h-7, k= w->prog_state==1? pw : pw*w->prog/1000; u32 pc= w->prog_state==4? 0xEF4444 : w->prog_state==8? 0xFBBF24 : 0x4ADE80;
+      if(pw>=12){ gfx_round_rect(px,py,pw,4,2,0x1F2937); if(w->prog_state==1){ k=pw/3; gfx_round_rect(px+(int)((ticks/8)%(u32)(pw-k)),py,k,4,2,pc); dirty=1; } else if(k>=4) gfx_round_rect(px,py,k,4,2,pc); } }
+    bar_mark(c,act? 16 : 4,act? ACCENT : dot);
+    if(hov){ static char dn[96]; app_display(on,dn,sizeof dn); tip= w->text&&w->text[0]? w->text : dn; tipgap=8; }
+  }
+  draw_tray();
+  if(tip && !desktop_ctx_open()) bar_tip(tipat,tip,tipgap);
 }
 static int isin(int t);
 static void arc(int cx,int cy,int r,int a0,int a1,int thick16,u32 c){     /* an arc (angles in 1/4096 turn, 0 = up, clockwise) */
@@ -994,7 +978,7 @@ static void draw_start_menu(void){
   int x0=menu_x(), y0=menu_y(), mh=start_h(), th=sm_th(), n=sm_count();
   gfx_shadow(x0,y0,MW,mh,20,30,120,10); panel(x0,y0,MW,mh,20,175);
   const struct font *hf=ui(FS_BOLD,17), *sf=ui(FS_REGULAR,12), *nf=ui(FS_REGULAR,13);
-  const char *title=tr(demo_open? "Demos & tests" : "Programs"), *sub=tr(demo_open? "Small programs that show and test what Willows can do" : "Right-click a program to add it to the desktop or the dock"), *who=tr("user"), *none=tr("(no programs)");
+  const char *title=tr(demo_open? "Demos & tests" : "Programs"), *sub=tr(demo_open? "Small programs that show and test what Willows can do" : "Right-click a program to add it to the desktop or the taskbar"), *who=tr("user"), *none=tr("(no programs)");
   ui_text(hf,x0+SM_PAD+8,y0+SM_PAD+2,title,strlen(title),0xF9FAFB); ui_text(sf,x0+SM_PAD+8,y0+SM_PAD+4+ui_lineh(hf),sub,strlen(sub),0x94A3B8);
   int gy=y0+SM_PAD+SM_HEAD, is= th>=84? 40 : th>=72? 34 : 28;
   if(!n) ui_text(nf,x0+SM_PAD+8,gy+8,none,(int)strlen(none),0x94A3B8);
@@ -1021,7 +1005,7 @@ static void draw_start_menu(void){
     if(hov) tooltip(bx+20,byy-6,tr(pw[k]));
   }
 }
-static u32 *wallpaper; static int wp_theme;
+static int wp_theme;
 /* theme: gradient top/bottom colours + three glow colours */
 static const struct { u32 top, bot, g0, g1, g2; } themes[]={
   {0x0B1026,0x1A2A5C,0x7C3AED,0x06B6D4,0x2563EB},   /* Willow (default) */
@@ -1044,7 +1028,7 @@ int wm_setting(const char *k, int v){
   if(!stricmp(k,"accent")) accent=accents[v>=0 && v<(int)(sizeof accents/sizeof *accents)? v : 0];
   else if(!stricmp(k,"glass")) look_glass=v!=0; else if(!stricmp(k,"shadows")) look_shadow=v!=0; else if(!stricmp(k,"animations")) look_anim=v!=0;
   else if(!stricmp(k,"clock")) clock_12h= v==12;
-  else return 0;
+  else if(!bar_setting(k,v)) return 0;
   dirty=1; return 1;
 }
 u32 wm_accent(void){ return accent; }
@@ -1137,24 +1121,24 @@ void wm_shadow(int x,int y,int w,int h){ shadow(x,y,w,h); }
 static void wm_paint(void){
   int off=gfx_offscreen_begin();
   if(!wallpaper || wp_stale){ wp_stale=0; wallpaper_build(); }
-  if(wallpaper) gfx_blit_stride(0,0,gfx_w,gfx_h,wallpaper,gfx_w); else gfx_gradient(0,0,gfx_w,tb_y(),0x0E1B38,0x3E6FB0,0);
+  if(wallpaper) gfx_blit_stride(0,0,gfx_w,gfx_h,wallpaper,gfx_w); else gfx_gradient(0,0,gfx_w,gfx_h,0x0E1B38,0x3E6FB0,0);
   desktop_draw();
   for(int i=0;i<nz;i++){ struct wnd *w=get(Z[i]); if(w && !w->minimized){ int ox,oy; outer_origin(w,&ox,&oy); draw_wnd(w,ox,oy); } }
   desktop_ctx_draw(0);
   { int p=(int)(ticks-start_t0)*256/200; if(p>256) p=256; if(p<0) p=0; int q=256-p; int ease=256-(int)((long)q*q*q>>16);   /* ease-out cubic */
-    menu_dy= start_open && look_anim?(256-ease)*(start_h()+16)/256 : 0; }
+    menu_d= start_open && look_anim?(256-ease)*((BAR_VERT? MW : start_h())+16)/256 : 0; }
   draw_start_menu(); draw_taskbar(); ti_popups(); draw_tray_popups(); desktop_ctx_draw(1);
   if(off) gfx_present();
 }
 
 /* ---- GDI surfaces ---- */
-int wm_screen_w(void){ return wm_on? (int)gfx_w-120 : (int)gfx_w; }          /* size a GDI program sees as its "screen" */
-int wm_screen_h(void){ return wm_on? (int)gfx_h-TB_H-2*FRAME-TITLE_H-70 : (int)gfx_h; }
+int wm_screen_w(void){ return wm_on? work_area().w-120 : (int)gfx_w; }          /* size a GDI program sees as its "screen" */
+int wm_screen_h(void){ return wm_on? work_area().h-2*FRAME-TITLE_H-70 : (int)gfx_h; }
 static struct wnd *surface(void){
   for(int i=0;i<MAXW;i++) if(W[i].used && W[i].kind==K_SURFACE && W[i].owner==cur->pid) return &W[i];
   int idx=-1; for(int i=0;i<MAXW;i++) if(!W[i].used){ idx=i; break; } if(idx<0) return 0;
   struct wnd *w=&W[idx]; memset(w,0,sizeof *w); w->used=1; w->owner=cur->pid; w->kind=K_SURFACE; w->proc=4;
-  w->pw=wm_screen_w(); w->ph=wm_screen_h(); w->stride=w->pw; w->w=w->pw+2*FRAME; w->h=w->ph+FRAME+TITLE_H+FRAME; w->x=24+16*nz; w->y=16+16*nz; w->style=WS_VISIBLE|WS_CAPTION; cpy(w->cls,"GDI",24);
+  w->pw=wm_screen_w(); w->ph=wm_screen_h(); w->stride=w->pw; w->w=w->pw+2*FRAME; w->h=w->ph+FRAME+TITLE_H+FRAME; w->x=work_area().x+24+16*nz; w->y=work_area().y+16+16*nz; w->style=WS_VISIBLE|WS_CAPTION; cpy(w->cls,"GDI",24);
   w->pix=heap_alloc((u64)w->pw*w->ph*4); if(!w->pix){ w->used=0; return 0; } w->ownpix=1;
   for(i32 k=0;k<w->pw*w->ph;k++) w->pix[k]=0x202020;
   settext(w,cur->name); w->visible=1; Z[nz++]=hof(w); created=1; set_focus(hof(w)); dirty=1; return w;
@@ -1256,7 +1240,7 @@ static void create_console(void){
   int idx=-1; for(int i=0;i<MAXW;i++) if(!W[i].used){ idx=i; break; } if(idx<0) return;
   struct wnd *w=&W[idx]; memset(w,0,sizeof *w); w->used=1; w->owner=0; w->kind=K_CONSOLE; w->proc=4;
   w->style=WS_CAPTION|WS_VISIBLE; w->exstyle=0; cpy(w->cls,"CONSOLE",24);
-  mono_init(); w->x=120+20*nz; w->y=60+20*nz; w->w=CON_COLS*cell_w+4+2*FRAME; w->h=CON_ROWS*cell_h+4+FRAME+TITLE_H+FRAME;
+  mono_init(); w->x=work_area().x+120+20*nz; w->y=work_area().y+60+20*nz; w->w=CON_COLS*cell_w+4+2*FRAME; w->h=CON_ROWS*cell_h+4+FRAME+TITLE_H+FRAME;
   settext(w,tr("Console")); w->visible=1; con_win=hof(w); Z[nz++]=con_win; created=1; dirty=1;
   if(!get(g_focus)) set_focus(con_win);        /* it appears when something prints: the keyboard stays with the window being used */
 }
@@ -1302,7 +1286,7 @@ static u64 hit(int mx, int my, int *part, int *lx, int *ly){
    size from that; from elsewhere (our own caption buttons, handled in whichever thread runs the input) WM_SIZE is posted. */
 static void set_max(struct wnd *w, int on, int in_thread){
   if(on==w->maximized) return;
-  if(on){ w->rx=w->x; w->ry=w->y; w->rw=w->w; w->rh=w->h; w->x=0; w->y=0; w->w=gfx_w; w->h=gfx_h-TB_H; w->maximized=1; }
+  if(on){ w->rx=w->x; w->ry=w->y; w->rw=w->w; w->rh=w->h; struct area a=work_area(); w->x=a.x; w->y=a.y; w->w=a.w; w->h=a.h; w->maximized=1; }
   else { w->x=w->rx; w->y=w->ry; w->w=w->rw; w->h=w->rh; w->maximized=0; }
   if(in_thread && w->kind==K_APP) pos_changed(w,4);
   else { int cw,ch; client_size(w,&cw,&ch); post(hof(w),WM_SIZE,w->maximized?2:0,((i64)ch<<16)|(cw&0xFFFF)); }
@@ -1363,10 +1347,10 @@ static void pump_input(void){
   desktop_hover(mx,my);
   { static int lrb; static u64 rtarget; int rb=(mouse_buttons>>1)&1;      /* right button: the desktop's context menu, or the program's window */
     if((rb && !lrb) || (b && !lb)){ struct wnd *m=get(g_menu_win); if(m && (mx<m->x || mx>=m->x+m->w || my<m->y || my>=m->y+m->h)) set_focus(0); }      /* a program's open menu goes away when the click is anywhere else */
-    if(rb && !lrb && desktop_ctx_open() && (start_open || my>=tb_y())) desktop_ctx_click(-1,-1);
+    if(rb && !lrb && desktop_ctx_open() && (start_open || over_bar(mx,my))) desktop_ctx_click(-1,-1);
     if(rb && !lrb && start_open){ menu_build(); start_rclick(mx,my,start_item_at(mx,my)); }
-    else if(rb && !lrb && my>=tb_y() && !tray_open){ if(!ti_over(mx,my)) dock_rclick(mx,my); }
-    else if(rb && !lrb && my<tb_y() && !tray_open && !ti_over(mx,my)){ int part=0,ax=0,ay=0; u64 h=hit(mx,my,&part,&ax,&ay);
+    else if(rb && !lrb && over_bar(mx,my) && !tray_open){ if(!ti_over(mx,my)) dock_rclick(mx,my); }
+    else if(rb && !lrb && !over_bar(mx,my) && !tray_open && !ti_over(mx,my)){ int part=0,ax=0,ay=0; u64 h=hit(mx,my,&part,&ax,&ay);
       if(!h){ if(g_focus) set_focus(0); desktop_rclick(mx,my); }
       else { struct wnd *w=get(h); rtarget=0; if(w && part==0 && w->owner!=0){ int cx,cy; client_origin(w,&cx,&cy); rtarget=h; post(h,0x204,2,((i64)((my-cy)&0xFFFF)<<16)|((mx-cx)&0xFFFF)); } } }   /* WM_RBUTTONDOWN */
     if(!rb && lrb && get(rtarget)){ struct wnd *w=get(rtarget); int cx,cy; client_origin(w,&cx,&cy);
@@ -1374,13 +1358,13 @@ static void pump_input(void){
       post(rtarget,0x7B,rtarget,((i64)(my&0xFFFF)<<16)|(mx&0xFFFF)); rtarget=0; }                                  /* WM_CONTEXTMENU (screen coordinates) */
     lrb=rb; }
   { int nt=-1; u64 nw=0; int np=0;                                      /* hover state for taskbar and caption buttons */
-    if(my>=tb_y()){ nt= in_start_btn(mx,my)? -2 : tb_button_at(mx,my); }
+    if(over_bar(mx,my)){ nt= in_start_btn(mx,my)? -2 : tb_button_at(mx,my); }
     else if(!(start_open && start_item_at(mx,my)>=0) && over_tray==T_NONE){ int part=0,ax=0,ay=0; u64 hh=hit(mx,my,&part,&ax,&ay); if(hh && part>=2){ nw=hh; np=part; if(part==5){ int it=menubar_at(get(hh),mx); np=16+it; menubar_hover(get(hh),it); } } }
     if(nt!=hover_tb || nw!=hover_win || np!=hover_part){ hover_tb=nt; hover_win=nw; hover_part=np; dirty=1; } }
   { static int lmx=-1, lmy=-1; static u64 last_win;                  /* WM_MOUSEMOVE to the window under (or capturing) the pointer */
     if(mx!=lmx||my!=lmy){
       lmx=mx; lmy=my; u64 target=g_capture; int part=0,ax=0,ay=0;
-      if(my>=tb_y() || (start_open && start_item_at(mx,my)>=0) || (!target && over_tray!=T_NONE)) target=0;
+      if((over_bar(mx,my) && !target) || (start_open && start_item_at(mx,my)>=0) || (!target && over_tray!=T_NONE)) target=0;
       else if(!target) target=hit(mx,my,&part,&ax,&ay);
       if(target!=last_win){ gfx_cursor_shape(0); last_win=target; }
       if(g_track_leave && g_track_leave!=target){ if(get(g_track_leave)) post(g_track_leave,0x2A3,0,0); g_track_leave=0; }   /* TrackMouseEvent(TME_LEAVE): WM_MOUSELEAVE */
@@ -1388,12 +1372,12 @@ static void pump_input(void){
       if(tw && part==0 && tw->owner!=0){ int cx,cy; client_origin(tw,&cx,&cy); post(target,WM_MOUSEMOVE,(mouse_buttons&1)|((mouse_buttons&2)?2:0),((i64)(my-cy)<<16)|((mx-cx)&0xFFFF)); }
     }
     int wz=mouse_wheel;
-    if(wz || fine){ mouse_wheel=0; int part=0,ax=0,ay=0; u64 target=(my>=tb_y())? 0 : hit(mx,my,&part,&ax,&ay); if(!get(target)) target=g_focus; if(!get(target)) target=top_visible();
+    if(wz || fine){ mouse_wheel=0; int part=0,ax=0,ay=0; u64 target= over_bar(mx,my)? 0 : hit(mx,my,&part,&ax,&ay); if(!get(target)) target=g_focus; if(!get(target)) target=top_visible();
       struct wnd *tw=get(target); if(tw && tw->owner!=0){ int d=wz*120+fine;
         if(fine && (tw->kind!=K_APP || procs[tw->owner].img.is32)){ static u64 last; if(last!=target){ last=target; fine_rest=0; } fine_rest+=fine; d=wz*120+fine_rest/120*120; fine_rest%=120; }   /* lists and old programs know only whole steps */
         if(d) post_wheel(target,-d,((i64)my<<16)|(mx&0xFFFF)); } }
   }
-  if(g_drag){ struct wnd *w=get(g_drag); if(w && b){ w->x=mx-drag_dx; w->y=my-drag_dy; dirty=1; } if(!b) g_drag=0; }
+  if(g_drag){ struct wnd *w=get(g_drag); if(w && b){ w->x=mx-drag_dx; w->y=my-drag_dy; struct area a=work_area(); if(w->y>a.y+a.h-TITLE_H) w->y=a.y+a.h-TITLE_H; if(w->y<a.y) w->y=a.y; dirty=1; }      /* (the title bar stays within reach) */ if(!b) g_drag=0; }
   int was=lb; lb=b;                                                   /* remember before acting: acting may never return (process killed) */
   if(b && !was){                                                      /* button down */
     int handled=0;
@@ -1403,11 +1387,11 @@ static void pump_input(void){
     else if(start_open){
       menu_build(); int it=start_item_at(mx,my); dirty=1;
       if(it==100){ demo_open=!demo_open; handled=1; }                 /* toggles the side panel, menu stays open */
-      else { start_open=0; demo_open=0; if(it>=0){ handled=1; start_action(it); } else if(in_start_btn(mx,my) || my>=tb_y()) handled=1; }   /* closing click is consumed on the taskbar */
+      else { start_open=0; demo_open=0; if(it>=0){ handled=1; start_action(it); } else if(over_bar(mx,my)) handled=1; }   /* closing click is consumed on the taskbar */
     } else if(in_start_btn(mx,my)){ start_open=1; start_t0=ticks; demo_open=0; start_hover=-1; dirty=1; handled=1; }
     else if(in_lang(mx,my)){ kb_switch(); handled=1; }
     else if(in_tray(mx,my)){ tray_toggle(); handled=1; }
-    else if(my>=tb_y()){
+    else if(over_bar(mx,my)){
       int bi=tb_button_at(mx,my);
       if(bi>=0){ struct dk d[MAXDK]; int n=dock_items(d); if(bi<n){ u64 h=d[bi].win; struct wnd *tw=get(h); if(!tw) link_open(d[bi].st? &starts[d[bi].st-1].l : &pins[d[bi].pin]); else if(tw->minimized) restore_and_focus(h); else if(h==top_visible()){ if(!just_started(tw)) minimize(tw); } else restore_and_focus(h); } }
       handled=1;

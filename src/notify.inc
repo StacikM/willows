@@ -9,13 +9,13 @@ static int ti_hover=-1;                                              /* place in
 static struct { int on, icon, hover; u32 t; u64 hwnd; u32 uid; char title[130], text[520]; u32 px[32*32]; } bal;     /* icon: 0 none, 1 px */
 #define BAL_W 340
 #define BAL_TIME 8000
-static int ti_room(void){ return gfx_w<1200? 4 : 8; }
+static int ti_room(void){ return BAR_VERT? 3 : gfx_w<1200? 4 : 8; }
 static int ti_row(int *at){                                          /* the icons shown, oldest first */
   int n=0; for(int i=0;i<MAXTI;i++) if(tis[i].used && !tis[i].hidden && n<ti_room()) at[n++]=i; return n;
 }
 static int ti_width(void){ int at[MAXTI], n=ti_row(at); return n? n*TI_W+6 : 0; }
-static int ti_x0(void){ return (int)gfx_w-12-tray_w()+8; }
-static int ti_at(int mx,int my){ int at[MAXTI], n=ti_row(at), i=mx>=ti_x0()? (mx-ti_x0())/TI_W : -1; return my>=tb_y() && i>=0 && i<n? i : -1; }
+static struct area ti_place(int i){ struct area c=bar_part(tray_at(TR_PROGS)+i*TI_W,TI_W,0); return (struct area){c.x+(c.w-TI_W)/2,c.y+(c.h-TI_W)/2,TI_W,TI_W}; }
+static int ti_at(int mx,int my){ int at[MAXTI], n=ti_row(at), a=bar_along(mx,my)-tray_at(TR_PROGS); return over_bar(mx,my) && a>=0 && a<n*TI_W? a/TI_W : -1; }
 static void ti_tell(const struct ti *t,u32 ev,int x,int y){           /* since version 4 the place is in wParam, and both numbers are in lParam */
   if(!t->msg) return;
   if(t->ver>=4) post(t->hwnd,t->msg,((u64)(y&0xFFFF)<<16)|(u32)(x&0xFFFF),(i64)((ev&0xFFFF)|(t->uid&0xFFFF)<<16)); else post(t->hwnd,t->msg,t->uid,ev);
@@ -26,7 +26,7 @@ static struct ti *ti_find(u64 hwnd,u32 uid,const u8 *guid){
 static void bal_close(u32 ev){ struct ti *t=ti_find(bal.hwnd,bal.uid,0); if(!bal.on) return; bal.on=0; dirty=1; if(t && ev) ti_tell(t,ev,0,0); }
 static int bal_h(void){ return bal.title[0]? 92 : 72; }
 static int bal_at(int mx,int my){                                     /* 0 outside, 1 on it, 2 on its cross */
-  int x=(int)gfx_w-12-BAL_W, y=dock_y()-10-bal_h(); if(!bal.on || tray_open || mx<x || mx>=x+BAL_W || my<y || my>=y+bal_h()) return 0;
+  struct area p=pop_area(BAL_W,bal_h(),10); int x=p.x, y=p.y; if(!bal.on || tray_open || mx<x || mx>=x+BAL_W || my<y || my>=y+bal_h()) return 0;
   return mx>=x+BAL_W-32 && my<y+32? 2 : 1;
 }
 static int ti_over(int mx,int my){ return ti_at(mx,my)>=0 || bal_at(mx,my); }
@@ -46,19 +46,19 @@ static void ti_mouse(int mx,int my){                                  /* every t
   if(!rb && lrb && t && rdown==i){ ti_tell(t,0x205,mx,my); if(t->ver>=3) ti_tell(t,0x7B,mx,my); }  /* WM_CONTEXTMENU */
   lb=b; lrb=rb; lx=mx; ly=my;
 }
-static void ti_draw(int by,int H){
-  int at[MAXTI], n=ti_row(at), x=ti_x0(); if(!n) return;
-  for(int i=0;i<n;i++,x+=TI_W){ if(i==ti_hover) gfx_round_rect_alpha(x,by+(H-TI_W)/2,TI_W,TI_W,8,0xFFFFFF,34); gfx_blit_alpha(x+(TI_W-TI_PX)/2,by+(H-TI_PX)/2,TI_PX,TI_PX,tis[at[i]].px,TI_PX); }
-  gfx_rect_alpha(x+2,by+14,1,H-28,0xFFFFFF,40);
+static void ti_draw(void){
+  int at[MAXTI], n=ti_row(at); if(!n) return;
+  for(int i=0;i<n;i++){ struct area p=ti_place(i); if(i==ti_hover) bar_tile(p,8,40); gfx_blit_alpha(p.x+(TI_W-TI_PX)/2,p.y+(TI_W-TI_PX)/2,TI_PX,TI_PX,tis[at[i]].px,TI_PX); }
+  bar_sep(tray_at(TR_PROGS)+n*TI_W+3);
 }
 static void ti_popups(void){
   int at[MAXTI], n=ti_row(at);
-  if(bal.on && !tray_open){ int h=bal_h(), x=(int)gfx_w-12-BAL_W, y=dock_y()-10-h, tx= bal.icon? x+60 : x+18, w=x+BAL_W-34-tx; const struct font *b=ui(FS_BOLD,14), *f=ui(FS_REGULAR,13);
+  if(bal.on && !tray_open){ int h=bal_h(); struct area p=pop_area(BAL_W,h,10); int x=p.x, y=p.y, tx= bal.icon? x+60 : x+18, w=x+BAL_W-34-tx; const struct font *b=ui(FS_BOLD,14), *f=ui(FS_REGULAR,13);
     gfx_shadow(x,y,BAL_W,h,14,22,100,6); panel(x,y,BAL_W,h,14,190); if(bal.hover==1) gfx_round_rect_alpha(x+1,y+1,BAL_W-2,h-2,13,0xFFFFFF,14);
     if(bal.icon) gfx_blit_alpha(x+16,y+16,32,32,bal.px,32);
     if(bal.title[0]){ ui_text(b,tx,y+14,bal.title,fit(b,bal.title,(int)strlen(bal.title),w),0xF9FAFB); text_wrap(f,tx,y+38,w+16,bal.text,0xD1D5DB); } else text_wrap(f,tx,y+18,w,bal.text,0xE5E7EB);
     u32 c= bal.hover==2? 0xFFFFFF : 0x94A3B8; gfx_line_aa(x+BAL_W-22,y+14,x+BAL_W-14,y+22,24,c); gfx_line_aa(x+BAL_W-14,y+14,x+BAL_W-22,y+22,24,c); }
-  if(ti_hover>=0 && ti_hover<n && !tray_open && !get(g_menu_win) && tis[at[ti_hover]].tip[0]) tooltip(ti_x0()+ti_hover*TI_W+TI_W/2,dock_y()-8,tis[at[ti_hover]].tip);
+  if(ti_hover>=0 && ti_hover<n && !tray_open && !get(g_menu_win) && tis[at[ti_hover]].tip[0]) bar_tip(tray_at(TR_PROGS)+ti_hover*TI_W+TI_W/2,tis[at[ti_hover]].tip,8);
 }
 static void ti_text(char *out,int max,const u8 *p,int chars,int wide){
   int n=0, k=0; if(wide) n=u16nto8((const u16*)p,chars,out,max); else { for(;n<chars && n<max-1 && p[n];n++) out[n]=(char)p[n]; out[n]=0; }
@@ -91,10 +91,11 @@ static i32 WINAPI w_Shell_NotifyIconA(u32 op,const u8 *d){ return notify_icon(op
 static i32 WINAPI w_Shell_NotifyIconW(u32 op,const u8 *d){ return notify_icon(op,d,1); }
 static long WINAPI w_Shell_NotifyIconGetRect(const u8 *id,i32 *r){    /* cbSize 0, hWnd 8, uID 16, guid 20 */
   static const u8 none[16]; int at[MAXTI], n=ti_row(at); struct ti *t=ti_find(*(const u64*)(id+8),*(const u32*)(id+16),memcmp(id+20,none,16)? id+20 : 0);
-  for(int i=0;i<n;i++) if(&tis[at[i]]==t){ r[0]=ti_x0()+i*TI_W; r[1]=dock_y()+(DOCK_H-TI_W)/2; r[2]=r[0]+TI_W; r[3]=r[1]+TI_W; return 0; } return (long)0x80004005;
+  for(int i=0;i<n;i++) if(&tis[at[i]]==t){ struct area p=ti_place(i); r[0]=p.x; r[1]=p.y; r[2]=r[0]+TI_W; r[3]=r[1]+TI_W; return 0; } return (long)0x80004005;
 }
 static u64 WINAPI w_SHAppBarMessage(u32 m,u8 *d){                      /* where the taskbar is: programs put their windows next to it */
-  if(m==4) return 0; if(m!=5 || !d) return 0; *(u32*)(d+20)=3; i32 *r=(i32*)(d+24); r[0]=0; r[1]=tb_y(); r[2]=(i32)gfx_w; r[3]=(i32)gfx_h; return 1;      /* ABM_GETTASKBARPOS: ABE_BOTTOM */
+  static const u8 edge[4]={3,1,0,2}; if(m!=5 || !d) return 0; *(u32*)(d+20)=edge[bar_pos]; i32 *r=(i32*)(d+24); int t=bar_room(); r[0]=0; r[1]=0; r[2]=(i32)gfx_w; r[3]=(i32)gfx_h;      /* ABM_GETTASKBARPOS: ABE_BOTTOM, TOP, LEFT, RIGHT, and the strip it has */
+  if(bar_pos==BAR_BOTTOM) r[1]=r[3]-t; else if(bar_pos==BAR_TOP) r[3]=t; else if(bar_pos==BAR_LEFT) r[2]=t; else r[0]=r[2]-t; return 1;
 }
 
 /* ---- a window's button in the dock (ITaskbarList, FlashWindow) ---- */

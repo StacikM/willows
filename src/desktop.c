@@ -25,9 +25,12 @@ static struct { const char *title, *text, *yes, *no; void (*cb)(int); } askq;   
 extern void fs_flush(void);
 static const struct font *ui(int style,int px){ return font_find(style,px); }
 static int ends(const char *s,const char *e){ int n=(int)strlen(s), m=(int)strlen(e); return n>m && !stricmp(s+n-m,e); }
-static int tb_top(void){ return (int)gfx_h-60; }
-static int per_col(void){ int r=(tb_top()-24)/ICON_H; return r<1? 1 : r; }
-static void cell_pos(int i,int *x,int *y){ int r=per_col(); *x=14+(i/r)*ICON_W; *y=14+(i%r)*ICON_H; }
+void wm_work(int *x,int *y,int *w,int *h);                          /* the screen without the taskbar */
+static int per_col(void){ int x,y,w,h; wm_work(&x,&y,&w,&h); int r=(h-16)/ICON_H; return r<1? 1 : r; }
+static void cell_pos(int i,int *x,int *y){ int r=per_col(), w,h; wm_work(x,y,&w,&h); *x+=14+(i/r)*ICON_W; *y+=14+(i%r)*ICON_H; }
+static void ctx_place(int x,int y,int h,int wide){                  /* the menu at a point, or above it when there is no room below; never over the taskbar */
+  int ax,ay,aw,ah; wm_work(&ax,&ay,&aw,&ah); if(x+wide>ax+aw-4) x=ax+aw-4-wide; if(x<ax+4) x=ax+4; if(y+h>ay+ah) y-=h; if(y<ay+4) y=ay+4; if(y+h>ay+ah-4) y=ay+ah-4-h; if(y<4) y=4; ctx_x=x; ctx_y=y;
+}
 static int icon_at(int mx,int my){
   for(int i=0;i<nic;i++){ int x,y; cell_pos(i,&x,&y); if(mx>=x+4&&mx<x+ICON_W-4&&my>=y+2&&my<y+ICON_H-4) return i; }
   return -1;
@@ -113,7 +116,7 @@ static void do_action(int act){
     case A_TERM: proc_spawn_cwd("terminal","terminal /Desktop","/Desktop"); break;
     case A_REFRESH: scan(); break;
     case A_ADD: wm_start_menu(); break;                            /* (it says what to do there) */
-    case A_PIN: if(ctx_icon>=0 && ctx_icon<nic && !wm_pin(ic[ctx_icon].path,1)) tray_note("The dock has no room for more"); break;
+    case A_PIN: if(ctx_icon>=0 && ctx_icon<nic && !wm_pin(ic[ctx_icon].path,1)) tray_note("The taskbar has no room for more"); break;
     case A_OPEN: open_icon(ctx_icon>=0? ctx_icon : dsel); break;
     case A_RENAME: start_rename(ctx_icon>=0? ctx_icon : dsel); break;
     case A_DELETE: { int i=ctx_icon>=0? ctx_icon : dsel; if(i<0||i>=nic) break;
@@ -123,7 +126,7 @@ static void do_action(int act){
 }
 static void ctx_setup(int icon){
   ctx_icon=icon; ctx_n=0; ctx_cb=0;                                              /* lang: the menu (tools/dev/langcheck.py) */
-  if(icon>=0){ ctx_lab[ctx_n]="Open"; ctx_act[ctx_n++]=A_OPEN; if(ends(ic[icon].name,".exe") || shell_is_link(ic[icon].name)){ ctx_lab[ctx_n]="Pin to the dock"; ctx_act[ctx_n++]=A_PIN; } ctx_lab[ctx_n]="Rename"; ctx_act[ctx_n++]=A_RENAME; ctx_lab[ctx_n]=0; ctx_act[ctx_n++]=0; ctx_lab[ctx_n]="Delete"; ctx_act[ctx_n++]=A_DELETE; }
+  if(icon>=0){ ctx_lab[ctx_n]="Open"; ctx_act[ctx_n++]=A_OPEN; if(ends(ic[icon].name,".exe") || shell_is_link(ic[icon].name)){ ctx_lab[ctx_n]="Pin to the taskbar"; ctx_act[ctx_n++]=A_PIN; } ctx_lab[ctx_n]="Rename"; ctx_act[ctx_n++]=A_RENAME; ctx_lab[ctx_n]=0; ctx_act[ctx_n++]=0; ctx_lab[ctx_n]="Delete"; ctx_act[ctx_n++]=A_DELETE; }
   else { ctx_lab[ctx_n]="Add a program..."; ctx_act[ctx_n++]=A_ADD; ctx_lab[ctx_n]="New folder"; ctx_act[ctx_n++]=A_NEWDIR; ctx_lab[ctx_n]="New text document"; ctx_act[ctx_n++]=A_NEWTXT; ctx_lab[ctx_n]=0; ctx_act[ctx_n++]=0;
          ctx_lab[ctx_n]="Open terminal here"; ctx_act[ctx_n++]=A_TERM; ctx_lab[ctx_n]="Refresh"; ctx_act[ctx_n++]=A_REFRESH; }      /* lang: end */
 }
@@ -133,7 +136,7 @@ static int ctx_item_at(int mx,int my){
   if(!ctx||mx<ctx_x||mx>=ctx_x+CW_||my<ctx_y||my>=ctx_y+ctx_h()) return -1;
   int y=ctx_y+6; for(int i=0;i<ctx_n;i++){ int h=ctx_lab[i]? 32 : 9; if(my>=y&&my<y+h) return ctx_lab[i]? i : -1; y+=h; } return -1;
 }
-static void ask_pos(int *x,int *y){ *x=((int)gfx_w-ASK_W)/2; *y=(tb_top()-ASK_H)/2; }
+static void ask_pos(int *x,int *y){ int w,h; wm_work(x,y,&w,&h); *x+=(w-ASK_W)/2; *y+=(h-ASK_H)/2; }
 static int ask_btn(int mx,int my){                                  /* 0 Delete, 1 Cancel, -1 neither */
   int x,y; ask_pos(&x,&y); y+=ASK_H-50; x+=ASK_W-220; if(my<y||my>=y+34) return -1;
   return mx>=x&&mx<x+96? 0 : mx>=x+106&&mx<x+202? 1 : -1;
@@ -160,7 +163,7 @@ void desktop_ctx_draw(int over_dock){
   for(int i=0;i<ctx_n;i++){
     if(!ctx_lab[i]){ gfx_rect_alpha(ctx_x+12,y+4,CW_-24,1,0xFFFFFF,36); y+=9; continue; }
     if(i==ctx_hover) gfx_round_rect_alpha(ctx_x+6,y,CW_-12,30,8,0xFFFFFF,30);
-    const char *l=tr(ctx_lab[i]); ui_text(f,ctx_x+18,y+(30-ui_lineh(f))/2,l,(int)strlen(l),ctx_act[i]==A_DELETE? 0xF87171 : 0xF3F4F6); y+=32;
+    const char *l=tr(ctx_lab[i]); ui_text(f,ctx_x+18,y+(30-ui_lineh(f))/2,l,(int)strlen(l),!ctx_cb && ctx_act[i]==A_DELETE? 0xF87171 : 0xF3F4F6); y+=32;
   }
 }
 int desktop_ctx_click(int mx,int my){                               /* returns 1 if the click was consumed */
@@ -171,7 +174,7 @@ int desktop_ctx_click(int mx,int my){                               /* returns 1
 }
 void desktop_menu(int x,int y,const char *const *lab,const int *act,int n,void (*cb)(int)){
   if(ask) return; if(n>8) n=8; for(int i=0;i<n;i++){ ctx_lab[i]=lab[i]; ctx_act[i]=act[i]; } ctx_n=n; ctx_cb=cb; ctx_icon=-1;
-  int h=ctx_h(); ctx_x= x+CW_>(int)gfx_w-8? (int)gfx_w-CW_-8 : x; ctx_y= y+h>tb_top()? y-h : y; if(ctx_y<4) ctx_y=4; ctx=1; ctx_hover=-1; wm_dirty();
+  ctx_place(x,y,ctx_h(),CW_); ctx=1; ctx_hover=-1; wm_dirty();
 }
 int desktop_ctx_open(void){ return ctx || ask; }
 void desktop_hover(int mx,int my){
@@ -187,7 +190,7 @@ void desktop_click(int mx,int my){
 }
 void desktop_rclick(int mx,int my){
   if(ask) return; if(ren) commit_rename(); desk_focus=1; int i=icon_at(mx,my); dsel=i; ctx_setup(i);
-  ctx_x=mx; ctx_y=my; int h=ctx_h(); if(ctx_x+CW_>(int)gfx_w-8) ctx_x=gfx_w-CW_-8; if(ctx_y+h>tb_top()) ctx_y=tb_top()-h-4; if(ctx_y<4) ctx_y=4;
+  ctx_place(mx,my,ctx_h(),CW_);
   ctx=1; ctx_hover=-1; wm_dirty();
 }
 void desktop_defocus(void){ desk_focus=0; if(ren){ ren=0; } ctx=0; wm_dirty(); }

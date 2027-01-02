@@ -344,8 +344,34 @@ static int language(void){
   WCHAR w[16]; char b[32] = "", d[64] = ""; SYSTEMTIME t = {2027, 1, 0, 2, 0, 0, 0, 0}; API(kernel32, GetUserDefaultLocaleName)(w, 16); API(kernel32, WideCharToMultiByte)(65001, 0, w, -1, b, 32, 0, 0);
   API(kernel32, GetDateFormatA)(0x400, 2, &t, 0, d, 64); printf("%04x %s, %s, %s\n", API(kernel32, GetUserDefaultLCID)(), b, d, T("Delete")); return 0;
 }
+/* `apitest3 taskbar`: the taskbar at each side of the screen (TESTS.sh): what programs are told about the room that is left, and that their windows use it */
+IMP(user32, int, GetSystemMetrics, (int))
+IMP(user32, BOOL, GetWindowRect, (HANDLE, RECT*))
+IMP(user32, BOOL, SystemParametersInfoA, (UINT, UINT, void*, UINT))
+IMP(user32, BOOL, GetMonitorInfoA, (HANDLE, void*))
+IMP(shell32, U64, SHAppBarMessage, (DWORD, void*))
+static int sized; static LRESULT WINAPI barproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){ if(m == WM_SIZE) sized = (int)(lp & 0xFFFF); return API(user32, DefWindowProcA)(h, m, wp, lp); }
+static void pump(void){ MSG m; for(int i = 0; i < 20; i++){ while(API(user32, PeekMessageA)(&m, 0, 0, 0, 1)) API(user32, DispatchMessageA)(&m); API(kernel32, Sleep)(5); } }
+static int taskbar(void){
+  static const char *const side[4] = {"at the bottom", "at the top", "on the left", "on the right"}; static const int edge[4] = {3, 1, 0, 2}; char s[80], v[4] = "0", was[8] = "0"; RECT a, w; API(kernel32, WillowsGetSetting)("taskbar_pos", was, sizeof was); HANDLE hi = API(kernel32, GetModuleHandleA)(0);
+  WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = barproc; wc.hInstance = hi; wc.lpszClassName = "WBARTEST"; API(user32, RegisterClassA)(&wc);
+  int sw = API(user32, GetSystemMetrics)(0), sh = API(user32, GetSystemMetrics)(1);
+  HANDLE big = API(user32, CreateWindowExA)(0, "WBARTEST", "big", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 200, 200, 300, 200, 0, 0, hi, 0); API(user32, ShowWindow)(big, 3); pump();
+  for(int k = 1; k <= 4; k++){ int p = k & 3, room = k == 4 ? 48 : 68;           /* (last at the bottom again, thin and from edge to edge) */
+    v[0] = '0' + p; sized = 0; if(k == 4){ API(kernel32, WillowsSetSetting)("taskbar_full", "1"); API(kernel32, WillowsSetSetting)("taskbar_size", "0"); } API(kernel32, WillowsSetSetting)("taskbar_pos", v); pump();
+    RECT r = {p == 2 ? room : 0, p == 1 ? room : 0, p == 3 ? sw - room : sw, p == 0 ? sh - room : sh}; API(user32, SystemParametersInfoA)(0x30, 0, &a, 0);
+    snprintf(s, sizeof s, "the work area, taskbar %s", side[p]); check(s, !memcmp(&a, &r, sizeof a));
+    DWORD mi[10] = {40}; API(user32, GetMonitorInfoA)((HANDLE)0x1234, mi); U64 ab[6] = {48}; API(shell32, SHAppBarMessage)(5, ab); U32 *e = (U32 *)ab; int *b = (int *)ab + 6;
+    snprintf(s, sizeof s, "GetMonitorInfo and SHAppBarMessage, taskbar %s", side[p]); check(s, !memcmp(mi + 5, &r, sizeof r) && (int)e[5] == edge[p] && (p < 2 ? b[3] - b[1] : b[2] - b[0]) == room);
+    API(user32, GetWindowRect)(big, &w); snprintf(s, sizeof s, "a maximized window fits itself in, taskbar %s", side[p]); check(s, !memcmp(&w, &r, sizeof r) && sized > 0 && sized <= r.right - r.left);
+    HANDLE h = API(user32, CreateWindowExA)(0, "WBARTEST", "small", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 200, 0, 0, hi, 0); API(user32, GetWindowRect)(h, &w); API(user32, DestroyWindow)(h);
+    snprintf(s, sizeof s, "a window at 0, 0 is not under it, taskbar %s", side[p]); check(s, w.left == r.left && w.top == r.top && w.right - w.left == 300); }
+  API(kernel32, WillowsSetSetting)("taskbar_full", "0"); API(kernel32, WillowsSetSetting)("taskbar_size", "1"); API(kernel32, WillowsSetSetting)("taskbar_pos", was); API(user32, DestroyWindow)(big);
+  printf("%s: %d of %d checks passed\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", total - fails, total); return fails != 0;
+}
 int main(int argc, char **argv){
   if(argc > 1 && !strcmp(argv[1], "language")) return language();
+  if(argc > 1 && !strcmp(argv[1], "taskbar")) return taskbar();
   if(argc > 1 && !strcmp(argv[1], "argv")){ own_argv(); return 7; }
   if(argc > 1 && !strcmp(argv[1], "gdi")){
     HANDLE hi = API(kernel32, GetModuleHandleA)(0); WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = wndproc; wc.hInstance = hi; wc.lpszClassName = "WGDITEST"; wc.hCursor = API(user32, LoadCursorA)(0, (const char*)32512ull); API(user32, RegisterClassA)(&wc);

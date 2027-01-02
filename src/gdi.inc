@@ -381,13 +381,13 @@ static u32 WINAPI w_MapVirtualKeyExW(u32 code, u32 type, u64 hkl){
   return 0;
 }
 static u32 WINAPI w_MapVirtualKeyW(u32 code, u32 type){ return w_MapVirtualKeyExW(code, type, 0); }
-static i32 WINAPI w_GetKeyboardLayoutList(i32 n, u64 *list){ int all = kb_russian ? 2 : 1; if(n <= 0 || !list) return all; list[0] = kb_hkl[kb_get_layout()]; if(n > 1 && all > 1) list[1] = kb_hkl[2]; return n < all ? n : all; }
+static i32 WINAPI w_GetKeyboardLayoutList(i32 n, u64 *list){ int all = kb_nlayouts; if(n <= 0 || !list) return all; if(n > all) n = all; for(int i = 0; i < n; i++) list[i] = kb_hkl[kb_layout_at(i)]; return n; }
 static i32 WINAPI w_ScreenToClient(u64 h, i32 *pt){ struct wnd *w = get(h); if(!w) return 0; int cx, cy; client_origin(w, &cx, &cy); pt[0] -= cx; pt[1] -= cy; return 1; }
 static i32 WINAPI w_ClientToScreen(u64 h, i32 *pt){ struct wnd *w = get(h); if(!w) return 0; int cx, cy; client_origin(w, &cx, &cy); pt[0] += cx; pt[1] += cy; return 1; }
 /* where the pointer was for the last message, and when (Windows gives the values of the last message; Willows gives now) */
 static u32 WINAPI w_GetMessagePos(void){ return ((u32)(mouse_y & 0xFFFF) << 16) | (u32)(mouse_x & 0xFFFF); }
 static i64 WINAPI w_GetMessageExtraInfo(void){ return 0; }
-static u64 WINAPI w_WindowFromPoint(u64 pt){ int part = 0, ax, ay; i32 x = (i32)(u32)pt, y = (i32)(pt >> 32); if(y >= tb_y()) return 0; return hit(x, y, &part, &ax, &ay); }   /* POINT passed by value */
+static u64 WINAPI w_WindowFromPoint(u64 pt){ int part = 0, ax, ay; i32 x = (i32)(u32)pt, y = (i32)(pt >> 32); if(over_bar(x, y)) return 0; return hit(x, y, &part, &ax, &ay); }   /* POINT passed by value */
 /* whose window it is: Firefox ignores the mouse wheel unless the window under the pointer belongs to its own process */
 static u32 WINAPI w_GetWindowThreadProcessId(u64 h, u32 *pid){ struct wnd *w = get(h); if(!w){ win32_set_last_error(1400); return 0; } if(pid) *pid = w->owner; return w->tid ? w->tid : 1; }
 static i32 WINAPI w_TrackMouseEvent(u32 *tme){                         /* TRACKMOUSEEVENT {cbSize, dwFlags, hwndTrack, dwHoverTime}: TME_LEAVE is supported */
@@ -464,7 +464,7 @@ static i32 spi(u32 act, u32 p, void *pv, int wide){
   (void)p; u32 *d = pv; int lfs = wide ? 92 : 60;
   if(!pv && act != 0x14 && (act & 1) == 0) return 0;
   switch(act){
-    case 0x30: { i32 *r = pv; r[0] = 0; r[1] = 0; r[2] = (i32)gfx_w; r[3] = tb_y(); return 1; }       /* SPI_GETWORKAREA (the dock takes the bottom) */
+    case 0x30: { i32 *r = pv; struct area a = work_area(); r[0] = a.x; r[1] = a.y; r[2] = a.x + a.w; r[3] = a.y + a.h; return 1; }       /* SPI_GETWORKAREA (without the taskbar) */
     case 0x29: { u8 *m = pv; u32 sz = *(u32 *)m; if(sz < 4u + 5 * 4 + (u32)lfs) return 0; i32 *v = (i32 *)(m + 4);                /* SPI_GETNONCLIENTMETRICS */
       v[0] = 1; v[1] = 17; v[2] = 17; v[3] = 22; v[4] = 22; u8 *q = m + 24; spi_font(q, wide, -12, 400); q += lfs;
       ((i32 *)q)[0] = 22; ((i32 *)q)[1] = 22; q += 8; spi_font(q, wide, -12, 400); q += lfs;
@@ -552,9 +552,9 @@ static i32 WINAPI w_TrackPopupMenu(u64 mh_, u32 fl, i32 x, i32 y, i32 r, u64 hwn
   int idx = -1; for(int i = 0; i < MAXW; i++) if(!W[i].used){ idx = i; break; } if(idx < 0) return 0;
   int rh = row_h(); int wd = 120; const struct font *f = ui(FS_REGULAR, 13);
   for(int i = 0; i < m->n; i++){ int tw = ui_width(f, m->it[i].text, (int)strlen(m->it[i].text)) + 52; if(tw > wd) wd = tw; }
-  int hh = m->n * rh + 4, bottom = tb_y();
+  struct area wa = work_area(); int hh = m->n * rh + 4, bottom = wa.y + wa.h;
   x -= fl & 8 ? wd : fl & 4 ? wd / 2 : 0; if(fl & 0x20) y -= hh; else if(fl & 0x10) y -= hh / 2; else if(y + hh > bottom) y = y - hh >= 0 ? y - hh : bottom - hh;      /* TPM_RIGHTALIGN, CENTERALIGN, BOTTOMALIGN, VCENTERALIGN; above the point when there is no room below */
-  if(y + hh > bottom) y = bottom - hh; if(x + wd > (int)gfx_w) x = (int)gfx_w - wd; if(x < 0) x = 0; if(y < 0) y = 0;
+  if(y + hh > bottom) y = bottom - hh; if(x + wd > wa.x + wa.w) x = wa.x + wa.w - wd; if(x < wa.x) x = wa.x; if(y < wa.y) y = wa.y;
   /* a window of its own, not a part of hwnd: a program with only an icon in the tray opens its menu from a window that is not shown */
   struct wnd *p = &W[idx]; memset(p, 0, sizeof *p); p->used = 1; p->owner = cur->pid; p->tid = thread_cur_tid(); p->kind = K_CTRL; p->ctype = CT_LIST; p->proc = B_CTRL; p->style = WS_VISIBLE | 0x80000000u; p->exstyle = 0x80; p->ownerw = hwnd;
   p->x = x; p->y = y; p->w = wd; p->h = hh; p->id = 0xC0DD; p->visible = 1; p->seq = ++g_seq; p->check = (int)(m - menus);
@@ -576,7 +576,7 @@ static u64 WINAPI w_MonitorFromPoint(i64 pt, u32 fl){ (void)pt; (void)fl; return
 static u64 WINAPI w_MonitorFromRect(const i32 *r, u32 fl){ (void)r; (void)fl; return 0x1234; }
 static i32 WINAPI w_GetMonitorInfoA(u64 m, u32 *mi){
   (void)m; u32 sz = mi[0]; if(sz < 40) return 0; i32 *rc = (i32 *)(mi + 1);
-  rc[0] = 0; rc[1] = 0; rc[2] = (i32)gfx_w; rc[3] = (i32)gfx_h; rc[4] = 0; rc[5] = 0; rc[6] = rc[2]; rc[7] = tb_y(); mi[9] = 1;        /* the screen; without the dock */
+  rc[0] = 0; rc[1] = 0; rc[2] = (i32)gfx_w; rc[3] = (i32)gfx_h; struct area a = work_area(); rc[4] = a.x; rc[5] = a.y; rc[6] = a.x + a.w; rc[7] = a.y + a.h; mi[9] = 1;        /* the screen; without the taskbar */
   if(sz >= 72) memset((u8 *)mi + 40, 0, sz - 40); return 1;
 }
 static i32 WINAPI w_EnumDisplayMonitors(u64 dc, const i32 *clip, i32 (WINAPI *cb)(u64, u64, i32 *, i64), i64 data){ (void)dc; (void)clip; i32 rc[4] = {0, 0, (i32)gfx_w, (i32)gfx_h}; return cb ? PROG(cb, cb(0x1234, 0, rc, data)) : 0; }
@@ -606,8 +606,8 @@ static i32 WINAPI w_EnumDisplayDevicesW(const u16 *dev, u32 i, u8 *dd, u32 fl){ 
 static i32 WINAPI w_GetSystemMetrics(i32 i){
   switch(i){
     case 0: return (i32)gfx_w; case 1: return (i32)gfx_h; case 2: case 3: case 20: case 21: return 17; case 4: return 32; case 5: case 6: return 1; case 7: case 8: return 3; case 11: case 12: case 13: case 14: return 32;
-    case 15: return 20; case 16: return (i32)gfx_w; case 17: return (i32)gfx_h - 60; case 19: return 1; case 28: return 136; case 29: return 39; case 30: case 31: return 32; case 32: case 33: return 4; case 34: return 136; case 35: return 39;
-    case 36: case 37: return 4; case 43: return 3; case 45: case 46: return 2; case 49: case 50: return 16; case 51: return 20; case 61: return (i32)gfx_w; case 62: return (i32)gfx_h - 60;
+    case 15: return 20; case 16: return work_area().w; case 17: return work_area().h; case 19: return 1; case 28: return 136; case 29: return 39; case 30: case 31: return 32; case 32: case 33: return 4; case 34: return 136; case 35: return 39;
+    case 36: case 37: return 4; case 43: return 3; case 45: case 46: return 2; case 49: case 50: return 16; case 51: return 20; case 61: return work_area().w; case 62: return work_area().h;
     case 76: case 77: return 0; case 78: return (i32)gfx_w; case 79: return (i32)gfx_h; case 80: return 1; case 81: return 1; default: return 0; }
 }
 

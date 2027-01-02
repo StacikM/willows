@@ -273,8 +273,9 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
   their language from it when they start). `tr("English text")` looks the translation up in `src/lang_ru.inc`; Willows' programs reach it
   as `T("...")` (`WillowsText` in kernel32). Tables whose texts reach `tr` later stand between `/* lang: NAME */` and `/* lang: end */`, so that
   `tools/dev/langcheck.py` finds them. The Terminal's texts, the installer, `wificon` and the browser's own messages are English only.
-- Keyboard (`src/keyboard.c`): `layout` is `us` or `azerty`; with `russian=1`, Alt+Shift (or a click on the letters beside the clock) switches to
-  Russian (the standard ЙЦУКЕН layout). Ctrl shortcuts stay where they are on the Latin layout.
+- Keyboard (`src/keyboard.c`): `layouts=us,fr,ru` is the list of layouts chosen in Settings, the first one in use after a start (the older keys `layout`
+  and `russian` are still read). With more than one, Alt+Shift or a click on the letters beside the clock goes to the next; with one there are no
+  letters and Alt+Shift does nothing. Ctrl shortcuts stay where they are on the Latin layout while Russian (ЙЦУКЕН) is in use.
 - Text goes through one font API (`ui_text`, `ui_width`; `src/font.c`); `src/fontdata.c` holds Open Sans and Hack with three
   coverage values per pixel, one for each of its red, green and blue parts (`text_sharp`; Settings > Display > Soft averages them).
   `src/dwrite.c` serves DirectWrite to programs that use it. Regenerate the glyph bitmaps (needs FreeType) with
@@ -290,7 +291,10 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
   choice is kept in sector 2045 of the disk, where GRUB's configuration reads it. A new size is on trial until "Keep" is pressed; without an
   answer the next start is the old one. The GRUB menu (Esc during the first 2 seconds) has one entry per size too (`tools/patchres.py` patches
   the Multiboot header).
-- The taskbar is a floating dock: Start button, the pinned programs, one button per window, programs' tray icons, network and clock.
+- The taskbar (the dock): Start button, the pinned programs, one button per window, programs' tray icons, network and clock. `src/bar.inc` knows where
+  it is and how it looks: Settings > Taskbar writes `taskbar_pos` (bottom, top, left, right), `_size`, `_full` (edge to edge instead of floating), `_align`,
+  `_round`, `_color`, `_glass` (how see-through, in %) and `_blur`. Everything that needs the free part of the screen asks `work_area`, never
+  the screen's height: maximized windows, `SPI_GETWORKAREA`, `GetMonitorInfo`, `SHAppBarMessage`. Menus and panels open beside the bar (`pop_area`).
   The Start menu lists the built-in programs, the installed ones, "Get LibreWolf" while it is not installed, and Restart / Shut down.
 - Starting a program file (`starts` in `src/launch.inc`): a click only puts it on a list, and its icon bounces in the dock until a window of it, or of
   a program it started (`proc.launch`), is there. The main loop reads the file in small pieces (`fs_load_some`) and starts it, so that a program of

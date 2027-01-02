@@ -3,16 +3,17 @@
    times a second, and every save writes to the disk. */
 #include "kernel.h"
 #include "font.h"
-#define NSET 48
+#define NSET 64
 static struct { char k[24], v[40]; } set[NSET]; static int nset, unsaved; static u32 changed_t;
-void kb_set_layout(int l); int kb_get_layout(void); void wm_set_theme(int t); int wm_get_theme(void); void fs_flush(void); void wm_dirty(void);
+void wm_set_theme(int t); int wm_get_theme(void); void fs_flush(void); void wm_dirty(void);
 int fs_append(struct ramfile *f, const void *d, u64 n);
 static int ieq(const char *a, const char *b){ return stricmp(a,b)==0; }
 const char *settings_get(const char *k){ for(int i=0;i<nset;i++) if(ieq(set[i].k,k)) return set[i].v; return 0; }
 static int num(const char *v){ int neg= *v=='-', t=0; if(neg) v++; for(;*v>='0'&&*v<='9'&&t<100000000;v++) t=t*10+(*v-'0'); return neg? -t : t; }
 static void apply(const char *k, const char *v){
   int n=num(v);
-  if(ieq(k,"layout")) kb_set_layout(ieq(v,"azerty")||ieq(v,"fr") ? 1 : 0);
+  if(ieq(k,"layouts")) kb_set_layouts(v);
+  else if(ieq(k,"layout")) kb_set_latin(ieq(v,"azerty")||ieq(v,"fr") ? 1 : 0);
   else if(ieq(k,"language")) lang_set(v);
   else if(ieq(k,"russian")) kb_set_russian(n);
   else if(ieq(k,"theme")) wm_set_theme(n);
@@ -67,6 +68,7 @@ static int WINAPI k_WillowsQuery(const char *k, char *out, unsigned n){
   if(ieq(k,"brightness")) return backlight_get()<0? 0 : ksnprintf(out,n,"%d",backlight_get());
   if(ieq(k,"volume")) return ksnprintf(out,n,"%d",audio_muted? 0 : audio_master);
   if(ieq(k,"theme")) return ksnprintf(out,n,"%d",wm_get_theme());
+  if(ieq(k,"layouts")){ static const char *const id[3]={"us","fr","ru"}; int w=0; for(int i=0;i<kb_nlayouts && (unsigned)w+4<n;i++) w+=ksnprintf(out+w,n-(unsigned)w,i? ",%s" : "%s",id[kb_layout_at(i)]); return w; }
   if(ieq(k,"cores")) return ksnprintf(out,n,"%d %d",ncpu_found,ncpu);
   if(ieq(k,"cores_next")){ struct ramfile *f=fs_find("/System/cores.cfg"); if(!f || f->isdir || !fs_load(f) || !f->size) return ksnprintf(out,n,"1");
     return (f->data[0]|32)=='a'? ksnprintf(out,n,"all") : ksnprintf(out,n,"%d",num((const char*)f->data)); }

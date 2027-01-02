@@ -16,14 +16,28 @@ static char try_[310]; static int try_len; static const char *note;            /
 static HANDLE f_title;
 
 /* ---- the settings: key in settings.cfg, value when it is not there, range ---- */
-enum { O_ACCENT, O_GLASS, O_SHADOWS, O_ANIM, O_CLOCK, O_ADJUST, O_MSPEED, O_SWAP, O_MREV, O_PSIZE, O_TSPEED, O_TREV, O_TAP, O_KDELAY, O_KRATE, O_POWER, O_THEME, O_NOTES, O_RUSSIAN,
-       O_VOLUME, O_BRIGHT, O_SHARP, O_LAYOUT, O_CORES, O_SCREEN, O_LANG, NOPT };
+enum { O_ACCENT, O_GLASS, O_SHADOWS, O_ANIM, O_CLOCK, O_ADJUST, O_MSPEED, O_SWAP, O_MREV, O_PSIZE, O_TSPEED, O_TREV, O_TAP, O_KDELAY, O_KRATE, O_POWER, O_THEME, O_NOTES,
+       O_BPOS, O_BCOLOR, O_BGLASS, O_BFROST, O_BFULL, O_BSIZE, O_BALIGN, O_BROUND,
+       O_VOLUME, O_BRIGHT, O_SHARP, O_CORES, O_SCREEN, O_LANG, O_FIRST, NOPT };
 static struct { const char *key; int val, min, max, step; } opt[NOPT] = {
   {"accent", 0, 0, 7, 1}, {"glass", 1, 0, 1, 1}, {"shadows", 1, 0, 1, 1}, {"animations", 1, 0, 1, 1}, {"clock", 24, 12, 24, 12}, {"clock_adjust", 0, -1440, 1440, 30},
   {"mouse_speed", 100, 30, 300, 10}, {"mouse_swap", 0, 0, 1, 1}, {"mouse_reverse", 0, 0, 1, 1}, {"pointer_size", 1, 1, 3, 1},
   {"touchpad_speed", 100, 30, 300, 10}, {"touchpad_reverse", 0, 0, 1, 1}, {"touchpad_tap", 1, 0, 1, 1}, {"key_delay", 500, 200, 1000, 50}, {"key_rate", 30, 2, 30, 1},
-  {"power_button", 0, 0, 2, 1}, {"theme", 0, 0, 100, 1}, {"program_notes", 1, 0, 1, 1}, {"russian", 0, 0, 1, 1},
-  {"volume", 100, 0, 100, 1}, {"brightness", 100, 1, 100, 1}, {"text", 1, 0, 1, 1}, {"layout", 0, 0, 1, 1}, {"cores", 0, 0, 1, 1}, {"screen", 0, 0, 3, 1}, {"language", 0, 0, 1, 1} };
+  {"power_button", 0, 0, 2, 1}, {"theme", 0, 0, 100, 1}, {"program_notes", 1, 0, 1, 1},
+  {"taskbar_pos", 0, 0, 3, 1}, {"taskbar_color", 0, 0, 9, 1}, {"taskbar_glass", 45, 0, 100, 5}, {"taskbar_blur", 1, 0, 1, 1}, {"taskbar_full", 0, 0, 1, 1}, {"taskbar_size", 1, 0, 2, 1}, {"taskbar_align", 0, 0, 1, 1}, {"taskbar_round", 18, 0, 28, 2},
+  {"volume", 100, 0, 100, 1}, {"brightness", 100, 1, 100, 1}, {"text", 1, 0, 1, 1}, {"cores", 0, 0, 1, 1}, {"screen", 0, 0, 3, 1}, {"language", 0, 0, 1, 1}, {"layouts", 0, 0, 2, 1} };
+/* the keyboard layouts in use, 0 US, 1 French, 2 Russian; the first is the one the PC starts with (opt[O_FIRST]) */
+static const char *const lay_id[3] = {"us", "fr", "ru"}; static int lay[3], nlay = 1, ru_added;
+static void lay_save(void){
+  char b[16] = ""; for(int i = 0; i < nlay; i++){ if(i) strcat(b, ","); strcat(b, lay_id[lay[i]]); }
+  opt[O_FIRST].val = lay[0]; try_len = 0; try_[0] = 0; API(kernel32, WillowsSetSetting)("layouts", b);
+}
+static int lay_has(int k){ for(int i = 0; i < nlay; i++) if(lay[i] == k) return 1; return 0; }
+static void lay_set(int k, int on, int first){                                  /* the last one cannot be taken away */
+  int n = 0, l[4]; if(!on && nlay < 2) return; if(on && first) l[n++] = k;
+  for(int i = 0; i < nlay; i++) if(lay[i] != k) l[n++] = lay[i]; if(on && !first) l[n++] = k;
+  nlay = n; for(int i = 0; i < n; i++) lay[i] = l[i]; lay_save();
+}
 static char q_[120];
 static const char *query(const char *k){ return API(kernel32, WillowsQuery)(k, q_, sizeof q_) ? q_ : 0; }       /* 0: this PC has no such thing */
 static int has_bright, has_pad, has_sound, cores_found, cores_used, screen_now = -1;     /* screen_now: -1 when the size cannot be chosen */
@@ -37,7 +51,7 @@ static void load_all(void){
   for(int i = 0; i < O_VOLUME; i++) if(API(kernel32, WillowsGetSetting)(opt[i].key, v, sizeof v)) opt[i].val = atoi(v);
   if(opt[O_CLOCK].val != 12) opt[O_CLOCK].val = 24;
   if(API(kernel32, WillowsGetSetting)("text", v, sizeof v)) opt[O_SHARP].val = v[0] != 's' || v[1] != 'o';
-  if(API(kernel32, WillowsGetSetting)("layout", v, sizeof v)) opt[O_LAYOUT].val = (v[0] | 32) == 'a' || (v[0] | 32) == 'f';
+  { const char *l = query("layouts"); if(l && l[0]){ nlay = 0; for(; *l && nlay < 3; l += l[2] ? 3 : 2) lay[nlay++] = l[0] == 'f' ? 1 : l[0] == 'r' ? 2 : 0; opt[O_FIRST].val = lay[0]; } }
   if(API(kernel32, WillowsGetSetting)("language", v, sizeof v)) opt[O_LANG].val = (v[0] | 32) == 'r';
   const char *s = query("cores"); cores_found = cores_used = 1; if(s){ cores_found = atoi(s); s = strchr(s, ' '); if(s) cores_used = atoi(s + 1); }
   s = query("screen"); if(s){ screen_now = atoi(s); s = strchr(s, ' '); opt[O_SCREEN].val = s ? atoi(s + 1) : screen_now; }
@@ -46,15 +60,17 @@ static void load_all(void){
 }
 static void set_opt(int o, int v){
   if(v < opt[o].min) v = opt[o].min; if(v > opt[o].max) v = opt[o].max; if(v == opt[o].val && o != O_THEME) return;
+  if(o == O_FIRST){ lay_set(v, 1, 1); return; }
   char b[16]; opt[o].val = v; snprintf(b, sizeof b, "%d", v);
-  const char *s = o == O_SHARP ? (v ? "sharp" : "soft") : o == O_LAYOUT ? (v ? "azerty" : "us") : o == O_CORES ? (v ? "all" : "1") : o == O_LANG ? (v ? "ru" : "en") : b;
+  const char *s = o == O_SHARP ? (v ? "sharp" : "soft") : o == O_CORES ? (v ? "all" : "1") : o == O_LANG ? (v ? "ru" : "en") : b;
   API(kernel32, WillowsSetSetting)(opt[o].key, s);
-  if(o == O_LANG){ API(user32, SetWindowTextA)(hwnd, T("Settings")); if(v) set_opt(O_RUSSIAN, 1); }        /* (whoever reads Russian will want to type it) */
-  if(o == O_ACCENT) accent = accents[v]; if(o == O_LAYOUT){ try_len = 0; try_[0] = 0; }
+  if(o == O_LANG){ API(user32, SetWindowTextA)(hwnd, T("Settings"));
+    if(v && !lay_has(2)){ lay_set(2, 1, 0); ru_added = 1; } else if(!v && ru_added){ lay_set(2, 0, 0); ru_added = 0; } }        /* whoever reads Russian will want to type it; whoever only had a look will not */
+  if(o == O_ACCENT) accent = accents[v];
 }
 
 /* ---- things that can be clicked ---- */
-enum { H_NONE, H_PAGE, H_TOGGLE, H_VALUE, H_SLIDER, H_PICTURE, H_BEEP, H_RESTART, H_WIFI };
+enum { H_NONE, H_PAGE, H_TOGGLE, H_VALUE, H_SLIDER, H_PICTURE, H_BEEP, H_RESTART, H_LAYOUT };
 static struct hit { int x, y, w, h, id, o, v; } hits[80]; static int nhits; static int mx, my;
 static struct hit drag;                                    /* the slider being dragged */
 static int hit(int x, int y, int w, int h, int id, int o, int v){                 /* returns 1 when the mouse is on it */
@@ -75,10 +91,17 @@ static int row(const char *title, const char *hint, int right){                 
   if(hint){ txtc(cx + 18, mid - 9, w, f_reg, title, C_TEXT); txtc(cx + 18, mid + 10, w, f_small, hint, C_MUTED); } else txtc(cx + 18, mid, w, f_reg, title, C_TEXT);
   y += ROWH; return mid;
 }
-static void toggle(const char *title, const char *hint, int o){
-  int m = row(title, hint, 90), on = opt[o].val, x = cx + cwid - 62, hot = hit(cx, m - 28, cwid, 56, H_TOGGLE, o, 0);
+static void switch_row(const char *title, const char *hint, int on, int id, int o, int v){
+  int m = row(title, hint, 90), x = cx + cwid - 62, hot = hit(cx, m - 28, cwid, 56, id, o, v);
   if(on) rr(x, m - 11, 44, 22, 11, hot ? mix(accent, 0, 25) : accent); else rbox(x, m - 11, 44, 22, 11, hot ? C_HOT : C_BG, 0x8A92A3, 1.4f);
   disc(on ? x + 33 : x + 11, m, on ? 7.5f : 6, on ? 0xFFFFFF : 0x6B7385, 255);
+}
+static void toggle(const char *title, const char *hint, int o){ switch_row(title, hint, opt[o].val, H_TOGGLE, o, 0); }
+static void swatches(const char *title, const char *hint, int o, const u32 *col, int n){
+  int m = row(title, hint, n * 32 + 34), x = cx + cwid - 14 - n * 32;
+  for(int i = 0; i < n; i++){ int c = x + i * 32 + 16, hot = hit(c - 16, m - 16, 32, 32, H_VALUE, o, i), light = (col[i] >> 8 & 255) > 200; float r = hot ? 11.5f : 10.5f;
+    if(light){ disc(c, m, r, 0xB4BBC8, 255); r -= 1.2f; } disc(c, m, r, col[i], 255);
+    if(opt[o].val == i){ u32 k = light ? 0x1F2937 : 0xFFFFFF; seg(c - 4.5f, m + 0.5f, c - 1.2f, m + 3.8f, 2, k); seg(c - 1.2f, m + 3.8f, c + 5, m - 3.6f, 2, k); } }
 }
 static void slider(const char *title, const char *hint, int o, const char *unit){
   int m = row(title, hint, 310), w = 200, x = cx + cwid - 18 - w; char b[24]; snprintf(b, sizeof b, "%d%s", opt[o].val, T(unit));
@@ -194,14 +217,25 @@ static void p_look(void){
   rows = (NTHEME + cols) / cols; y += rows * (TH + 36);
   { int m = row("Your own picture", note ? note : "A PNG, JPEG or GIF from your files", 130); button(cx + cwid - 14, m, "Choose...", H_PICTURE, 0); }
   head("Colours and effects");
-  { int m = row("Accent colour", "Buttons, switches and what is selected", 290), x = cx + cwid - 14 - NACCENT * 32;
-    for(int i = 0; i < NACCENT; i++){ int c = x + i * 32 + 16, hot = hit(c - 16, m - 16, 32, 32, H_VALUE, O_ACCENT, i); disc(c, m, hot ? 11.5f : 10.5f, accents[i], 255);
-      if(opt[O_ACCENT].val == i){ seg(c - 4.5f, m + 0.5f, c - 1.2f, m + 3.8f, 2, 0xFFFFFF); seg(c - 1.2f, m + 3.8f, c + 5, m - 3.6f, 2, 0xFFFFFF); } } }
-  toggle("See-through panels", "The dock and menus let the wallpaper shine through", O_GLASS);
+  swatches("Accent colour", "Buttons, switches and what is selected", O_ACCENT, accents, NACCENT);
+  toggle("See-through panels", "Menus and panels let the wallpaper shine through", O_GLASS);
   toggle("Shadows", "Soft shadows around windows; off is a little faster", O_SHADOWS);
   toggle("Animations", "Windows and menus fade in", O_ANIM);
   head("Console window");
   toggle("Program messages", "Say when a program starts or closes", O_NOTES);
+}
+static void p_bar(void){                                   /* (src/bar.inc) */
+  static const u32 col[] = {0x0C101C, 0xF3F5FB, 0x000000, 0x1E40AF, 0x6D28D9, 0xBE185D, 0xB91C1C, 0x9A3412, 0x166534, 0x0F766E};      /* (bar_colors there) */
+  head("Place and shape");
+  choice("Where it is", 0, O_BPOS, 4, N("Bottom", "Top", "Left side", "Right side"), V(0, 1, 2, 3));
+  choice("Shape", 0, O_BFULL, 2, N("Floating", "Edge to edge"), V(0, 1));
+  choice("Programs", 0, O_BALIGN, 2, N("In the middle", "Next to Start"), V(0, 1));
+  choice("Thickness", 0, O_BSIZE, 3, N("Small", "Medium", "Large"), V(0, 1, 2));
+  if(!opt[O_BFULL].val) slider("Round corners", 0, O_BROUND, "");
+  head("Colour and glass");
+  swatches("Colour", 0, O_BCOLOR, col, 10);
+  slider("See-through", "0 %: a solid colour", O_BGLASS, " %");
+  toggle("Frosted glass", "Blurs the wallpaper behind it; off is clear glass", O_BFROST);
 }
 static void p_display(void){
   char b[80]; int r = API(kernel32, WillowsGetResolution)();
@@ -219,7 +253,7 @@ static void p_display(void){
 }
 static void p_sound(void){
   head("Volume"); if(!has_sound) para("No sound card was found: programs run, but nothing is heard.");
-  slider("Volume", "Also in the panel at the bottom right", O_VOLUME, " %");
+  slider("Volume", "Also in the panel beside the clock", O_VOLUME, " %");
   { int m = row("Test", "Plays a short beep", 130); button(cx + cwid - 14, m, "Play", H_BEEP, 0); }
 }
 static void p_mouse(void){
@@ -237,9 +271,12 @@ static void p_mouse(void){
 static void p_keys(void){
   head("Language");
   choice("Language of Willows", "Programs that know it use it too, the next time they start", O_LANG, 2, N("English", "Русский"), V(0, 1));
-  head("Layout");
-  choice("Keyboard layout", opt[O_LAYOUT].val ? "AltGr and accented letters work" : 0, O_LAYOUT, 2, N("English (US)", "French (AZERTY)"), V(0, 1));
-  toggle("Russian letters too", "Alt + Shift switches, or a click on the letters beside the clock", O_RUSSIAN);
+  static const char *const ln[3] = /* lang: layouts */ {"English (US)", "French (AZERTY)", "Russian"};      /* lang: end */
+  head("Keyboard layouts");
+  for(int k = 0; k < 3; k++) switch_row(ln[k], k == 1 ? "AltGr and accented letters work" : 0, lay_has(k), H_LAYOUT, 0, k);
+  if(nlay > 1){ const char *nm[3]; int v[3], n = 0; for(int k = 0; k < 3; k++) if(lay_has(k)){ nm[n] = ln[k]; v[n++] = k; }
+    choice("When the PC starts", 0, O_FIRST, n, nm, v); para("Alt + Shift, or a click on the letters beside the clock, changes between them."); }
+  else para("With a second one turned on, a button beside the clock changes between them.");
   head("Holding a key down");
   slider("Wait before it repeats", 0, O_KDELAY, " ms");
   slider("Repeats", 0, O_KRATE, " a second");
@@ -287,21 +324,23 @@ static void p_about(void){
   u64 t = API(kernel32, GetTickCount64)() / 60000; if(t < 60) snprintf(b, sizeof b, T("%llu min"), t); else snprintf(b, sizeof b, T("%llu h %llu min"), t / 60, t % 60); info("On for", b);
   info("Programs", T("Windows programs (they see Windows 10)"));
 }
-#define NPAGE 8
+#define NPAGE 9
+#define P_KEYS 5
 static const struct { const char *name; u32 col; void (*draw)(void); } pages[NPAGE] = {      /* lang: pages */
-  {"Appearance", 0x8B5CF6, p_look}, {"Display", 0x3B82F6, p_display}, {"Sound", 0xEC4899, p_sound}, {"Mouse & touchpad", 0x0D9488, p_mouse},
+  {"Appearance", 0x8B5CF6, p_look}, {"Taskbar", 0x0EA5E9, p_bar}, {"Display", 0x3B82F6, p_display}, {"Sound", 0xEC4899, p_sound}, {"Mouse & touchpad", 0x0D9488, p_mouse},
   {"Keyboard, language", 0x64748B, p_keys}, {"Date & time", 0xF97316, p_clock}, {"Power & speed", 0x16A34A, p_power}, {"About", 0x475569, p_about} };      /* lang: end */
 static void page_icon(int i, float x, float y0){           /* a 24 x 24 tile */
   u32 w = 0xFFFFFF, c = pages[i].col; rrg(x, y0, 24, 24, 6.5f, mix(c, 0xFFFFFF, 30), c, 255); float a = x + 12, b = y0 + 12;
   switch(i){
     case 0: disc(a, b, 7, w, 255); disc(a - 3, b - 2.5f, 1.5f, 0xEF4444, 255); disc(a + 2.2f, b - 3.4f, 1.5f, 0xF59E0B, 255); disc(a - 2.6f, b + 2.6f, 1.5f, 0x3B82F6, 255); disc(a + 3.4f, b + 2.6f, 2.4f, c, 255); break;
-    case 1: rbox(a - 7.5f, b - 6, 15, 10.5f, 2, c, w, 1.6f); seg(a - 3, b + 7, a + 3, b + 7, 1.6f, w); break;
-    case 2: rr(a - 7, b - 2.5f, 4, 5, 1, w); for(int k = 0; k < 9; k++) seg(a - 4 + k * 0.45f, b - 2 - k * 0.4f, a - 4 + k * 0.45f, b + 2 + k * 0.4f, 1, w); seg(a + 3, b - 2.2f, a + 3.8f, b, 1.5f, w); seg(a + 3.8f, b, a + 3, b + 2.2f, 1.5f, w); seg(a + 5.5f, b - 4.5f, a + 7, b, 1.5f, w); seg(a + 7, b, a + 5.5f, b + 4.5f, 1.5f, w); break;
-    case 3: rbox(a - 5, b - 7.5f, 10, 15, 5, c, w, 1.6f); seg(a, b - 4, a, b - 1.5f, 1.6f, w); break;
-    case 4: rbox(a - 8, b - 5.5f, 16, 11, 2.5f, c, w, 1.5f); for(int k = 0; k < 4; k++) disc(a - 4.5f + k * 3, b - 1.6f, 0.9f, w, 255); seg(a - 3, b + 2.2f, a + 3, b + 2.2f, 1.5f, w); break;
-    case 5: ring(a, b, 6.7f, 1.6f, w); seg(a, b - 3.6f, a, b, 1.6f, w); seg(a, b, a + 2.8f, b + 1.4f, 1.6f, w); break;
-    case 6: ring(a, b + 0.6f, 6, 1.6f, w); rect((int)a - 2, (int)b - 7, 4, 4, mix(c, 0xFFFFFF, 20)); seg(a, b - 7, a, b - 0.5f, 1.6f, w); break;
-    case 7: ring(a, b, 7, 1.6f, w); disc(a, b - 3.2f, 1.1f, w, 255); seg(a, b, a, b + 3.4f, 1.8f, w); break;
+    case 1: rbox(a - 7.5f, b - 6.5f, 15, 13, 2.5f, c, w, 1.6f); rr(a - 4.5f, b + 1, 9, 3, 1.4f, w); break;
+    case 2: rbox(a - 7.5f, b - 6, 15, 10.5f, 2, c, w, 1.6f); seg(a - 3, b + 7, a + 3, b + 7, 1.6f, w); break;
+    case 3: rr(a - 7, b - 2.5f, 4, 5, 1, w); for(int k = 0; k < 9; k++) seg(a - 4 + k * 0.45f, b - 2 - k * 0.4f, a - 4 + k * 0.45f, b + 2 + k * 0.4f, 1, w); seg(a + 3, b - 2.2f, a + 3.8f, b, 1.5f, w); seg(a + 3.8f, b, a + 3, b + 2.2f, 1.5f, w); seg(a + 5.5f, b - 4.5f, a + 7, b, 1.5f, w); seg(a + 7, b, a + 5.5f, b + 4.5f, 1.5f, w); break;
+    case 4: rbox(a - 5, b - 7.5f, 10, 15, 5, c, w, 1.6f); seg(a, b - 4, a, b - 1.5f, 1.6f, w); break;
+    case P_KEYS: rbox(a - 8, b - 5.5f, 16, 11, 2.5f, c, w, 1.5f); for(int k = 0; k < 4; k++) disc(a - 4.5f + k * 3, b - 1.6f, 0.9f, w, 255); seg(a - 3, b + 2.2f, a + 3, b + 2.2f, 1.5f, w); break;
+    case 6: ring(a, b, 6.7f, 1.6f, w); seg(a, b - 3.6f, a, b, 1.6f, w); seg(a, b, a + 2.8f, b + 1.4f, 1.6f, w); break;
+    case 7: ring(a, b + 0.6f, 6, 1.6f, w); rect((int)a - 2, (int)b - 7, 4, 4, mix(c, 0xFFFFFF, 20)); seg(a, b - 7, a, b - 0.5f, 1.6f, w); break;
+    case 8: ring(a, b, 7, 1.6f, w); disc(a, b - 3.2f, 1.1f, w, 255); seg(a, b, a, b + 3.4f, 1.8f, w); break;
   }
 }
 static void render(void){
@@ -326,6 +365,7 @@ static void click(void){
       case H_PAGE: go(h.v); break;
       case H_TOGGLE: set_opt(h.o, !opt[h.o].val); break;
       case H_VALUE: set_opt(h.o, h.v); break;
+      case H_LAYOUT: lay_set(h.v, !lay_has(h.v), 0); ru_added = 0; break;
       case H_SLIDER: drag = h; API(user32, SetCapture)(hwnd); slide(); break;
       case H_PICTURE: choose_picture(); break;
       case H_BEEP: API(user32, MessageBeep)(0); break;
@@ -346,12 +386,12 @@ static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
       if(memcmp(&now, &was, sizeof now)){ was = now; invalidate(); } return 0; }
     case WM_LBUTTONDOWN: mx = (short)(lp & 0xFFFF); my = (short)((lp >> 16) & 0xFFFF); click(); return 0;
     case WM_LBUTTONUP: if(drag.id){ if(drag.o == O_VOLUME) API(user32, MessageBeep)(0); drag.id = 0; API(user32, ReleaseCapture)(); invalidate(); } return 0;
-    case 0x113: if(!drag.id && page != 0 && page != 3 && page != 4){ refresh(); invalidate(); } return 0;                /* WM_TIMER: the clock, the volume keys, the battery */
+    case 0x113: if(!drag.id && page > 1 && page != 4 && page != P_KEYS){ refresh(); invalidate(); } return 0;                /* WM_TIMER: the clock, the volume keys, the battery */
     case WM_KEYDOWN: {
       if(wp == 0x26) go(page - 1); else if(wp == 0x28) go(page + 1); else if(wp == 0x21 || wp == 0x22){ scroll += wp == 0x22 ? ch - 80 : 80 - ch; clamp_scroll(); invalidate(); }
       return 0; }
     case WM_CHAR: {
-      int c = (int)wp; if(page != 4) return 0;
+      int c = (int)wp; if(page != P_KEYS) return 0;
       if(c == 8) try_len = u8_back(try_, try_len); else if(u8_types(c) && try_len < 300) try_len += u8_put(try_ + try_len, c);
       try_[try_len] = 0; invalidate(); return 0;
     }

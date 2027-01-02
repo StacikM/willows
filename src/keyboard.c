@@ -10,19 +10,26 @@ static const unsigned char fr_lo[NSC]={ [0x02]='&',[0x03]=0xE9,[0x04]='"',[0x05]
 static const unsigned char fr_hi[NSC]={ [0x02]='1',[0x03]='2',[0x04]='3',[0x05]='4',[0x06]='5',[0x07]='6',[0x08]='7',[0x09]='8',[0x0A]='9',[0x0B]='0',[0x0C]=0xB0,[0x0D]='+',
   [0x1A]=0xA8,[0x1B]=0xA3,[0x28]='%',[0x2B]=0xB5,[0x32]='?',[0x33]='.',[0x34]='/',[0x35]=0xA7,[0x56]='>' };
 static const u16 fr_ag[NSC]={ [0x03]='~',[0x04]='#',[0x05]='{',[0x06]='[',[0x07]='|',[0x08]='`',[0x09]='\\',[0x0A]='^',[0x0B]='@',[0x0C]=']',[0x0D]='}',[0x12]=0x20AC,[0x1B]=0xA4 };
-/* Russian (ЙЦУКЕН) is a second layout beside one of those two (Settings > Keyboard): Alt+Shift or a click on EN / РУ in the tray changes
-   between them. Keys keep the virtual-key codes of the US layout, as on Windows, so that Ctrl+C is where it always was. */
+/* Russian (ЙЦУКЕН). Keys keep the virtual-key codes of the US layout, as on Windows, so that Ctrl+C is where it always was. */
 static const u16 ru_10[]=u"йцукенгшщзхъ", ru_1e[]=u"фывапролджэё", ru_2c[]=u"ячсмитьбю";      /* (from scancodes 0x10, 0x1E and 0x2C on) */
 static u16 ru_char(int sc, int sh){
   if(sc>=0x02 && sc<=0x0B) return sh? u"!\"№;%:?*()"[sc-2] : 0;            /* (0: as on the US layout) */
   return sc>=0x10 && sc<=0x1B? ru_10[sc-0x10] : sc>=0x1E && sc<=0x29? ru_1e[sc-0x1E] : sc>=0x2C && sc<=0x34? ru_2c[sc-0x2C] : sc==0x35? (sh? ',' : '.') : sc==0x2B || sc==0x56? (sh? '/' : '\\') : 0; }
-volatile int kb_layout;                                  /* 0 = US, 1 = French AZERTY */
-volatile int kb_russian, kb_ru_on;                       /* there is a Russian layout too; it is the one in use */
-void kb_set_layout(int l){ kb_layout = l == 1 ? 1 : 0; }
-int kb_get_layout(void){ return kb_layout; }
-void kb_set_russian(int on){ kb_russian=on!=0; if(!on) kb_ru_on=0; }
-void kb_switch(void){ if(kb_russian){ kb_ru_on^=1; wm_dirty(); } }
-int kb_current(void){ return kb_ru_on? 2 : kb_layout; }                   /* 0 US, 1 AZERTY, 2 Russian */
+/* The layouts chosen in Settings > Keyboard: 0 US, 1 French AZERTY, 2 Russian; the first is the one the PC starts with. With more than one,
+   Alt+Shift or a click on EN / FR / РУ in the tray goes to the next; with one there is nothing in the tray and nothing to press by mistake. */
+int kb_nlayouts=1; static volatile u8 kb_list[3]; static volatile int kb_at;
+static volatile int kb_layout;                           /* the first with Latin letters, for passwords */
+static void kb_use(const u8 *l, int n){
+  int now=kb_list[kb_at], at=0, lat=0; for(int i=n-1;i>=0;i--){ if(l[i]==now) at=i; if(l[i]<2) lat=l[i]; }
+  kb_at=0; for(int i=0;i<n;i++) kb_list[i]=l[i]; kb_nlayouts=n; kb_at=at; kb_layout=lat; }
+void kb_set_layouts(const char *v){                      /* "us,ru" */
+  u8 l[3]; int n=0; while(*v){ int c=*v|32, k= c=='u'? 0 : c=='f' || c=='a'? 1 : c=='r'? 2 : -1; for(int i=0;i<n;i++) if(l[i]==k) k=-1; if(k>=0 && n<3) l[n++]=(u8)k; while(*v && *v!=',') v++; if(*v) v++; }
+  if(n) kb_use(l,n); }
+void kb_set_latin(int k){ u8 l[3]; int n=0; l[n++]=(u8)k; for(int i=0;i<kb_nlayouts;i++) if(kb_list[i]==2) l[n++]=2; kb_use(l,n); }      /* "layout" and "russian": how it was saved until 2027-01-02 */
+void kb_set_russian(int on){ u8 l[3]; int n=0; for(int i=0;i<kb_nlayouts;i++) if(kb_list[i]!=2) l[n++]=kb_list[i]; if(on || !n) l[n++]= on? 2 : 0; kb_use(l,n); }
+int kb_layout_at(int i){ return kb_list[i]; }
+void kb_switch(void){ if(kb_nlayouts>1){ kb_at=(kb_at+1)%kb_nlayouts; wm_dirty(); } }
+int kb_current(void){ return kb_list[kb_at]; }
 /* the character a key gives, 0 if none; lay as from kb_current */
 static int key_char(int lay, int sc, int sh, int ag, int cl){
   if(sc<=0 || sc>=NSC) return 0;
