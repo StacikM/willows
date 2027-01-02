@@ -50,13 +50,18 @@ with open(dev, "rb") as f:
         if kinds.get(n.lower(), (FILE,))[0] != FILE: die(f"{n} is a folder there, not a file.")
     new = [(None, d) for d in folders if d.lower() not in kinds]
     new += [(p, kinds.get(n.lower(), (0, n))[1]) for p, n in todo if n.lower() not in have or not same(p, have[n.lower()])]
-if not new: print("It is all there already."); sys.exit(0)
+def amount(n): return f"{n / 1048576:.0f} MB" if n >= 10 << 20 else f"{max(n, 1) / 1024:.0f} KB" if n >= 1024 else f"{n} bytes"
+if not new: print(f"Nothing to do: all {len(todo)} file(s) are there already, with the same contents."); sys.exit(0)
+fresh = [(p, n) for p, n in new if p]; kept = len(todo) - len(fresh)
+if kept: print(f"{kept} of {len(todo)} files are there already, with the same contents: skipped.")
+for p, n in fresh[:10]: print(f"  {'changed' if n.lower() in have else 'new'}: {n.split('/')[-1]} ({amount(os.path.getsize(p))})")
+if len(fresh) > 10: print(f"  ... and {len(fresh) - 10} more")
 need = sum(1 + ((os.path.getsize(p) + 511) // 512 if p else 0) for p, _ in new); room = min(size // 512 - DATA_LBA, 0xFFFFFF00 - DATA_LBA) - total
 if need > room: die(f"it needs {need / 2048:.0f} MB, and {max(room, 0) / 2048:.0f} MB are free at the end of it.")
 big = max((os.path.getsize(p) for p, _ in new if p), default=0)
 if big > (size // 512 - DATA_LBA) * 256: die("a file bigger than half of the stick cannot be saved.")
 
-print(f"Writing {need / 2048:.0f} MB ...")
+print(f"Writing {amount(sum(os.path.getsize(p) for p, _ in fresh))} ...")
 with open(dev, "r+b", buffering=0) as f:
     def put(b):
         v = memoryview(b)
@@ -71,7 +76,7 @@ with open(dev, "r+b", buffering=0) as f:
                     b = g.read(min(STEP, left))
                     if not b: die(f"{path} changed while it was read.")
                     left -= len(b); put(b + bytes(-len(b) % 512)); os.fsync(f.fileno()); done += len(b)
-                    print(f"\r  {done / 1048576:.0f} MB", end="", flush=True)
+                    print(f"\r  {amount(done)}    ", end="", flush=True)
         written.append((path, at, bytes(h), n))
     os.fsync(f.fileno()); print("\nChecking what was written ...")
     os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)                  # from the stick, not from memory
@@ -89,4 +94,4 @@ with open(dev, "r+b", buffering=0) as f:
     struct.pack_into("<II", h, 8, count + len(new), total + need); f.seek(DATA_LBA * 512); put(h); os.fsync(f.fileno())
 with open(dev, "rb") as f: now = {n.lower() for k, n, *_ in records(f) if k == FILE}
 if any(n.lower() not in now for _, n in todo): sys.exit("stick-put: the stick's list does not read back right. Start Willows from it and look.")
-print(f"Done: {len([1 for p, _ in new if p])} file(s) in C:\\{chr(92).join(parts)}. You can take the stick out.")
+print(f"Done: all {len(todo)} file(s) are in C:\\{chr(92).join(parts)} now ({len(fresh)} written, {kept} were there already). You can take the stick out.")
