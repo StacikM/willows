@@ -347,6 +347,26 @@ barvm=; if mk "apitest3 taskbar > /Documents/taskbar.txt" "settings taskbar"; th
 # Windows' encryption (Schannel, crypt32) and what git's helpers need, against github.com and a server of our own on this PC
 tlsvm=; if [ -f apps/tlstest.exe ] && command -v openssl >/dev/null && mk "sleep 4" "tlstest local > /Documents/tls.txt" "shutdown"; then tlsvm=tls
   python3 tools/dev/tls_server.py 200 >"$OUT/tls_server.txt" 2>&1 & tlsserver=$!; loadvm tls "" off:90; fi
+# updates from the internet (update.c), from a web server on this PC: bad ones refused, a good one installed, which then runs, finds nothing newer and
+# still has the programs and the firmware that are not in an update. And one during which the PC is shut down: it is finished first
+updvm=; UPD=$OUT/update; UK=${UPDATE_KEY:-$HOME/.config/willows/update-key.pem}
+U="update http://10.0.2.2:8129"
+if [ -f "$UK" ] && command -v debugfs >/dev/null && command -v openssl >/dev/null; then
+  if mk "sleep 4" "$U/good/" && mkdir -p build/dev/vm-updoff && mv build/dev/test.img build/dev/vm-updoff/test.img &&
+     mk "sleep 4" "$U/none/ >> /Documents/u.txt" "$U/forged/ >> /Documents/u.txt" "$U/altered/ >> /Documents/u.txt" "$U/older/ >> /Documents/u.txt" "$U/short/ >> /Documents/u.txt" "$U/damaged/ >> /Documents/u.txt" "$U/good/ >> /Documents/u.txt" "fastfetch > /Documents/ff.txt" "sleep 3" "shutdown"; then
+    printf 'set wres=0\n' | dd of=build/dev/test.img bs=512 seek=2045 conv=notrunc,sync status=none; mkdir -p build/dev/vm-update; mv build/dev/test.img build/dev/vm-update/test.img
+    sleep 1.1                                                                  # (the update has to be newer, and its time is in seconds)
+    if tools/dev/updatefiles.sh "$UPD" >"$OUT/updatefiles.txt" 2>&1; then updvm="update updoff"
+      ( cd "$UPD" && exec python3 -m http.server 8129 --bind 127.0.0.1 ) >"$OUT/update_server.txt" 2>&1 & updserver=$!
+      ( d="timeout 200 python3 tools/dev/drive.py --reuse"; export VM=update; for b in 1 2; do $d off:100 >>"$OUT/drive-update.log" 2>&1; echo $? >"$OUT/off-update$b"; cp build/dev/vm-update/serial.txt "$OUT/serial-update$b.txt"; done
+        python3 tools/dev/datafs.py build/dev/vm-update/test.img extract "$OUT/disk-update" >/dev/null 2>&1; dd if=build/dev/vm-update/test.img of="$OUT/update-gap.bin" bs=512 skip=2045 count=2 status=none; rm -f build/dev/vm-update/test.img; : >"$OUT/done-update" ) &
+      ( d="timeout 200 python3 tools/dev/drive.py --reuse"; export VM=updoff
+        $d 'until:updating disk:60' 'mon:block_set_io_throttle ide0-hd0 0 0 4000000 0 0 0' 'until:are not in the update stay:60' ctrl-shift-t wait1.5 typeshutdown ret off:60 >>"$OUT/drive-updoff.log" 2>&1; echo $? >"$OUT/off-updoff"; cp build/dev/vm-updoff/serial.txt "$OUT/serial-updoff.txt"
+        $d 'until:< update.*|desktop after:60' wait12 >>"$OUT/drive-updoff.log" 2>&1; cp build/dev/vm-updoff/serial.txt "$OUT/serial-updoff2.txt"; dd if=build/dev/vm-updoff/test.img of="$OUT/updoff-gap.bin" bs=512 skip=2045 count=2 status=none; rm -f build/dev/vm-updoff/test.img; : >"$OUT/done-updoff" ) &
+    else fail "making updates" "see $OUT/updatefiles.txt"; fi; fi; fi
+# Ctrl+Alt+Shift+F12 is the panic screen at once, also while the kernel itself hangs (long before the 40 s after which it notices), with a USB keyboard
+keyvm=; if mk "panic hang"; then keyvm=key; kpc=; [ -n "$ovmf" ] && kpc=modern
+  loadvm key "$kpc" 'until:nothing else has run for 5 s:60' mon:sendkey\ ctrl-alt-shift-f12 'until:\*\*\* PANIC:10' wait2 shot1; fi
 # PCs from before USB 3 (usb2.inc): started from a stick on an EHCI controller, keyboard and mouse on UHCI; the keyboard is swapped for a
 # high-speed one and back. Then the same with a hub, and with a second stick, on which every file is read
 oldvms=
@@ -375,7 +395,7 @@ for v in $corevms; do case $v in cores4) pc= ;; *) pc=modern ;; esac
 GATES=build/dev/testdata-gates; rm -rf "$GATES"; mkdir -p "$GATES/System"; echo gates >"$GATES/System/cores.cfg"; rm -f build/dev/test.img
 if TESTDATA=$GATES tools/dev/mktest.sh "sleep 2" "apitest > /Documents/g1.txt" "apitest2 > /Documents/g2.txt" "apitest3 > /Documents/g3.txt" "cxxtest > /Documents/g4.txt" "shelltest > /Documents/g5.txt" "wowtest > /Documents/g6.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1
 then loadvm gates "" off:120; else fail "making the disk for the gates" "see $OUT/mktest.log"; fi
-for v in load save msgbox look gates $startvm $shellvm $screenvms $langvm $barvm $tlsvm $oldvms $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+for v in load save msgbox look gates $startvm $shellvm $screenvms $langvm $barvm $tlsvm $updvm $keyvm $oldvms $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
 for v in $oldvms; do s="$OUT/serial-$v.txt" c="$OUT/disk-$v/Documents"; ok=1
   case $v in old) what="USB 2 and older controllers: start from a stick, save on it, swap keyboards"
       grep -q 'ALL TESTS PASSED' "$c/fstest.txt" 2>/dev/null && grep -q 'ALL TESTS PASSED' "$c/t3.txt" 2>/dev/null && grep -q 'typed on old usb' "$c/u1.txt" 2>/dev/null && grep -q 'high speed' "$c/u2.txt" 2>/dev/null && grep -q 'back again' "$c/u3.txt" 2>/dev/null || ok=0 ;;
@@ -387,6 +407,20 @@ if [ -n "$tlsvm" ]; then kill $tlsserver 2>/dev/null; c="$OUT/disk-tls/Documents
   if grep -q 'ALL TESTS PASSED' "$c" 2>/dev/null && [ "$(cat "$OUT/off-tls")" = 0 ] && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-tls.txt"; then pass "Windows' encryption: every cipher, and bad certificates refused ($(sed -n 's/.*: \([0-9]* of [0-9]* checks\).*/\1/p' "$c"))"
   else fail "tlstest" "see $c, $OUT/serial-tls.txt and $OUT/tls_server.txt"; fi
 else skip "tlstest (needs MinGW-w64 and openssl)"; fi
+if [ -n "$keyvm" ]; then s="$OUT/serial-key.txt"; cp build/dev/vm-key/1.png "$OUT/panic-key.png" 2>/dev/null
+  if grep -q 'asked for with Ctrl+Alt+Shift+F12' "$s" && grep -q 'test_hang+' "$s"; then pass "Ctrl+Alt+Shift+F12 shows where a hanging kernel is ($OUT/panic-key.png)"; else fail "Ctrl+Alt+Shift+F12" "see $s"; fi; fi
+if [ -n "$updvm" ]; then kill $updserver 2>/dev/null; c="$OUT/disk-update" s="$OUT/serial-update"; want=$(python3 -c 'import sys; sys.stdout.write(open(sys.argv[1],"rb").read()[16:24].hex())' "$UPD/good/willows-latest.bin")
+  built(){ python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); sys.stdout.write(b[520:528].hex())' "$1" 2>/dev/null; }                     # (sectors 2045 and 2046)
+  got=$(tr -d '\r' <"$c/Documents/u.txt" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | sed -n 's/^There are no updates.*/none/p; s/.*not a genuine.*/fake/p; s/^Willows is up to date.*/same/p; s/^The download stopped.*/short/p; s/^The update was damaged.*/damaged/p; s/^the new version is installed.*/new/p' | tr '\n' ' ')
+  if [ "$got" = "none fake fake same short damaged new none fake fake same same same same " ] && [ "$(cat "$OUT/off-update1")$(cat "$OUT/off-update2")" = 00 ] && [ "$(built "$OUT/update-gap.bin")" = "$want" ] && ! grep -q 'CPU exception\|\*\*\* PANIC' "${s}1.txt" "${s}2.txt"
+  then pass "updates from the internet: forged, changed, old and damaged ones refused, a good one installed"; else fail "updates from the internet" "got '$got', see ${s}1.txt, ${s}2.txt and $c/Documents/u.txt"; fi
+  ok=1; n=0; for f in user/*.exe build/firmware/System/firmware/qca9377/*.bin; do [ -f "$f" ] || continue; n=$((n+1)); case $f in user/*) k="$c/System/Kept/${f#user/}" ;; *) k="$c/${f#build/firmware/}" ;; esac; cmp -s "$f" "$k" || ok=0; done
+  [ ! -f user/fastfetch.exe ] || grep -q 'Starting fastfetch' "${s}2.txt" || ok=0
+  if [ $n = 0 ]; then skip "what an update keeps (no programs in user/, no firmware)"
+  elif [ $ok = 1 ] && [ "$(head -c 10 "$OUT/update-gap.bin")" = 'set wres=0' ]; then pass "an update keeps what it does not bring: $n programs and firmware files, and the screen's size"; else fail "what an update keeps" "see $c/System and ${s}2.txt"; fi
+  if grep -q 'finished without its program' "$OUT/serial-updoff.txt" && grep -q 'install. done' "$OUT/serial-updoff.txt" && [ "$(cat "$OUT/off-updoff")" = 0 ] && [ "$(built "$OUT/updoff-gap.bin")" = "$want" ] && grep -q 'desktop after' "$OUT/serial-updoff2.txt" && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT"/serial-updoff*.txt
+  then pass "turning the PC off in the middle of an update finishes it first"; else fail "turning the PC off in the middle of an update" "see $OUT/serial-updoff.txt and serial-updoff2.txt"; fi
+else skip "updates from the internet (needs the signing key, debugfs and openssl)"; fi
 l=$(grep '^load:' "$OUT/disk-load/Documents/load.txt" 2>/dev/null); w=$(echo "$l" | sed -n 's/.*Sleep(10) \([0-9]*\) ms.*/\1/p'); share=$(echo "$l" | sed -n 's/.*between \([0-9]*\) and.*/\1/p')
 if [ -z "$l" ]; then fail "busy threads" "no report: see $OUT/serial-load.txt"
 elif stood load; then fail "busy threads: the desktop stood still" "see $OUT/serial-load.txt"

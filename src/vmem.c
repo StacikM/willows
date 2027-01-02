@@ -45,13 +45,13 @@ int vmem_nregions(void){ return nregs; }                               /* (for o
 
 static u64 *pdpt_of(u64 va, int create){                        /* the page-directory-pointer table for va (512 GB per entry) */
   unsigned i4=(va>>39)&511; if(i4==0) return pdpt;
-  if(!(pml4[i4]&1)){ if(!create) return 0; u64 t=pg_alloc(); if(!t) return 0; pml4[i4]=t|3; }
+  if(!(pml4[i4]&1)){ if(!create) return 0; u64 t=pg_alloc(); if(!t) return 0; pml4[i4]=t|3; mm_tables_changed(); }
   return (u64*)(pml4[i4]&~0xFFFull);
 }
 static u64 *pte(u64 va, int create){
   unsigned i3=(va>>30)&511, i2=(va>>21)&511, i1=(va>>12)&511;
   u64 *pdp=pdpt_of(va,create); if(!pdp) return 0;
-  if(!(pdp[i3]&1)){ if(!create) return 0; u64 pd=pg_alloc(); if(!pd) return 0; pdp[i3]=pd|3; }
+  if(!(pdp[i3]&1)){ if(!create) return 0; u64 pd=pg_alloc(); if(!pd) return 0; pdp[i3]=pd|3; if(pdp==pdpt) mm_tables_changed(); }      /* (32-bit programs have copies of these two tables. One that misses a part stops the PC when a core goes over to it on a stack in there) */
   u64 *pd=(u64*)(pdp[i3]&~0xFFFull);
   if(pd[i2]&0x80) return 0;                                    /* a 2 MB page (not ours) */
   if(!(pd[i2]&1)){ if(!create) return 0; u64 pt=pg_alloc(); if(!pt) return 0; pd[i2]=pt|3; }

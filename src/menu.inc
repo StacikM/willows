@@ -196,7 +196,8 @@ static u64 WINAPI w_ChildWindowFromPoint(u64 h, u64 pt){
   i32 x = (i32)(u32)pt, y = (i32)(u32)(pt >> 32); struct wnd *w = get(h); int cw, ch; if(!w) return 0; client_size(w, &cw, &ch); if(x < 0 || y < 0 || x >= cw || y >= ch) return 0;
   for(int i = MAXW - 1; i >= 0; i--) if(W[i].used && W[i].parent == h && x >= W[i].x && y >= W[i].y && x < W[i].x + W[i].w && y < W[i].y + W[i].h) return HW(i); return h;
 }
-static i64 WINAPI w_SendMessageTimeoutA(u64 h, u32 m, u64 wp, i64 lp, u32 fl, u32 ms, u64 *res){ (void)fl; (void)ms; if(!get(h) && h != 0xFFFF) return 0; i64 r = get(h) ? send(h, m, wp, lp) : 0; if(res) *res = (u64)r; return 1; }
+static i64 WINAPI w_SendMessageTimeoutA(u64 h, u32 m, u64 wp, i64 lp, u32 fl, u32 ms, u64 *res){ (void)fl; if(!get(h) && h != 0xFFFF) return 0; sent_late = 0; i64 r = get(h) ? send_to(h, m, wp, lp, ms ? ms : 1) : 0; if(sent_late){ sent_late = 0; if(res) *res = 0; win32_set_last_error(1460); return 0; }   /* ERROR_TIMEOUT */
+  if(res) *res = (u64)r; return 1; }
 static i64 WINAPI w_SendMessageTimeoutW(u64 h, u32 m, u64 wp, i64 lp, u32 fl, u32 ms, u64 *res){ (void)fl; (void)ms; if(!get(h) && h != 0xFFFF) return 0; i64 r = get(h) ? w_SendMessageW(h, m, wp, lp) : 0; if(res) *res = (u64)r; return 1; }
 static u32 WINAPI w_SetClassLongA(u64 h, i32 i, i32 v){ return (u32)w_SetClassLongPtrA(h, i, (u64)(i64)v); }
 static i32 WINAPI w_WinHelpA(u64 h, const void *file, u32 cmd, u64 data){ (void)h; (void)file; (void)cmd; (void)data; return 0; }      /* .hlp files: Windows itself has no reader for them since Vista */

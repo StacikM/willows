@@ -67,6 +67,9 @@ To put programs or files from this PC on a stick that already has Willows, witho
 
     sudo python3 tools/stick-put.py /dev/sdX Folder 'C:\Programs\Name'
 
+If Willows stops reacting, **Ctrl+Alt+Shift+F12** (on many laptops with Fn) shows at once a screen that says what it was doing: take a photo of it
+for a bug report, then hold the power button.
+
 ### Installing on the PC, and updating
 Start the PC from the stick and open **Install Willows** in the Start menu. It lists the drives inside the PC with what is on them.
 Installing **erases the whole drive**: it asks you to type ERASE first, copies Willows (and, if you like, your files, settings and Wi-Fi
@@ -77,6 +80,11 @@ and IDE mode in the BIOS settings both work; with RAID mode the drive is not fou
 To update an installed Willows, make a stick with the new version (`make img`, `make usb`), plug it in, and open **Install Willows**
 again, on the running system or started from the stick: **Update** replaces the system and keeps your files. If the power goes out
 during the few seconds an update writes, start from the stick and update again; the files are not touched.
+
+With a network there is a way without a stick: **Settings > Updates** (or `update` in the Terminal) looks for a newer release of Willows
+here on GitHub when you press the button, and installs it. Only updates signed with this project's key are accepted. Programs you added
+to the image yourself (`user/`) and the Wi-Fi firmware are not in an update; the ones on your disk stay. To send out updates for your own
+version of Willows, put your own key in `src/updatekey.h` and your address in `apps/update.h`; `tools/release.sh` makes the files.
 
 For Wi-Fi, click the icons at the bottom right and pick a network (or, in the Terminal, `wifi` and `wifi connect NAME`). The network is
 remembered on the stick (`C:\System\wifi.cfg`, with a key that opens that network, so do not share that file); `wifi forget` removes it.

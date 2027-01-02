@@ -3,14 +3,15 @@
 # the programs show up in the Start menu. "autostart=" entries additionally launch one program at boot.
 # Multiboot 2 (multiboot2/module2): it works with GRUB for BIOS and for UEFI, and passes the ACPI tables' address and the memory
 # map, which UEFI PCs need (src/bootinfo.c). The kernel still accepts Multiboot 1 (QEMU -kernel, make run).
+# OURS_ONLY=1: without the programs in user/ and the Wi-Fi firmware, for what goes online (tools/release.sh).
 OUT=iso/boot/grub/grub.cfg
-MODS=""
-for f in user/*.dll; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
-for f in user/*.exe; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
+MODS=""; USER_DIR=user; FW_DIR=build/firmware; [ -z "$OURS_ONLY" ] || { USER_DIR=/nonexistent; FW_DIR=/nonexistent; }
+for f in $USER_DIR/*.dll; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
+for f in $USER_DIR/*.exe; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
 for f in apps/*.dll; do [ -f "$f" ] && MODS="$MODS    module2 /apps/$(basename $f) $(basename $f)\n"; done
 for f in apps/*.exe; do [ -f "$f" ] || continue; b=$(basename $f); tag=" demo"; { [ "$b" = "browser.exe" ] || [ "$b" = "terminal.exe" ] || [ "$b" = "files.exe" ] || [ "$b" = "notes.exe" ] || [ "$b" = "settings.exe" ] || [ "$b" = "winstall.exe" ]; } && tag=""; MODS="$MODS    module2 /apps/$b $b$tag\n"; done
-./tools/wififw.sh                                                          # build/firmware: copied over files/ in the image (mkdisk.sh, make iso)
-for f in $( (cd files 2>/dev/null && find . -type f; cd "$OLDPWD" && cd build/firmware 2>/dev/null && find . -type f) | sed "s|^\./||" | sort -u); do MODS="$MODS    module2 /files/$f $f\n"; done
+[ -n "$OURS_ONLY" ] || ./tools/wififw.sh                                                        # build/firmware: copied over files/ in the image (mkdisk.sh, make iso)
+for f in $( (cd files 2>/dev/null && find . -type f; cd "$OLDPWD" && cd $FW_DIR 2>/dev/null && find . -type f) | sed "s|^\./||" | sort -u); do MODS="$MODS    module2 /files/$f $f\n"; done
 {
 # the menu (other resolutions) only shows when Esc is pressed within 2 seconds
 echo "set timeout_style=hidden"; echo "set timeout=2"; echo "set default=0"; echo 'echo "Willows  (Esc: other screen resolutions)"'
@@ -26,7 +27,7 @@ for v in "1280x720:kernel.elf" "1920x1080:kernel-1080p.elf" "1600x900:kernel-900
   res=${v%%:*}; k=${v##*:}
   echo "menuentry \"Willows desktop ($res)\" {"; echo "    multiboot2 /boot/$k disk=\$wdisk screen=$i"; printf "$MODS"; echo "}"; i=$((i+1))
 done
-for f in user/*.exe; do [ -f "$f" ] || continue; b=$(basename $f)
+for f in $USER_DIR/*.exe; do [ -f "$f" ] || continue; b=$(basename $f)
   echo "menuentry \"Willows desktop + start $b\" {"; echo "    multiboot2 /boot/kernel.elf disk=\$wdisk autostart=$b"; printf "$MODS"; echo "}"
 done
 } > $OUT

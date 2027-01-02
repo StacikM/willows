@@ -58,7 +58,12 @@ static u8 waits[MAXPROC+MAXTHR]; static int from_wait;               /* the thre
 static volatile u32 alive_t; static int watching;
 void kernel_alive(void){ alive_t=ticks; }
 void freeze_watch(int on){ alive_t=ticks; watching=on; }                /* on once the desktop runs, off while turning off */
-static void freeze_check(const u64 *fr){                                 /* fr: irq0_stub's saved registers: rbp r11 r10 r9 r8 rdi rsi rdx rcx rax, rip cs rflags rsp */
+/* Ctrl+Alt+Shift+F12: the panic screen at once, like Linux's SysRq+C, for a PC that hangs in a way nothing else notices. The keyboard is read in the
+   timer interrupt, so it works while everything else is stuck. The report is about what was interrupted: on the core that has the kernel's
+   lock, where a hang usually is, or on any core if that one does not answer for half a second. */
+volatile u32 panic_key;
+static int panic_wanted(void){ return panic_key && (bkl_mine() || (u32)(ticks-panic_key)>500); }
+static void freeze_check(const u64 *fr){                                /* fr: irq0_stub's saved registers: rbp r11 r10 r9 r8 rdi rsi rdx rcx rax, rip cs rflags rsp */
   static u32 said; u32 stuck=ticks-alive_t; if(!watching || !cur || stuck<5000) return;
   int prog= cur!=&procs[0], user= fr[11]!=0x08;                          /* (user: 32-bit code) */
   if(said!=alive_t){ said=alive_t; kdbg("  [freeze] nothing else has run for 5 s: %s is at %s%p%s%s\n",prog? cur->name : "the kernel itself",user? "" : "k",(void*)fr[10],disk_doing? ", waiting for the disk: " : "",disk_doing? disk_doing : ""); }
@@ -103,10 +108,11 @@ int preempts(u64 rip, u64 cs){                                       /* (without
 /* Every tick, still on the interrupt stack: is there something for timer_preempt to do? It runs on the thread's own stack, as it may
    switch threads or end the program. */
 int timer_wants(u64 rip, u64 cs){
-  stall_count(rip); return preempts(rip,cs) || (watching && ticks-alive_t>=5000 && (bkl_mine() || cs!=0x08));      /* (when another core has the lock for so long, that core looks: smp.c) */
+  stall_count(rip); return panic_wanted() || preempts(rip,cs) || (watching && ticks-alive_t>=5000 && (bkl_mine() || cs!=0x08));      /* (when another core has the lock for so long, that core looks: smp.c) */
 }
-int freeze_wants(void){ return watching && ticks-alive_t>=5000 && bkl_mine(); }
+int freeze_wants(void){ return panic_wanted() || (watching && ticks-alive_t>=5000 && bkl_mine()); }
 void timer_preempt(u64 rip, u64 cs, const u64 *frame){
+  if(panic_wanted()){ static struct panic_regs r; r.rip=frame[10]; r.rsp=frame[13]; r.rbp=frame[0]; kernel_panic_regs("asked for with Ctrl+Alt+Shift+F12: this is what was running",&r); }      /* (before waiting for the lock: whoever has it may be stuck) */
   int had=bkl_mine();
   if(!had){ __asm__ volatile("sti"); bkl_lock(); }                     /* (on the thread's own stack: waiting for the lock need not hold up the clock) */
   if(had || cs!=0x08) freeze_check(frame);
@@ -238,7 +244,7 @@ void proc_exit(int code){
   knote("\n< %s exited with code %u (0x%x)\n",p->name,(u32)code,(u32)code);
   wm_cleanup(p->pid);
   winmm_proc_exit(p->pid); audio_proc_exit(p->pid);   /* its sound devices and streams (before its memory goes) */
-  thread_kill_all(p->pid);
+  thread_kill_all(p->pid); install_finish(p->pid);    /* (an update it was writing) */
   int detach=!p->exiting && !p->crashed; p->exiting=1;            /* DllMain(DETACH) runs once, and not after a crash (as on Windows) */
   if(detach) dll_exit(p->pid); else dll_cleanup(p->pid);
   vmem_cleanup(p->pid);
@@ -259,7 +265,7 @@ void proc_kill(int pid){                             /* close button on a window
   if(!p->used || p->killer!=-1) return;                                   /* (it ended by itself meanwhile) */
   release_pipes(p);
   knote("\n< %s closed\n",p->name);
-  held_exit(pid); wm_cleanup(pid); p->used=0; thread_kill_all(pid); dll_cleanup(pid); vmem_cleanup(pid); heap_free_process(pid); pe_proc_exit(pid); kobj_proc_exit(pid); { extern void veh_proc_exit(int); veh_proc_exit(pid); seh_proc_exit(pid); } pe_unload(p->img.base); if(p->cr3){ p->cr3=0; mm_space_free(pid); }
+  held_exit(pid); wm_cleanup(pid); p->used=0; thread_kill_all(pid); install_finish(pid); dll_cleanup(pid); vmem_cleanup(pid); heap_free_process(pid); pe_proc_exit(pid); kobj_proc_exit(pid); { extern void veh_proc_exit(int); veh_proc_exit(pid); seh_proc_exit(pid); } pe_unload(p->img.base); if(p->cr3){ p->cr3=0; mm_space_free(pid); }
 }
 
 static int name_matches(const char *app, const char *want){             /* "notepad" matches "notepad.exe" */

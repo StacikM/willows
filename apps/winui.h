@@ -143,6 +143,9 @@ IMP(kernel32, int, GetDateFormatA, (DWORD, DWORD, const SYSTEMTIME*, const char*
 IMP(kernel32, const char*, WillowsText, (const char*))
 #define T(s) API(kernel32, WillowsText)(s)      /* the text in the language chosen in Settings (src/lang_ru.inc) */
 IMP(comdlg32, BOOL, GetOpenFileNameA, (void*))
+struct update_info;                             /* updates from the internet: apps/update.h */
+IMP(kernel32, int, WillowsUpdateInfo, (const void*, unsigned long long, struct update_info*))
+IMP(kernel32, int, WillowsUpdateStart, (const void*, unsigned long long, const void*))
 IMP(kernel32, int, WillowsGetGpuName, (char*, DWORD))
 IMP(kernel32, unsigned long long, WillowsGetMemory, (int))
 IMP(kernel32, int, WillowsGetResolution, (void))

@@ -146,7 +146,8 @@ void keyboard_scancode(u8 sc){
   else if(sc==0x1D){ ctrl=!up; code=0x11; }
   else if(sc==0x38){ code=0x12; }                                          /* (left) Alt */
   else if(sc==0x3A){ if(!up) caps^=1; code=0x14; }
-  else if(sc==0x58 && ctrl){ if(!up) debug_dump_request=1; return; }      /* Ctrl+F12: dump processes and threads to the serial log (thread.c) */
+  else if(sc==0x58 && ctrl && shift && vk[0x12]){ if(!up && !panic_key) panic_key=ticks|1; return; }      /* Ctrl+Alt+Shift+F12: the panic screen, now (proc.c), for a PC that hangs */
+  else if(sc==0x58 && ctrl){ if(!up) debug_dump_request=1; return; }     /* Ctrl+F12: dump processes and threads to the serial log (thread.c) */
   else if(sc>=0x3B && sc<=0x44) code=0x70+(sc-0x3B);                       /* F1..F10 */
   else if(sc==0x57 || sc==0x58) code= sc==0x57? 0x7A : 0x7B;              /* F11, F12 */
   else if(sc==0x45){ if(!up) numlock^=1; code=0x90; }

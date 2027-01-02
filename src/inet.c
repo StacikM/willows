@@ -4,12 +4,13 @@
 typedef u64 HANDLE; typedef i32 BOOL; typedef u32 DWORD;
 void win32_set_last_error(u32 e);
 #define MAXHC 8
-struct hc { u8 used; int sock, tls, status, chunked, eof; i64 clen, chunk_left; u8 rb[2048]; u32 rbp, rbn; char loc[512], ctype[96], cdisp[200], url[640]; };
+#define MAXURL 2100                                       /* GitHub's downloads are redirected to addresses of about 1000 characters, signed: cut short, they are refused */
+struct hc { u8 used; int sock, tls, status, chunked, eof; i64 clen, chunk_left; u8 rb[2048]; u32 rbp, rbn; char loc[MAXURL], ctype[96], cdisp[200], url[MAXURL]; };
 static struct hc H[MAXHC];
 static u32 ie_err;                                        /* ERROR_INTERNET_* */
 static int WINAPI fmt(char *b, u32 n, const char *f, ...){ margs ap; __builtin_ms_va_start(ap,f); int r=kvsnprintf(b,n,f,ap); __builtin_ms_va_end(ap); return r; }
 #define HBASE 0x6100
-struct url { int https; char host[128]; u16 port; char path[512]; };
+struct url { int https; char host[128]; u16 port; char path[MAXURL]; };
 
 static int startswith_i(const char *s, const char *p){ while(*p){ if((*s|32)!=(*p|32)) return 0; s++; p++; } return 1; }
 static int url_parse(struct url *u, const char *s){
@@ -17,7 +18,7 @@ static int url_parse(struct url *u, const char *s){
   if(startswith_i(s,"https://")){ u->https=1; s+=8; u->port=443; } else if(startswith_i(s,"http://")){ s+=7; u->port=80; } else return -1;
   int n=0; while(*s && *s!='/' && *s!=':' && n<127) u->host[n++]=*s++; u->host[n]=0; if(!n) return -1;
   if(*s==':'){ s++; u32 p=0; while(*s>='0'&&*s<='9') p=p*10+(*s++-'0'); if(!p||p>65535) return -1; u->port=p; }
-  if(*s!='/'){ u->path[0]='/'; u->path[1]=0; if(*s) return -1; } else { int k=0; while(*s && k<511) u->path[k++]=*s++; u->path[k]=0; }
+  if(*s!='/'){ u->path[0]='/'; u->path[1]=0; if(*s) return -1; } else { int k=0; while(*s && k<MAXURL-1) u->path[k++]=*s++; u->path[k]=0; }
   return 0;
 }
 static void w2a(const u16 *w, char *out, int max){ if(w) u16to8(w,out,max); else out[0]=0; }
@@ -42,7 +43,7 @@ static void hc_close(struct hc *c){ if(!c->used) return; if(c->tls>=0) tls_close
 
 /* ---- one HTTP request ---- */
 static int parse_headers(struct hc *c){
-  char line[600]; if(read_line(c,line,sizeof line)<0) return -1;
+  char line[MAXURL+20]; if(read_line(c,line,sizeof line)<0) return -1;
   const char *p=line; while(*p && *p!=' ') p++; while(*p==' ') p++;
   c->status=0; while(*p>='0'&&*p<='9') c->status=c->status*10+(*p++-'0');
   c->clen=-1; c->chunked=0; c->loc[0]=0; c->ctype[0]=0; c->cdisp[0]=0;
@@ -52,7 +53,7 @@ static int parse_headers(struct hc *c){
     else if(startswith_i(line,"transfer-encoding:")){ const char *v=line+18; for(;*v;v++) if(startswith_i(v,"chunked")){ c->chunked=1; break; } }
     else if(startswith_i(line,"content-type:")){ const char *v=line+13; while(*v==' ') v++; int k=0; while(*v && k<95) c->ctype[k++]=*v++; c->ctype[k]=0; }
     else if(startswith_i(line,"content-disposition:")){ const char *v=line+20; while(*v==' ') v++; int k=0; while(*v && k<199) c->cdisp[k++]=*v++; c->cdisp[k]=0; }
-    else if(startswith_i(line,"location:")){ const char *v=line+9; while(*v==' ') v++; int k=0; while(*v && k<511) c->loc[k++]=*v++; c->loc[k]=0; }
+    else if(startswith_i(line,"location:")){ const char *v=line+9; while(*v==' ') v++; int k=0; while(*v && k<MAXURL-1) c->loc[k++]=*v++; c->loc[k]=0; }
   }
   return 0;
 }
@@ -62,9 +63,9 @@ static struct hc *open_url_ex(const char *url, int depth, const char *method, co
   int sock=tcp_connect(ip,u.port); if(sock<0){ ie_err=12029; return NULL; }
   struct hc *c=NULL; for(int i=0;i<MAXHC;i++) if(!H[i].used){ c=&H[i]; break; }
   if(!c){ tcp_close(sock); ie_err=12018; return NULL; }
-  memset(c,0,sizeof *c); c->used=1; c->sock=sock; c->tls=-1; { int k=0; for(;url[k]&&k<639;k++) c->url[k]=url[k]; c->url[k]=0; }
+  memset(c,0,sizeof *c); c->used=1; c->sock=sock; c->tls=-1; { int k=0; for(;url[k]&&k<MAXURL-1;k++) c->url[k]=url[k]; c->url[k]=0; }
   if(u.https){ c->tls=tls_open(u.host,sock); if(c->tls<0){ tcp_close(sock); c->used=0; ie_err=12157; return NULL; } }
-  char hosthdr[160]; static char req[5120];
+  char hosthdr[160]; static char req[5120+MAXURL];
   if((u.https&&u.port==443)||(!u.https&&u.port==80)) fmt(hosthdr,sizeof hosthdr,"%s",u.host); else fmt(hosthdr,sizeof hosthdr,"%s:%u",u.host,(u32)u.port);
   int n=fmt(req,sizeof req,"%s %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Willows/0.3\r\nAccept: */*\r\n",method,u.path,hosthdr);
   if(hdrs){ u32 hl=strlen(hdrs); if(hl>4000) hl=4000; memcpy(req+n,hdrs,hl); n+=hl; if(hl<2||hdrs[hl-1]!='\n'){ req[n++]='\r'; req[n++]='\n'; } }
@@ -76,8 +77,8 @@ static struct hc *open_url_ex(const char *url, int depth, const char *method, co
   }
   if(parse_headers(c)){ hc_close(c); ie_err=12152; return NULL; }
   if((c->status==301||c->status==302||c->status==303||c->status==307||c->status==308) && c->loc[0] && depth<6){
-    char next[640];
-    if(startswith_i(c->loc,"http")) { int k=0; for(;c->loc[k]&&k<639;k++) next[k]=c->loc[k]; next[k]=0; }
+    char next[MAXURL+160];
+    if(startswith_i(c->loc,"http")) { int k=0; for(;c->loc[k]&&k<MAXURL-1;k++) next[k]=c->loc[k]; next[k]=0; }
     else fmt(next,sizeof next,"%s://%s:%u%s%s",u.https? "https" : "http",u.host,(u32)u.port,c->loc[0]=='/'? "" : "/",c->loc);
     hc_close(c);
     int keep=(c->status==307||c->status==308);                                  /* 301/302/303 turn a POST into a GET */
@@ -121,7 +122,7 @@ static HANDLE WINAPI i_InternetOpenUrlA(HANDLE s, const char *url, const char *h
 static HANDLE WINAPI i_WillowsHttpRequest(HANDLE s, const char *url, const char *method, const char *hdrs, const void *body, DWORD blen){
   (void)s; struct hc *c=open_url_ex(url,0,method&&*method? method : "GET",hdrs,body,blen); if(!c){ win32_set_last_error(ie_err); return 0; } return HBASE+(c-H)*4;
 }
-static HANDLE WINAPI i_InternetOpenUrlW(HANDLE s, const u16 *url, const u16 *hdr, DWORD hl, DWORD flags, u64 ctx){ char u[600]; w2a(url,u,sizeof u); return i_InternetOpenUrlA(s,u,0,hl,flags,ctx); (void)hdr; }
+static HANDLE WINAPI i_InternetOpenUrlW(HANDLE s, const u16 *url, const u16 *hdr, DWORD hl, DWORD flags, u64 ctx){ char u[MAXURL]; w2a(url,u,sizeof u); return i_InternetOpenUrlA(s,u,0,hl,flags,ctx); (void)hdr; }
 static BOOL WINAPI i_InternetReadFile(HANDLE h, void *buf, DWORD n, DWORD *got){
   struct hc *c=hget(h); if(!c){ win32_set_last_error(6); return 0; }
   int r=hc_read(c,buf,n); if(got) *got=r<0? 0 : r; return r>=0;
@@ -151,7 +152,7 @@ static DWORD download(const char *url, const char *file){
   hc_close(c); fs_commit(f); return c->status>=200&&c->status<300? 0 : 0x80004005;
 }
 static DWORD WINAPI u_URLDownloadToFileA(void *caller, const char *url, const char *file, DWORD res, void *cb){ (void)caller;(void)res;(void)cb; return download(url,file); }
-static DWORD WINAPI u_URLDownloadToFileW(void *caller, const u16 *url, const u16 *file, DWORD res, void *cb){ (void)caller;(void)res;(void)cb; char u[640], f[520]; w2a(url,u,sizeof u); w2a(file,f,sizeof f); return download(u,f); }
+static DWORD WINAPI u_URLDownloadToFileW(void *caller, const u16 *url, const u16 *file, DWORD res, void *cb){ (void)caller;(void)res;(void)cb; char u[MAXURL], f[520]; w2a(url,u,sizeof u); w2a(file,f,sizeof f); return download(u,f); }
 
 /* ---- random numbers (BCrypt, CryptoAPI, RtlGenRandom) for programs that bring their own TLS ---- */
 static i32 WINAPI b_BCryptGenRandom(void *alg, u8 *buf, DWORD n, DWORD flags){ (void)alg;(void)flags; random_bytes(buf,n); return 0; }

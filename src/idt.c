@@ -204,6 +204,10 @@ void exception_handler(struct regs *r){
   if(r->rip!=(u64)veh_dispatch) bkl_leave(had);                          /* (veh_dispatch is where the thread goes on, and it is kernel code) */
 }
 static void exception(struct regs *r, u64 cr2){
+  static struct { u64 rip, cr2; u32 n; } again[MAXCPU]; int me=cpu_no();          /* a fault that is "repaired" and comes again for ever, with interrupts off: nothing else could notice it */
+  if(r->vec==14 && IN_KERNEL(r->rip) && again[me].rip==r->rip && again[me].cr2==cr2){
+    if(++again[me].n==10000 && !(r->rflags&0x200)){ u64 c; __asm__ volatile("mov %%cr3,%0":"=r"(c)); kernel_panic("the same page fault again and again: rip %p, address %p, page tables %p, of %s",(void*)r->rip,(void*)cr2,(void*)c,cur->name); } }
+  else { again[me].rip=r->rip; again[me].cr2=cr2; again[me].n=0; }
   if(r->vec==14 && vmem_grow_stack(cr2)) return;                         /* a stack growing into its reservation: the page is there now, retry */
   if(r->vec==14 && (r->err&3)==3 && pe_cow_fault(cr2)) return;           /* a write to a shared image page: now a private copy, retry */
   if(r->vec==14 && (r->err&3)==3 && ncpu>1 && (vm_page_entry(cr2)&3)==3){ __asm__ volatile("invlpg (%0)"::"r"(cr2):"memory"); return; }     /* another core was faster */

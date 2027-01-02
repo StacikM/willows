@@ -20,9 +20,9 @@ echo "Willows system partition" > "$STAGE/boot/willows.disk"             # (GRUB
 # this copy's number: 0 here, a random one on an installed disk. The installer (src/install.c) finds the sector that begins with this
 # line and changes the digits in place, together with the copy of the number in sector 2046 (below)
 printf 'set wdisk=00000000 # Willows disk number\n' > "$STAGE/boot/grub/disk.cfg"
-cp user/*.exe user/*.dll "$STAGE/apps/" 2>/dev/null || true
+[ -n "$OURS_ONLY" ] || cp user/*.exe user/*.dll "$STAGE/apps/" 2>/dev/null || true      # (OURS_ONLY: gencfg.sh)
 mkdir -p "$STAGE/files"; cp -r files/. "$STAGE/files/" 2>/dev/null || true
-cp -r build/firmware/. "$STAGE/files/" 2>/dev/null || true                # the Wi-Fi firmware (tools/wififw.sh, run by gencfg.sh)
+[ -n "$OURS_ONLY" ] || cp -r build/firmware/. "$STAGE/files/" 2>/dev/null || true       # the Wi-Fi firmware (tools/wififw.sh, run by gencfg.sh)
 rm -f "$NEW"; truncate -s 4156M "$NEW"                                   # sparse: the unused part takes no space on the host
 printf 'label: dos\nlabel-id: 0x574c5753\nstart=2048, size=102400, type=83, bootable\nstart=104448, size=18432, type=ef\n' | sfdisk -q "$NEW"
 mke2fs -q -F -t ext2 -d "$STAGE" -E offset=$((2048*512)) "$NEW" 51200k

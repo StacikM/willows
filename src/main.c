@@ -78,6 +78,7 @@ void kmain(u32 magic, u32 mbi_addr){
   splash_step("Looking for your files...",20);
   if(fs_load_disk(cmd)) kputs("Disk: saved files enabled (changes are written to the boot disk)\n");
   else kputs("Disk: no Willows disk found: files and settings stay in RAM and are lost at shutdown\n");
+  update_kept();
   splash_step("Starting the desktop...",97);
   settings_load();
   kprintf("Programs: %d, files: %d\n",app_count(),fs_count());

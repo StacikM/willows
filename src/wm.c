@@ -48,7 +48,9 @@ extern const unsigned char font8x16[128][16];
 #define B_DIALOG 5
 #define B_MSGBOX 6                                                  /* MessageBox, Open / Save As (boxes.inc) */
 #define B_FILEDLG 7
-#define HW(i) (0x10000ull+(u64)(i)*4)
+static u16 wgen[MAXW];                                              /* how often a place in W was used, 1 to 1023: part of the handle, as on Windows. A program that keeps the handle of a window that is gone must not reach somebody's new one */
+#define HW(i) (0x10000ull+(u64)(i)*4+((u64)wgen[i]<<20))
+#define NEWGEN(i) (wgen[i]=(u16)(wgen[i]%1023+1))
 #define COL_FACE 0xD4D0C8
 static const struct font *mono_f; static int cell_w=8, cell_h=16;
 static void mono_init(void){
@@ -89,7 +91,7 @@ static u64 con_win;
 
 static struct wnd *get(u64 h){
   if(h<0x10000 || ((h-0x10000)&3)) return 0;
-  u64 i=(h-0x10000)>>2; return (i<MAXW && W[i].used)? &W[i] : 0;
+  u64 i=((h&0xFFFFF)-0x10000)>>2; return (i<MAXW && W[i].used && HW(i)==h)? &W[i] : 0;
 }
 static u64 hof(struct wnd *w){ return HW(w-W); }
 static void clip_check(void);                                          /* gdi.inc */
@@ -190,6 +192,45 @@ static i64 send_now(u64 h, u32 m, u64 wp, i64 lp){
    PeekMessage only see its own messages (as with Windows' per-thread queues) */
 static void post_to(struct proc *p, u32 tid, u64 h, u32 m, u64 wp, i64 lp){
   u32 n=(p->qh+1)&(MSGQ-1); if(n!=p->qt){ p->q[p->qh]=(struct msg){h,m,wp,lp,tid,kb_event_mods}; p->qh=n; SCHED_WAKE(); }
+}
+/* SendMessage to a window that another thread (of the program, or of another program) made: its procedure runs in that thread, the next time it looks for messages, and the
+   sender waits (taking messages sent to itself meanwhile). NSIS installers need it: the thread that copies the files says "done" that way,
+   and the last page, with a message loop of its own, belongs to the thread of the window. Shown by the other one, it never ended.
+   Willows' own controls are not particular about threads and get theirs at once. On Windows the sender waits as long as it takes; here
+   a thread that has not looked for SENT_MS gets its message called in the sender's thread, as Willows did it always before; if it is
+   another program's, the sender goes on without an answer (that program's code must not run as part of this one). */
+#define NSENT 64
+#define SENT_MS 5000
+static struct sent { volatile u8 st; u8 pid, spid; u32 to, from, m; u64 h, wp; i64 lp, r; } sents[NSENT];  /* from thread `from` of spid to thread `to` of pid. st: 0 free, 1 waits, 2 its procedure is running, 3 done, 4 running and nobody waits any more */
+static i64 send(u64 h, u32 m, u64 wp, i64 lp);
+static int sent_waiting(void){ u32 me=thread_cur_tid(); for(int i=0;i<NSENT;i++) if(sents[i].st==1 && sents[i].pid==cur->pid && sents[i].to==me) return 1; return 0; }
+static void sent_service(void){
+  u32 me=thread_cur_tid(); for(int i=0;i<NSENT;i++){ struct sent *s=&sents[i]; if(s->st!=1 || s->pid!=cur->pid || s->to!=me) continue;
+    s->st=2; i64 r=send(s->h,s->m,s->wp,s->lp); s->r=r; s->st= s->st==4? 0 : 3; SCHED_WAKE(); i=-1; }
+}
+static void sent_cleanup(int pid){                                         /* a program ended */
+  for(int i=0;i<NSENT;i++){ struct sent *s=&sents[i]; if(!s->st) continue;
+    if(s->pid==pid){ s->r=0; s->st= s->spid==pid || s->st==4? 0 : 3; } else if(s->spid==pid) s->st= s->st==2? 4 : 0; }
+}
+static int tid_alive(int pid, u32 tid){
+  struct proc *p=&procs[pid]; if(!p->used) return 0; if(p->teb && *(u32*)((u8*)p->teb+0x48)==tid) return 1;
+  for(int i=0;i<MAXTHR;i++) if(threads[i].used && !threads[i].done && threads[i].pid==pid && threads[i].tid==tid) return 1; return 0;
+}
+static int sent_late;                                                    /* send_to gave up (SendMessageTimeout) */
+static i64 send_to(u64 h, u32 m, u64 wp, i64 lp, u32 limit){               /* SendMessage; limit: of SendMessageTimeout, or 0 */
+  struct wnd *w=get(h); u32 me=thread_cur_tid(); sent_late=0;
+  if(!w || !w->owner || !w->tid || w->tid==me || (w->proc<16 && !(w->kind==K_DIALOG && w->dlgproc)) || IN_KERNEL(w->proc)) return send(h,m,wp,lp);
+  int pid=w->owner, mine=pid==cur->pid; u32 to=w->tid; if(!tid_alive(pid,to)) return mine? send(h,m,wp,lp) : 0;
+  for(int k=0;k<NSENT;k++) if((sents[k].st==1 || sents[k].st==3) && !tid_alive(sents[k].spid,sents[k].from)) sents[k].st=0;   /* its sender was ended */
+  int i=0; while(i<NSENT && sents[i].st) i++; if(i==NSENT) return mine? send(h,m,wp,lp) : 0;
+  struct sent *s=&sents[i]; *s=(struct sent){1,(u8)pid,(u8)cur->pid,to,me,m,h,wp,lp,0}; SCHED_WAKE();
+  thread_note_wait("SendMessage to another thread",h,(u64)__builtin_return_address(0));
+  for(u32 t=ticks; s->st!=3;){ sent_service(); if(s->st==3) break;
+    if(s->st==2 && !tid_alive(pid,to)){ s->st=0; thread_end_wait(); return 0; }                                                   /* it ended in the middle */
+    if(s->st==1 && (!get(h) || (u32)(ticks-t)>=(limit && limit<SENT_MS? limit : SENT_MS))){ s->st=0; thread_end_wait(); if(!get(h)) return 0; if(limit){ sent_late=1; return 0; }
+      kdbg("  [msg] thread %x of %s does not look for messages: %x for its window %s\n",to,procs[pid].name,m,mine? "is handled by the sender" : "is given up"); return mine? send(h,m,wp,lp) : 0; }
+    idle_wait(); }
+  i64 r=s->r; s->st=0; thread_end_wait(); return r;
 }
 static int wm_trace(void){ static int t=-1; if(t<0){ struct ramfile *f=fs_find("/System/apitrace.cfg"); t= f && !f->isdir; } return t; }   /* TRACE=1: log window activity */
 void wm_dump_queue(int pid){                                       /* Ctrl+F12: what sits in a process's message queue */
@@ -368,7 +409,7 @@ static void kill_window(int i){                         /* silent removal (owner
 static void gdi_cleanup(int pid); static i32 WINAPI w_DestroyMenu(u64 h);
 void wm_cleanup(int pid){
   extern void shellapi_cleanup(int pid); hooks_cleanup(pid); gdi_cleanup(pid); icon_cleanup(pid); menus_cleanup(pid); shellapi_cleanup(pid);
-  for(int i=0;i<MAXW;i++) if(W[i].used && W[i].owner==pid) kill_window(i);
+  sent_cleanup(pid); for(int i=0;i<MAXW;i++) if(W[i].used && W[i].owner==pid) kill_window(i);
   for(int i=0;i<MAXCLS;i++) if(classes[i].used && classes[i].owner==pid) classes[i].used=0;   /* its window classes go with it */
   if(!get(g_track_leave)) g_track_leave=0;
   if(!g_focus) g_focus=top_visible(); dirty=1;
@@ -397,7 +438,7 @@ static u64 WINAPI w_CreateWindowExA(u32 ex, const char *cls, const char *name, u
   int msgonly= parent==(u64)-3;                                                    /* HWND_MESSAGE: never shown, not in the window list */
   if(msgonly){ parent=0; style&=~(WS_VISIBLE|WS_CHILD); }
   int idx=-1; for(int i=0;i<MAXW;i++) if(!W[i].used){ idx=i; break; } if(idx<0){ kdbg("  [wm] window table full\n"); win32_set_last_error(8); return 0; }
-  struct wnd *w=&W[idx]; memset(w,0,sizeof *w); w->used=1; w->owner=cur->pid; w->tid=thread_cur_tid(); cpy(w->cls,cls,24);
+  struct wnd *w=&W[idx]; memset(w,0,sizeof *w); NEWGEN(idx); w->used=1; w->owner=cur->pid; w->tid=thread_cur_tid(); cpy(w->cls,cls,24);
   w->seq=++g_seq;
   if(!c){ int ct=ctrl_type_for(cls,style); if(ct && (style&WS_CHILD) && (ct>=CT_LIST || is_dialog_wnd(parent))){ w->used=0; u64 hh=make_ctrl(parent,ct,name,style,x,y,cw,ch,menu); if(hh){ dirty=1; } return hh; } }
   if(c){ w->proc=c->proc; w->kind=K_APP; }
@@ -532,7 +573,7 @@ static u64 WINAPI w_GetAncestor(u64 h, u32 flags){                              
   return h;
 }
 static i64 WINAPI w_CallWindowProcA(u64 proc, u64 h, u32 m, u64 wp, i64 lp){ return call_proc(proc,h,m,wp,lp); }
-static i64 WINAPI w_SendMessageA(u64 h, u32 m, u64 wp, i64 lp){ return send(h,m,wp,lp); }
+static i64 WINAPI w_SendMessageA(u64 h, u32 m, u64 wp, i64 lp){ return send_to(h,m,wp,lp,0); }
 static i32 WINAPI w_PostMessageA(u64 h, u32 m, u64 wp, i64 lp){ post(h,m,wp,lp); return 1; }
 static void WINAPI w_PostQuitMessage(i32 c){ cur->quit=1; cur->quit_code=c; }
 static u64 WINAPI w_LoadCursorA(u64 i, const char *n){ return (!i && (u64)n<0x10000)? (u64)n : 1; }   /* IDC_ARROW 32512, IDC_HAND 32649 ... */
@@ -1137,7 +1178,7 @@ int wm_screen_h(void){ return wm_on? work_area().h-2*FRAME-TITLE_H-70 : (int)gfx
 static struct wnd *surface(void){
   for(int i=0;i<MAXW;i++) if(W[i].used && W[i].kind==K_SURFACE && W[i].owner==cur->pid) return &W[i];
   int idx=-1; for(int i=0;i<MAXW;i++) if(!W[i].used){ idx=i; break; } if(idx<0) return 0;
-  struct wnd *w=&W[idx]; memset(w,0,sizeof *w); w->used=1; w->owner=cur->pid; w->kind=K_SURFACE; w->proc=4;
+  struct wnd *w=&W[idx]; memset(w,0,sizeof *w); NEWGEN(idx); w->used=1; w->owner=cur->pid; w->kind=K_SURFACE; w->proc=4;
   w->pw=wm_screen_w(); w->ph=wm_screen_h(); w->stride=w->pw; w->w=w->pw+2*FRAME; w->h=w->ph+FRAME+TITLE_H+FRAME; w->x=work_area().x+24+16*nz; w->y=work_area().y+16+16*nz; w->style=WS_VISIBLE|WS_CAPTION; cpy(w->cls,"GDI",24);
   w->pix=heap_alloc((u64)w->pw*w->ph*4); if(!w->pix){ w->used=0; return 0; } w->ownpix=1;
   for(i32 k=0;k<w->pw*w->ph;k++) w->pix[k]=0x202020;
@@ -1238,7 +1279,7 @@ int wm_key_state(int vk){
 /* ---- the kernel-owned Console window (text of console programs and kernel errors) ---- */
 static void create_console(void){
   int idx=-1; for(int i=0;i<MAXW;i++) if(!W[i].used){ idx=i; break; } if(idx<0) return;
-  struct wnd *w=&W[idx]; memset(w,0,sizeof *w); w->used=1; w->owner=0; w->kind=K_CONSOLE; w->proc=4;
+  struct wnd *w=&W[idx]; memset(w,0,sizeof *w); NEWGEN(idx); w->used=1; w->owner=0; w->kind=K_CONSOLE; w->proc=4;
   w->style=WS_CAPTION|WS_VISIBLE; w->exstyle=0; cpy(w->cls,"CONSOLE",24);
   mono_init(); w->x=work_area().x+120+20*nz; w->y=work_area().y+60+20*nz; w->w=CON_COLS*cell_w+4+2*FRAME; w->h=CON_ROWS*cell_h+4+FRAME+TITLE_H+FRAME;
   settext(w,tr("Console")); w->visible=1; con_win=hof(w); Z[nz++]=con_win; created=1; dirty=1;
@@ -1463,7 +1504,7 @@ static int click_in_context(u64 h, int mx, int my){
   if(w->kind!=K_EDIT && !(w->style&WS_CHILD)) set_focus(first_edit(h)?:h);
   return 1;
 }
-int wm_has_msg(void){ struct proc *p=cur; u32 me=thread_cur_tid(); for(u32 i=p->qt;i!=p->qh;i=(i+1)&(MSGQ-1)) if(msg_matches(&p->q[i],me,0,0,0)) return 1; return 0; }
+int wm_has_msg(void){ if(sent_waiting()) return 1; struct proc *p=cur; u32 me=thread_cur_tid(); for(u32 i=p->qt;i!=p->qh;i=(i+1)&(MSGQ-1)) if(msg_matches(&p->q[i],me,0,0,0)) return 1; return 0; }
 static i32 pop_msg_ex(u8 *msg, u64 h, u32 lo, u32 hi, int remove){
   struct proc *p=cur; u32 me=thread_cur_tid();
   for(u32 i=p->qt;i!=p->qh;i=(i+1)&(MSGQ-1)){
@@ -1488,14 +1529,14 @@ static i32 WINAPI w_GetMessageA(u8 *msg, u64 h, u32 lo, u32 hi){
   thread_note_wait("GetMessage",h,(u64)CALLER());
   for(;;){
     if(cur->quit){ cur->quit=0; memset(msg,0,48); *(u32*)(msg+8)=WM_QUIT; *(u64*)(msg+16)=cur->quit_code; thread_end_wait(); return 0; }
-    wm_service();
+    wm_service(); if(sent_waiting()){ sent_service(); thread_note_wait("GetMessage",h,(u64)CALLER()); continue; }
     if(pop_msg_ex(msg,h,lo,hi,1)){ thread_end_wait(); return 1; }
     idle_wait();
   }
 }
 static i32 WINAPI w_PeekMessageA(u8 *msg, u64 h, u32 lo, u32 hi, u32 rm){
   if(cur->quit){ if(rm&1) cur->quit=0; memset(msg,0,48); *(u32*)(msg+8)=WM_QUIT; *(u64*)(msg+16)=cur->quit_code; return 1; }
-  wm_service(); return pop_msg_ex(msg,h,lo,hi,rm&1);                 /* PM_REMOVE = 1; PM_NOREMOVE leaves it queued */
+  wm_service(); sent_service(); return pop_msg_ex(msg,h,lo,hi,rm&1);                /* PM_REMOVE = 1; PM_NOREMOVE leaves it queued */
 }
 /* PostThreadMessage: a message with no window for one thread (of any process) */
 static i32 WINAPI w_PostThreadMessageA(u32 tid, u32 m, u64 wp, i64 lp){

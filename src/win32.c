@@ -623,6 +623,7 @@ static const struct export *tab(int t, unsigned *n){
     case 29: { extern const struct export schannel_exports[]; extern const unsigned schannel_nexports; *n=schannel_nexports; return schannel_exports; }   /* TLS for programs (schannel.c) */
     case 30: { extern const struct export crypt32_exports[]; extern const unsigned crypt32_nexports; *n=crypt32_nexports; return crypt32_exports; }   /* certificates (crypt32.c) */
     case 31: { extern const struct export lang_exports[]; extern const unsigned lang_nexports; *n=lang_nexports; return lang_exports; }   /* locales and code pages (lang.c) */
+    case 32: *n=update_nexports; return update_exports;                 /* WillowsUpdateInfo (update.c) */
     case 1: *n=sizeof exports/sizeof *exports; return exports;
     case 2: *n=fs_nexports; return fs_exports;
     case 3: *n=net_nexports; return net_exports;
@@ -640,8 +641,8 @@ static const struct export *tab(int t, unsigned *n){
     default: *n=inet_nexports; return inet_exports;
   }
 }
-static const signed char tab_order[32]={0,24,25,22,16,17,19,20,18,21,23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,26,27,28,29,30,31};   /* lookup order: first match wins */
-#define FOR_ALL(e) for(int _o=0,_t;_o<32&&(_t=tab_order[_o],1);_o++) for(unsigned _n, _i=(tab(_t,&_n),0); _i<_n; _i++) for(const struct export *e=tab(_t,&_n)+_i; e; e=0)
+static const signed char tab_order[33]={0,24,25,22,16,17,19,20,18,21,23,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,26,27,28,29,30,31,32};   /* lookup order: first match wins */
+#define FOR_ALL(e) for(int _o=0,_t;_o<33&&(_t=tab_order[_o],1);_o++) for(unsigned _n, _i=(tab(_t,&_n),0); _i<_n; _i++) for(const struct export *e=tab(_t,&_n)+_i; e; e=0)
 static void *resolve_exact(const char *dll, const char *name){
   FOR_ALL(e) if(dll_eq(dll,e->dll) && strcmp(name,e->name)==0) return e->fn;
   return NULL;

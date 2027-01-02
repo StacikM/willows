@@ -7,6 +7,7 @@
 #include "winui.h"
 #include "draw.h"
 #include "web/image.h"
+#include "update.h"
 
 #define SIDE 214
 #define ROWH 62
@@ -70,7 +71,7 @@ static void set_opt(int o, int v){
 }
 
 /* ---- things that can be clicked ---- */
-enum { H_NONE, H_PAGE, H_TOGGLE, H_VALUE, H_SLIDER, H_PICTURE, H_BEEP, H_RESTART, H_LAYOUT };
+enum { H_NONE, H_PAGE, H_TOGGLE, H_VALUE, H_SLIDER, H_PICTURE, H_BEEP, H_RESTART, H_LAYOUT, H_CHECK, H_UPDATE };
 static struct hit { int x, y, w, h, id, o, v; } hits[80]; static int nhits; static int mx, my;
 static struct hit drag;                                    /* the slider being dragged */
 static int hit(int x, int y, int w, int h, int id, int o, int v){                 /* returns 1 when the mouse is on it */
@@ -324,11 +325,30 @@ static void p_about(void){
   u64 t = API(kernel32, GetTickCount64)() / 60000; if(t < 60) snprintf(b, sizeof b, T("%llu min"), t); else snprintf(b, sizeof b, T("%llu h %llu min"), t / 60, t % 60); info("On for", b);
   info("Programs", T("Windows programs (they see Windows 10)"));
 }
-#define NPAGE 9
+static void p_update(void){                                /* (apps/update.h; the kernel checks and writes it: src/update.c) */
+  char b[120]; const char *s = query("version"); int st = up.state, right = cx + cwid - 14;
+  head("This version"); snprintf(b, sizeof b, "Willows %s", s ? s : ""); info("Installed", b);
+  head("Updates");
+  if(st == UP_CHECKING) row("Looking for a newer version...", 0, 0);
+  else if(st == UP_WORKING){
+    snprintf(b, sizeof b, "%d %%", up.percent); int m = row(up.step, 0, 290), w = 200, x = right - 4 - w, d = w * up.percent / 100;
+    txtc(x - 14 - tw(f_reg, b, -1), m, 0, f_reg, b, C_MUTED); rr(x, m - 3, w, 6, 3, 0xD5D9E0); if(d > 5) rr(x, m - 3, d, 6, 3, accent);
+  }
+  else if(st == UP_DONE){ int m = row("The new version is installed", "It starts when the PC is restarted", 150); button(right, m, "Restart now", H_RESTART, 1); }
+  else if(st == UP_NEWER){
+    snprintf(b, sizeof b, T("%s, %d MB to download"), up.info.version, (int)((up.info.packed + 999999) / 1000000)); int m = row("There is a newer version", b, 170); button(right, m, "Update now", H_UPDATE, 1);
+    para("Your files, programs and settings stay. Do not turn the PC off while it installs.");
+    if(up.info.notes[0]){ head("What is new"); char t[300]; for(const char *p = up.info.notes; *p;){ int n = 0; while(p[n] && p[n] != '\n') n++; snprintf(t, sizeof t, "%.*s", n < 299 ? n : 299, p); if(n) para(t); p += n + (p[n] != 0); } }
+  }
+  else { int m = row(st == UP_NONE ? "Willows is up to date" : st == UP_FAILED ? "That did not work" : "Updates from the internet", st == UP_NONE || st == UP_FAILED ? 0 : "Willows only looks when you press this", 210); button(right, m, "Check for updates", H_CHECK, st != UP_NONE);
+    if(st == UP_FAILED) para(up.why); }
+}
+#define NPAGE 10
 #define P_KEYS 5
+#define P_UPDATE 8
 static const struct { const char *name; u32 col; void (*draw)(void); } pages[NPAGE] = {      /* lang: pages */
   {"Appearance", 0x8B5CF6, p_look}, {"Taskbar", 0x0EA5E9, p_bar}, {"Display", 0x3B82F6, p_display}, {"Sound", 0xEC4899, p_sound}, {"Mouse & touchpad", 0x0D9488, p_mouse},
-  {"Keyboard, language", 0x64748B, p_keys}, {"Date & time", 0xF97316, p_clock}, {"Power & speed", 0x16A34A, p_power}, {"About", 0x475569, p_about} };      /* lang: end */
+  {"Keyboard, language", 0x64748B, p_keys}, {"Date & time", 0xF97316, p_clock}, {"Power & speed", 0x16A34A, p_power}, {"Updates", 0x2563EB, p_update}, {"About", 0x475569, p_about} };      /* lang: end */
 static void page_icon(int i, float x, float y0){           /* a 24 x 24 tile */
   u32 w = 0xFFFFFF, c = pages[i].col; rrg(x, y0, 24, 24, 6.5f, mix(c, 0xFFFFFF, 30), c, 255); float a = x + 12, b = y0 + 12;
   switch(i){
@@ -340,7 +360,8 @@ static void page_icon(int i, float x, float y0){           /* a 24 x 24 tile */
     case P_KEYS: rbox(a - 8, b - 5.5f, 16, 11, 2.5f, c, w, 1.5f); for(int k = 0; k < 4; k++) disc(a - 4.5f + k * 3, b - 1.6f, 0.9f, w, 255); seg(a - 3, b + 2.2f, a + 3, b + 2.2f, 1.5f, w); break;
     case 6: ring(a, b, 6.7f, 1.6f, w); seg(a, b - 3.6f, a, b, 1.6f, w); seg(a, b, a + 2.8f, b + 1.4f, 1.6f, w); break;
     case 7: ring(a, b + 0.6f, 6, 1.6f, w); rect((int)a - 2, (int)b - 7, 4, 4, mix(c, 0xFFFFFF, 20)); seg(a, b - 7, a, b - 0.5f, 1.6f, w); break;
-    case 8: ring(a, b, 7, 1.6f, w); disc(a, b - 3.2f, 1.1f, w, 255); seg(a, b, a, b + 3.4f, 1.8f, w); break;
+    case P_UPDATE: seg(a, b - 6.5f, a, b + 2, 1.8f, w); seg(a - 3.6f, b - 1.4f, a, b + 2.2f, 1.8f, w); seg(a + 3.6f, b - 1.4f, a, b + 2.2f, 1.8f, w); seg(a - 5.5f, b + 6, a + 5.5f, b + 6, 1.8f, w); break;
+    case 9: ring(a, b, 7, 1.6f, w); disc(a, b - 3.2f, 1.1f, w, 255); seg(a, b, a, b + 3.4f, 1.8f, w); break;
   }
 }
 static void render(void){
@@ -370,6 +391,7 @@ static void click(void){
       case H_PICTURE: choose_picture(); break;
       case H_BEEP: API(user32, MessageBeep)(0); break;
       case H_RESTART: API(user32, ExitWindowsEx)(2, 0); break;
+      case H_CHECK: case H_UPDATE: up_start(h.id == H_UPDATE); API(user32, SetTimer)(hwnd, 2, 150, 0); break;      /* (the bar moves) */
     }
     invalidate(); return;
   }
@@ -386,7 +408,8 @@ static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
       if(memcmp(&now, &was, sizeof now)){ was = now; invalidate(); } return 0; }
     case WM_LBUTTONDOWN: mx = (short)(lp & 0xFFFF); my = (short)((lp >> 16) & 0xFFFF); click(); return 0;
     case WM_LBUTTONUP: if(drag.id){ if(drag.o == O_VOLUME) API(user32, MessageBeep)(0); drag.id = 0; API(user32, ReleaseCapture)(); invalidate(); } return 0;
-    case 0x113: if(!drag.id && page > 1 && page != 4 && page != P_KEYS){ refresh(); invalidate(); } return 0;                /* WM_TIMER: the clock, the volume keys, the battery */
+    case 0x113: if(wp == 2){ if(up.state != UP_CHECKING && up.state != UP_WORKING) API(user32, KillTimer)(h, 2); if(page == P_UPDATE) invalidate(); return 0; }
+      if(!drag.id && page > 1 && page != 4 && page != P_KEYS){ refresh(); invalidate(); } return 0;                /* WM_TIMER: the clock, the volume keys, the battery */
     case WM_KEYDOWN: {
       if(wp == 0x26) go(page - 1); else if(wp == 0x28) go(page + 1); else if(wp == 0x21 || wp == 0x22){ scroll += wp == 0x22 ? ch - 80 : 80 - ch; clamp_scroll(); invalidate(); }
       return 0; }
@@ -402,6 +425,7 @@ static LRESULT WINAPI wndproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
 int main(int argc, char **argv){
   HANDLE hi = API(kernel32, GetModuleHandleA)(0); load_all(); draw_init(cw, ch); f_title = mkfont(22, 700); make_thumbs();
   if(argc > 1) for(int i = 0; i < NPAGE; i++) if((argv[1][0] | 32) == (pages[i].name[0] | 32) && (argv[1][1] | 32) == (pages[i].name[1] | 32)) page = i;
+  if(argc > 2 && page == P_UPDATE) up.url = argv[2];       /* updates from somewhere else (tests); they have to be signed just the same */
   WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = wndproc; wc.hInstance = hi; wc.lpszClassName = "WSETTINGS"; wc.hCursor = API(user32, LoadCursorA)(0, (const char*)32512ull);
   API(user32, RegisterClassA)(&wc);
   hwnd = API(user32, CreateWindowExA)(0, "WSETTINGS", T("Settings"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, cw, ch, 0, 0, hi, 0);

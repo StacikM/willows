@@ -96,6 +96,7 @@ void audio_proc_exit(int pid); void winmm_proc_exit(int pid);
 void usb_init(void); void usb_poll(void); void usb_service(void); int usb_disks(void); int usb_disk_ok(int d); u32 usb_disk_plug(int d);
 void usb_disk_drain(void); void usb_write_pump(void); u32 usb_write_queued(void); int usb_write_failed(void); int usb_disk_read(int d, u32 lba, u32 n, void *buf); int usb_disk_write(int d, u32 lba, u32 n, const void *buf); u64 usb_disk_sectors(int d); const char *usb_disk_name(int d);
 void ci_push(int vk, int ch, int down); void ci_key(int vk, int ch); int ci_count(void); int ci_pop(int *vk, int *ch, int *down, int *st, int remove); void ci_flush(void);   /* console input events */
+extern volatile u32 panic_key;         /* when Ctrl+Alt+Shift+F12 was pressed; 0: it was not (proc.c) */
 int kb_event(int *vk, int *ch); void kb_flush(void);   /* key-down events: virtual-key code + translated char */
 int wm_key_state(int vk); extern u8 kb_event_mods; extern int kb_event_sc, kb_event_latin;
 void wm_dirty(void); extern int kb_nlayouts; int kb_layout_at(int i); void kb_set_layouts(const char *v); void kb_set_latin(int k); void kb_set_russian(int on); void kb_switch(void); int kb_current(void); int kb_key_of(int lay, int code); int kb_vk_of(int lay, int sc); int kb_char_of(int lay, int sc, int sh, int ag, int cl);
@@ -223,7 +224,7 @@ extern int proc_last_exit[MAXPROC]; void proc_hold(int pid, int first); void pro
 #define WIN_HI 0x2000000ull
 #define A32_LO 0x60000000ull
 #define A32_HI 0x7FE00000ull
-u64 mm_space_new(int pid); void mm_space_free(int pid); int mm_space_map(int pid, u64 va, u64 n); u64 mm_space_use(u64 cr3); int mm_space_has(u64 a);
+void mm_tables_changed(void); u64 mm_space_new(int pid); void mm_space_free(int pid); int mm_space_map(int pid, u64 va, u64 n); u64 mm_space_use(u64 cr3); int mm_space_has(u64 a);
 int mm_plain(u64 a, u64 n); void *vmem_alloc32(u64 n); void *vmem_alloc_stack32(u64 n);
 void mm_shared_page(void *page); const void *mm_phys(u64 a, u64 len); void usd_init(void); void usd_tick(void); u32 cpu_mhz(void); void cpu_vendor(char *out); const u8 *boot_smbios(u32 *len);
 u64 mm_free(void); u64 mm_total(void);
@@ -323,9 +324,15 @@ const char *disk_name(int d); const char *disk_serial(int d); u32 disk_queued(in
 /* screen.c: the screen's size, chosen in Settings, set by GRUB at the next start; desktop.c: a question with two buttons */
 void screen_start(const char *cmdline); int screen_query(int next); int screen_choose(int size);
 void desktop_ask(const char *title, const char *text, const char *yes, const char *no, void (*cb)(int yes));
+/* update.c: updates from the internet. struct update_info is the same in apps/update.h */
+struct update_head { u32 raw, packed; u64 built; u8 sum[32]; char version[64]; const char *notes, *names; };
+struct update_info { u64 built; u32 packed, raw; char version[64], notes[2000]; };
+int update_head(const u8 *h, u64 n, struct update_head *o); void update_sum(const u8 *p, u64 n); int update_sum_is(const u8 *want); int update_keep(const char *names); void update_kept(void);
+int fs_keep_boot(const char *names, int (*listed)(const char *names, const char *n));      /* fs.c: files of the system partition that are not listed become saved files; how many were not on the disk yet */
 #define DISK_INFO_LBA 2046
 struct disk_info { u32 id; u64 built; char version[64]; }; int disk_info(int d, struct disk_info *o);
 int fs_load_disk(const char *cmdline); int fs_persistence(void); int fs_disk(void); int fs_willows_disk(int d, const char **why); u32 fs_disk_end(void); void fs_hold(int on); int fs_held(void);
+void install_finish(int pid); extern const struct export update_exports[]; extern const unsigned update_nexports;
 extern const struct export install_exports[]; extern const unsigned install_nexports;   /* install.c: installing on a drive, updating */
 #define H_NUL 0x13                                             /* the NUL device: takes everything, has nothing (the console's handles are 3, 7 and 11) */
 #define H_CONOUT 0x17                                          /* CONOUT$, CONIN$: the console itself, whatever stands in for the standard handles */

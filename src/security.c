@@ -173,7 +173,7 @@ static BOOL WINAPI s_GetTokenInformation(HANDLE t, int cls, u8 *out, DWORD n, DW
     case 20: sz=4; break;                                                                /* TokenElevation: not elevated */
     case 25: sz=16+medium_label(b+16); *(u8**)b=out+16; *(u32*)(b+8)=0x60; break;       /* TokenIntegrityLevel: medium */
     case 29: sz=4; break;                                                                /* TokenIsAppContainer: no */
-    case 31: sz=4; break;                                                                /* TokenAppContainerNumber */
+    case 31: sz=8; break;                                                                /* TokenAppContainerSid: a null pointer (all 8 bytes: Firefox uses it). TokenLogonSid (28) is left unanswered: with it Firefox's sandbox gets further, to a check of its own that stops the program */
     default: sz=4; break;
   }
   if(ret) *ret=sz; if(!out || n<sz) ERR(122); memcpy(out,b,sz); return 1;

@@ -328,10 +328,10 @@ static i64 wide_msg(u64 h, u32 m, u64 wp, i64 lp, int post_it){
   char a[600];
   if(m == WM_SETTEXT || m == LB_ADDSTRING || m == CB_ADDSTRING || m == LB_INSERTSTRING || m == CB_INSERTSTRING || m == EM_REPLACESEL || m == CB_FINDSTRING || m == LB_FINDSTRING || m == CB_SELECTSTRING){
     if(post_it){ wd_to_a((const u16 *)lp, a, sizeof a); post(h, m, wp, (i64)a); return 1; }
-    char *p = wide_in((const u16 *)lp, a, sizeof a); i64 r = send(h, m, wp, (i64)p); wide_done(p, a); return r; }
+    char *p = wide_in((const u16 *)lp, a, sizeof a); i64 r = send_to(h, m, wp, (i64)p, 0); wide_done(p, a); return r; }
   else if(!post_it && (m == WM_GETTEXT || m == LB_GETTEXT || m == CB_GETLBTEXT || m == WM_GETTEXTLENGTH || m == LB_GETTEXTLEN || m == CB_GETLBTEXTLEN)){ if(m == WM_GETTEXT && (i32)wp <= 0) return 0; return wide_get(h, m, wp, (u16 *)lp); }
   if(post_it){ post(h, m, wp, lp); return 1; }
-  return send(h, m, wp, lp);
+  return send_to(h, m, wp, lp, 0);
 }
 static i64 WINAPI w_SendMessageW(u64 h, u32 m, u64 wp, i64 lp){ return wide_msg(h, m, wp, lp, 0); }
 static i64 WINAPI w_SendDlgItemMessageW(u64 dlg, i32 id, u32 m, u64 wp, i64 lp){ struct wnd *c = dlg_item(dlg, id); return c ? wide_msg(hof(c), m, wp, lp, 0) : 0; }

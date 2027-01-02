@@ -11,8 +11,8 @@ is there twice, and none is left over. (The installer and the Terminal are in En
 import re, sys, pathlib
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FILES = [p for p in sorted((ROOT / "src").glob("*")) if p.suffix in (".c", ".inc", ".cpp") and p.name != "lang_ru.inc"]
-APPS = [ROOT / "apps" / n for n in ("files.c", "settings.c", "notes.c")]
-HELPERS = {"files.c": "cmd_button menu_add", "settings.c": "head para row toggle switch_row swatches slider choice button info N", "src": "tray_note text_tr shutdown_screen"}
+APPS = [ROOT / "apps" / n for n in ("files.c", "settings.c", "notes.c", "update.h")]
+HELPERS = {"files.c": "cmd_button menu_add", "settings.c": "head para row toggle switch_row swatches slider choice button info N", "src": "tray_note text_tr shutdown_screen fail_tr"}
 STR = r'"(?:[^"\\]|\\.)*"'
 
 def unquote(s): return s[1:-1].encode("utf-8").decode("unicode_escape").encode("latin-1").decode("utf-8")

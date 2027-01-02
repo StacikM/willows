@@ -238,7 +238,8 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
 ## Windows, GDI and dialogs
 - `src/wm.c` is the window manager: message queues per thread, window classes and atoms, `SetWindowPos` with the
   `WM_WINDOWPOSCHANGING/CHANGED` sequence, `WM_NCCALCSIZE`/`WM_NCHITTEST` (programs that draw their own title bar, like Firefox, get
-  no Willows frame), owned popups kept above their owner, right-clicks (`WM_RBUTTONDOWN/UP`, `WM_CONTEXTMENU`), maximize/minimize.
+  no Willows frame), `SendMessage` between threads of a program (the procedure runs in the window's thread when that one looks for messages,
+  `send_to`; after 5 s without that, in the sender's), owned popups kept above their owner, right-clicks (`WM_RBUTTONDOWN/UP`, `WM_CONTEXTMENU`), maximize/minimize.
 - Input for programs that are a little late: a `WM_MOUSEMOVE` nobody has read yet is changed to the newest position, `GetKeyState` answers
   for the message being handled (each message carries Shift, Ctrl and Alt), and `WM_CHAR` goes in front of the keys that came after.
 - Vulkan: Willows has no graphics driver, but Google's SwiftShader (`vk_swiftshader.dll`, which draws on the CPU) works when it lies next to a
@@ -347,6 +348,13 @@ from can be installed, erasing needs the word ERASE, and the program asks for th
 - With "bring my files along", the saved-data area is copied as it is on the disk; saving pauses meanwhile (`fs_hold`).
 - An update copies the system part only, from the newest other Willows disk. The running system can update itself: everything it uses is
   in memory.
+- Updates from the internet (`src/update.c`, `apps/update.h`, made by `tools/release.sh`) are two files of a GitHub release: a small
+  signed one with the version, the news, the SHA-256 and the names of what is in it, and the packed system part. The program downloads and
+  unpacks; the kernel checks the signature (ECDSA P-256, `src/updatekey.h`), that it is newer, and the checksum of what it writes. Only
+  pieces that differ are written, the version (sector 2046) and the boot sector last, so an update that was cut off can be done again.
+  If its program is closed or the PC is turned off in the usual way meanwhile, the kernel finishes it (`install_finish`). Programs and
+  files of the system partition that the update does not have move to the saved files first (`C:\System\Kept` for programs, which are
+  registered from there at every start).
 - What is on a drive is read by `src/rust/src/parts.rs` (partition tables and file systems, untrusted data).
 - The UEFI partition has GRUB twice, as `EFI/BOOT/BOOTX64.EFI` and as `EFI/Microsoft/Boot/bootmgfw.efi`: some laptops only try the
   second path on a built-in drive.
@@ -409,9 +417,9 @@ ES modules, Web Workers, canvas, media, iframes.
 - **System queries** (`src/nt.c`): `NtQuerySystemInformation`, `NtQueryInformationProcess/Token`, `NtQueryObject`, version queries.
 
 ## Test programs
-`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 68
+`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 72
 checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `shelltest` (MinGW-w64 too) checks shortcuts, icons, the
-tray, the taskbar and what installers, git and Firefox Portable need: 40 checks; `shelltest gui` shows the first ones, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 63 checks.
+tray, the taskbar and what installers, git and Firefox Portable need: 40 checks; `shelltest gui` shows the first ones, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 64 checks.
 `tlstest` (MinGW-w64) checks Windows' encryption, certificates, socket events and what git's helpers need, with github.com; `tlstest local` also with
 `tools/dev/tls_server.py` on the PC that runs the VM: 31 checks. `nettest` checks HTTP, `dlltest`
 the DLL loader, `jstest "1+2"` QuickJS.
@@ -441,6 +449,10 @@ A **freeze** ends there too: kernel code is never preempted, so an endless loop 
 which notices that `schedule()` has not been called (`freeze_check` in `src/proc.c`). After 5 seconds the log says where the kernel
 is (`[freeze]`); after 40 a program whose Windows call never ends is closed, and a loop in the kernel's own context panics. Drivers
 that wait for slow hardware call `kernel_alive()` whenever an answer came. A loop with interrupts off is not noticed.
+
+**Ctrl+Alt+Shift+F12** panics at once (`panic_wanted` in `src/proc.c`): the report names what was running, for a PC that hangs without
+panicking by itself. The keyboard driver only notes the keys; the timer interrupt does the rest, so it works as long as interrupts do.
+A page fault in the kernel that is repaired and comes back 10,000 times with interrupts off, which nothing else could notice, panics too.
 
 Test it with `panic c`, `panic rust`, `panic fault` or `panic hang` in the Terminal (this really halts the machine; `panic hangcall`
 only closes the Terminal). `tools/dev/mktest.sh` runs them headless (see

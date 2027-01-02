@@ -297,7 +297,41 @@ static void hook_checks(HANDLE w, HANDLE dc){
   check("SetWindowsHookEx: the newest hook first, then the next", hook1 && hook2 && both == 21 && hook_order == 211 && API(user32, UnhookWindowsHookEx)(hook1) && !API(user32, UnhookWindowsHookEx)(hook1));
   check("WindowFromDC", API(user32, WindowFromDC)(dc) == w && !API(user32, WindowFromDC)(0));
 }
-static void window_checks(void){
+/* SendMessage between threads: the procedure runs in the window's own thread, and the sender takes what is sent to it meanwhile */
+IMP(user32, BOOL, IsWindow, (HANDLE))
+IMP(advapi32, BOOL, OpenProcessToken, (HANDLE, DWORD, HANDLE*))
+IMP(advapi32, BOOL, GetTokenInformation, (HANDLE, int, void*, DWORD, DWORD*))
+static HANDLE other_w, main_w; static DWORD seen_tid, back_tid; static volatile int other_go;
+static LRESULT WINAPI tidproc(HANDLE h, UINT m, WPARAM wp, LPARAM lp){
+  if(m == 0x8001){ seen_tid = API(kernel32, GetCurrentThreadId)(); return API(user32, SendMessageA)(main_w, 0x8002, wp + 1, 0) * 2; }
+  if(m == 0x8002){ back_tid = API(kernel32, GetCurrentThreadId)(); return (LRESULT)wp + 10; }
+  return API(user32, DefWindowProcA)(h, m, wp, lp);
+}
+static DWORD WINAPI other_thread(void *tid){
+  *(DWORD *)tid = API(kernel32, GetCurrentThreadId)(); other_w = API(user32, CreateWindowExA)(0, "WTID", "", 0x80000000u, 0, 0, 10, 10, 0, 0, 0, 0); other_go = 1;
+  MSG m; while(API(user32, GetMessageA)(&m, 0, 0, 0) && m.message != 0x8003) API(user32, DispatchMessageA)(&m);
+  API(user32, DestroyWindow)(other_w); return 0;
+}
+static void thread_message_checks(void){
+  WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = tidproc; wc.lpszClassName = "WTID"; API(user32, RegisterClassA)(&wc); DWORD tid = 0;
+  main_w = API(user32, CreateWindowExA)(0, "WTID", "", 0x80000000u, 0, 0, 10, 10, 0, 0, 0, 0); HANDLE t = API(kernel32, CreateThread)(0, 0x100000, other_thread, &tid, 0x10000, 0);
+  for(int i = 0; i < 500 && !other_go; i++) API(kernel32, Sleep)(1);
+  LRESULT r = API(user32, SendMessageA)(other_w, 0x8001, 5, 0);
+  check("SendMessage runs in the thread of the window", r == 32 && tid && seen_tid == tid);
+  check("a thread that waits in SendMessage takes what is sent to it", back_tid == API(kernel32, GetCurrentThreadId)());
+  API(user32, PostMessageA)(other_w, 0x8003, 0, 0); API(kernel32, WaitForSingleObject)(t, 2000); HANDLE old = main_w; API(user32, DestroyWindow)(main_w);
+  main_w = API(user32, CreateWindowExA)(0, "WTID", "", 0x80000000u, 0, 0, 10, 10, 0, 0, 0, 0);
+  check("the handle of a window that is gone is not that of a new one", main_w && main_w != old && !API(user32, IsWindow)(old) && API(user32, IsWindow)(main_w)); API(user32, DestroyWindow)(main_w);
+  HANDLE tok = 0; U64 sid[10]; memset(sid, 0xAB, sizeof sid); DWORD n = 0; API(advapi32, OpenProcessToken)((HANDLE)-1, 8, &tok);
+  check("GetTokenInformation: no app container (a whole null pointer)", API(advapi32, GetTokenInformation)(tok, 31, sid, sizeof sid, &n) && n >= 8 && !sid[0]);
+}
+/* `apitest3 bigmem`, started by wowtest: threads whose stacks are in gigabytes of the address space that nobody used before, while a 32-bit program runs */
+static DWORD WINAPI bigmem_thread(void *p){ volatile char b[20000]; for(int i = 0; i < 150; i++){ b[(i * 997) % 20000] = (char)i; API(kernel32, Sleep)(1); } (void)p; return 0; }
+static int bigmem(void){
+  HANDLE t[4]; for(int i = 0; i < 4; i++){ if(!API(kernel32, VirtualAlloc)(0, 3ull << 30, 0x2000, 4)) return 1; t[i] = API(kernel32, CreateThread)(0, 0x100000, bigmem_thread, 0, 0, 0); if(!t[i]) return 2; }
+  for(int i = 0; i < 4; i++) if(API(kernel32, WaitForSingleObject)(t[i], 20000)) return 3; return 9;
+}
+static void window_checks(void){ thread_message_checks();
   WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = plainproc; wc.lpszClassName = "WPLAIN"; API(user32, RegisterClassA)(&wc); MSG m;
   HANDLE w = API(user32, CreateWindowExA)(0, "WPLAIN", "", 0x80000000u, 10, 10, 100, 80, 0, 0, 0, 0), kid = API(user32, CreateWindowExA)(0, "WPLAIN", "", 0x50000000u, 0, 0, 10, 10, w, 0, 0, 0);
   check("a hidden window and what is in it are not visible", w && kid && !API(user32, IsWindowVisible)(w) && !API(user32, IsWindowVisible)(kid));
@@ -372,6 +406,7 @@ static int taskbar(void){
 int main(int argc, char **argv){
   if(argc > 1 && !strcmp(argv[1], "language")) return language();
   if(argc > 1 && !strcmp(argv[1], "taskbar")) return taskbar();
+  if(argc > 1 && !strcmp(argv[1], "bigmem")) return bigmem();
   if(argc > 1 && !strcmp(argv[1], "argv")){ own_argv(); return 7; }
   if(argc > 1 && !strcmp(argv[1], "gdi")){
     HANDLE hi = API(kernel32, GetModuleHandleA)(0); WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = wndproc; wc.hInstance = hi; wc.lpszClassName = "WGDITEST"; wc.hCursor = API(user32, LoadCursorA)(0, (const char*)32512ull); API(user32, RegisterClassA)(&wc);

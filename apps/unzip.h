@@ -1,3 +1,4 @@
+#pragma once
 /* unzip for the Terminal: a small DEFLATE decoder (RFC 1951) plus a reader for .zip files (stored and deflated entries, no encryption, no zip64).
    Entries are read one at a time from the file, so the archive itself never has to fit in memory twice. */
 

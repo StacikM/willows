@@ -111,6 +111,10 @@ void fs_add(const char *name, const void *data, u64 size){
   struct ramfile *f=find_canon(c); if(!f) f=alloc_entry(c); if(!f) return;
   f->isdir=0; f->boot=1; f->persist=0; f->dirty=0; f->part=0; f->data=(u8*)data; f->size=size; f->cap=size; fs_gen++;
 }
+int fs_keep_boot(const char *names, int (*listed)(const char*, const char*)){
+  int n=0; for(int i=0;i<top;i++){ struct ramfile *f=&files[i]; if(!f->used || !f->boot || f->isdir || f->vol || listed(names,f->name) || (f->disk && !f->dirty)) continue; f->persist=1; f->dirty=1; n++; }
+  return n;
+}
 int fs_list(const char *dir, struct ramfile **out, int max){
   char d[FS_PATH]; fs_canon(dir,d,sizeof d); int n=0, l=(int)strlen(d);
   if(on_vol(d)){ struct ramfile *f=find_canon(d); if(f && f->isdir) vol_folder(f); }

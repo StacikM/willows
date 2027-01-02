@@ -158,6 +158,7 @@ static void c_help(int argc, char **argv, const char *in){
   outp("  " GRN "ping" RST " <host>       ICMP echo           " GRN "curl" RST " [-I] <url>   fetch a page (http/https)\n");
   outp("  " GRN "wget" RST " <url> [file] download to a file  " GRN "nslookup" RST " <name>   resolve a name\n");
   outp("  " GRN "unzip" RST " <zip> [dir] extract a .zip file   " GRN "getlibrewolf" RST " [-f]  install/update LibreWolf\n");
+  outp("  " GRN "update" RST " [-n]       a newer Willows from the internet (-n: only look)\n");
   outp("  " GRN "ipconfig" RST "          network address     " GRN "ps" RST ", " GRN "kill" RST " <pid>    processes\n");
   outp("  " GRN "wifi" RST "              Wi-Fi networks nearby; " GRN "wifi connect" RST " NAME, " GRN "wifi status" RST ", " GRN "wifi forget" RST "\n");
   outp("  " GRN "run" RST " <app> [args]  start a program     " GRN "date" RST ", " GRN "uptime" RST ", " GRN "free" RST "   system info\n");
@@ -336,6 +337,16 @@ static void c_wget(int argc, char **argv, const char *in){
 static void live(void){                                      /* show what was printed so far, now (long-running command) */
   if(cap && caplen && !job_capture){ term_write(cap); caplen = 0; cap[0] = 0; }
   repaint(); API(user32, UpdateWindow)(hwnd);
+}
+/* ---- update: a newer Willows from the internet (the same as Settings > Updates; also from another address, for tests) ---- */
+#include "update.h"
+static void c_update(int argc, char **argv, const char *in){
+  (void)in; int check = 0; for(int i = 1; i < argc; i++) if(!strcmp(argv[i], "-n")) check = 1; else up.url = argv[i];
+  outp("looking for updates...\n"); live(); int r = up_check();
+  if(up.state == UP_FAILED){ outp(RED "%s" RST "\n", T(up.why)); return; } if(!r){ outp("Willows is up to date\n"); return; }
+  outp(CYN "%s" RST ", %u MB\n%s\n", up.info.version, (up.info.packed + 999999) / 1000000, up.info.notes); if(check) return;
+  outp("installing it: do not turn the PC off...\n"); live();
+  if(!up_install()) outp(RED "%s" RST "\n", T(up.why)); else outp(GRN "the new version is installed; it starts with the next restart (reboot)" RST "\n");
 }
 struct sha256 { unsigned h[8]; unsigned char buf[64]; unsigned long long len; int n; };
 static const unsigned K256[64] = {
@@ -649,7 +660,7 @@ static const struct { const char *name; cmdfn fn; } cmds[] = {
   {"help",c_help},{"?",c_help},{"echo",c_echo},{"ls",c_ls},{"dir",c_ls},{"cat",c_cat},{"type",c_cat},{"rm",c_rm},{"del",c_rm},{"cp",c_cp},{"copy",c_cp},
   {"mv",c_mv},{"ren",c_mv},{"touch",c_touch},{"pwd",c_pwd},{"cd",c_cd},{"mkdir",c_mkdir},{"md",c_mkdir},{"rmdir",c_rmdir},{"open",c_open},{"whoami",c_whoami},{"hostname",c_hostname},{"uname",c_uname},{"ver",c_uname},{"date",c_date},
   {"set",c_set},{"export",c_set},{"uptime",c_uptime},{"free",c_free},{"mem",c_free},{"ps",c_ps},{"kill",c_kill},{"run",c_run},{"start",c_run},{"ping",c_ping},{"nslookup",c_nslookup},{"host",c_nslookup},
-  {"ipconfig",c_ipconfig},{"ifconfig",c_ipconfig},{"curl",c_curl},{"wget",c_wget},{"unzip",c_unzip},{"getlibrewolf",c_getlibrewolf},{"dmesg",c_dmesg},{"panic",c_panic},{"reg",c_reg},{"calc",c_calc},{"beep",c_beep},{"play",c_play},{"wifi",c_wifi},{"neofetch",c_neofetch},{"about",c_neofetch},{"reboot",c_reboot},
+  {"ipconfig",c_ipconfig},{"ifconfig",c_ipconfig},{"curl",c_curl},{"wget",c_wget},{"unzip",c_unzip},{"getlibrewolf",c_getlibrewolf},{"update",c_update},{"dmesg",c_dmesg},{"panic",c_panic},{"reg",c_reg},{"calc",c_calc},{"beep",c_beep},{"play",c_play},{"wifi",c_wifi},{"neofetch",c_neofetch},{"about",c_neofetch},{"reboot",c_reboot},
   {"shutdown",c_shutdown},{"poweroff",c_shutdown},{"exit",c_exit},{"sleep",c_sleep},{"clear",c_clear},{"cls",c_clear},{"history",c_history},
   {"grep",c_grep},{"wc",c_wc},{"head",c_head},{"tail",c_tail},{"sort",c_sort},
 };
