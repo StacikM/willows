@@ -344,6 +344,15 @@ if mk "fstest > /Documents/fstest.txt" "apitest3 > /Documents/t3.txt"; then oldv
 if [ -s $FAT/fat32.txt ] && mk "usbtest wait D: 1 60 > /Documents/wait.txt" "usbtest check D: > /Documents/check.txt" "usbtest list D: C:\\Documents\\list.txt > /Documents/wait.txt"; then oldvms="$oldvms oldhub"
   export QEMU_EXTRA="-blockdev driver=raw,node-name=s1,read-only=on,file.driver=file,file.filename=$PWD/$FAT/fat32.img"
   loadvm oldhub old-hub 'until:desktop after:60' wait2 'mon:device_add usb-storage,bus=ehci.0,port=5,drive=s1,id=u1' 'until:usbtest.exe exited[^!]*usbtest.exe exited[^!]*usbtest.exe exited:60' wait2 'typeecho behind a hub > /Documents/u1.txt' ret wait2 typeshutdown ret off:30; unset QEMU_EXTRA; fi
+# a big program on a slow disk, double-clicked again and again: it starts once, and the desktop goes on. Then a file from a USB drive in its Open window
+startvm=; BIG=build/dev/testdata-start; rm -rf "$BIG"; mkdir -p "$BIG/Desktop" "$BIG/Documents"; rm -f build/dev/test.img
+if [ -s $FAT/fat32.txt ] && x86_64-w64-mingw32-g++ -O2 -static -s -mwindows -o "$BIG/Desktop/Big.exe" tools/dev/opentest.cpp -lcomdlg32 -lshell32 -lole32 -luuid 2>/dev/null; then
+  truncate -s 60M "$BIG/Desktop/Big.exe"; dbl="mb1 wait0.05 mb0 wait0.05 mb1 wait0.05 mb0"
+  if TESTDATA=$BIG tools/dev/mktest.sh "exit" >>"$OUT/mktest.log" 2>&1; then startvm=start
+    export QEMU_EXTRA="-device qemu-xhci,id=x2 -blockdev driver=raw,node-name=s1,read-only=on,file.driver=file,file.filename=$PWD/$FAT/fat32.img -device usb-storage,bus=x2.0,drive=s1"
+    loadvm start "" 'until:desktop after:60' wait3 'mon:block_set_io_throttle ide0-hd0 0 15000000 0 0 0 0' at62,50 $dbl wait0.5 shot1 $dbl wait0.5 $dbl 'until:Big. [0-9]* ms from:60' wait1 \
+      at340,285 mb1 wait0.2 mb0 wait1 at520,329 mb1 wait0.2 mb0 wait0.5 shot2 at848,534 mb1 wait0.2 mb0 wait1 ctrl-shift-t wait2 typeshutdown ret off:60; unset QEMU_EXTRA
+  else fail "making the disk for the slow start" "see $OUT/mktest.log"; fi; fi
 # more CPU cores (smp.c): all of them start and run programs, on a BIOS PC and on a UEFI one, and everything else works as before
 CORES=build/dev/testdata-cores; rm -rf "$CORES"; mkdir -p "$CORES/System"; echo all >"$CORES/System/cores.cfg"
 cores(){ rm -f build/dev/test.img; TESTDATA=$CORES tools/dev/mktest.sh "sleep 2" "smptest > /Documents/c0.txt" "apitest > /Documents/c1.txt" "apitest2 > /Documents/c2.txt" "apitest3 > /Documents/c3.txt" "cxxtest > /Documents/c4.txt" "shelltest > /Documents/c5.txt" "wowtest > /Documents/c6.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1; }
@@ -354,7 +363,7 @@ for v in $corevms; do case $v in cores4) pc= ;; *) pc=modern ;; esac
 GATES=build/dev/testdata-gates; rm -rf "$GATES"; mkdir -p "$GATES/System"; echo gates >"$GATES/System/cores.cfg"; rm -f build/dev/test.img
 if TESTDATA=$GATES tools/dev/mktest.sh "sleep 2" "apitest > /Documents/g1.txt" "apitest2 > /Documents/g2.txt" "apitest3 > /Documents/g3.txt" "cxxtest > /Documents/g4.txt" "shelltest > /Documents/g5.txt" "wowtest > /Documents/g6.txt" "latencytest load 4 > /Documents/load.txt" "shutdown" >>"$OUT/mktest.log" 2>&1
 then loadvm gates "" off:120; else fail "making the disk for the gates" "see $OUT/mktest.log"; fi
-for v in load save msgbox look gates $shellvm $screenvms $tlsvm $oldvms $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
+for v in load save msgbox look gates $startvm $shellvm $screenvms $tlsvm $oldvms $corevms $(for d in $slow; do echo slow$d; done); do n=0; while [ ! -f "$OUT/done-$v" ] && [ $n -lt 220 ]; do sleep 1; n=$((n+1)); done; done      # (not wait: the installer's machines are still running)
 for v in $oldvms; do s="$OUT/serial-$v.txt" c="$OUT/disk-$v/Documents"; ok=1
   case $v in old) what="USB 2 and older controllers: start from a stick, save on it, swap keyboards"
       grep -q 'ALL TESTS PASSED' "$c/fstest.txt" 2>/dev/null && grep -q 'ALL TESTS PASSED' "$c/t3.txt" 2>/dev/null && grep -q 'typed on old usb' "$c/u1.txt" 2>/dev/null && grep -q 'high speed' "$c/u2.txt" 2>/dev/null && grep -q 'back again' "$c/u3.txt" 2>/dev/null || ok=0 ;;
@@ -382,6 +391,10 @@ then pass "the kernel's lock and gates: all API suites"; else fail "the kernel's
 if [ -n "$shellvm" ]; then cp build/dev/vm-shell/1.png "$OUT/shell.png" 2>/dev/null; c="$OUT/disk-shell"; pins="$c/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar"
   if [ "$(tr -d '\r' <"$c/Documents/shelltest.txt" 2>/dev/null | tr '\n' ,)" = "tray: added,message: clicked,tray: clicked,menu: 11," ] && [ "$(cat "$OUT/off-shell")" = 0 ] && [ -s "$pins/Notes.lnk" ] && [ "$(ls "$pins" | wc -l)" = 2 ] && [ -s "$c/Desktop/Terminal.lnk" ] && ! grep -q 'CPU exception\|\*\*\* PANIC' "$OUT/serial-shell.txt"
   then pass "a program's tray icon, its message and menu, pinning to the dock and adding to the desktop, with the mouse ($OUT/shell.png)"; else fail "tray icon and pinning with the mouse" "see $c/Documents/shelltest.txt, $OUT/shell.png and $OUT/serial-shell.txt"; fi; fi
+if [ -n "$startvm" ]; then s="$OUT/serial-start.txt"; cp build/dev/vm-start/1.png "$OUT/starting.png" 2>/dev/null
+  if stood start; then fail "starting a big program: the desktop stood still" "see $s"
+  elif [ "$(grep -c '^> Starting Big.exe' "$s")" = 1 ] && tr -d '\r' <"$OUT/disk-start/Documents/opentest.txt" 2>/dev/null | grep -qx 'w: D:\\NOTES.TXT 3 9' && [ "$(cat "$OUT/off-start")" = 0 ]
+  then pass "a big program clicked three times starts once, and opens a file from a USB drive ($OUT/starting.png)"; else fail "starting a big program, opening from a USB drive" "see $s, $OUT/disk-start/Documents/opentest.txt and build/dev/vm-start/*.png"; fi; fi
 sizes(){ sed -n 's/.*\[screen\] started with size \([0-9]\) (\([0-9]*\) x.*/\1:\2/p' "$OUT/serial-$1.txt" | tr '\n' ' '; }
 for v in $screenvms; do [ $v = screen ] && want="0:1280 1:1920 1:1920 " || want="0:1280 2:1600 0:1280 "
   if [ "$(sizes $v)" = "$want" ]; then pass "the screen's size chosen in Settings ($v: $want)"; else fail "the screen's size chosen in Settings ($v)" "got $(sizes $v), see $OUT/serial-$v.txt"; fi; done

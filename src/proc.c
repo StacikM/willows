@@ -281,7 +281,7 @@ static int spawn_core(const char *display, const void *data, u64 size, const cha
   if(bad){ mm_space_free(slot); dll_cleanup(slot); return -1; }
   if(p->cap) heap_free(p->cap);
   if(vmem_owns(p->img.stack_lo)) vmem_release((void*)p->img.stack_lo);       /* the previous program's stack in this slot (it no longer runs) */
-  memset(p,0,sizeof *p); p->used=1; p->pid=slot; p->con_w=cur->con_w; p->con_h=cur->con_h; memcpy(p->exe,exe,sizeof exe); ucrt_proc_reset(slot); thread_proc_reset(slot); com_proc_reset(slot); { void win32_atexit_reset(int pid); win32_atexit_reset(slot); void env_reset(int pid); env_reset(slot); }
+  memset(p,0,sizeof *p); p->used=1; p->pid=slot; p->launch=cur->launch; p->con_w=cur->con_w; p->con_h=cur->con_h; memcpy(p->exe,exe,sizeof exe); ucrt_proc_reset(slot); thread_proc_reset(slot); com_proc_reset(slot); { void win32_atexit_reset(int pid); win32_atexit_reset(slot); void env_reset(int pid); env_reset(slot); }
   unsigned i=0; for(;display[i]&&i<31;i++) p->name[i]=display[i]; proc_last_exit[slot]=259;
   if(cwd) fs_canon_root(cwd,p->cwd,sizeof p->cwd);                      /* ("C:\Programs\x" from CreateProcess, "/Desktop" or "Desktop" from Willows itself) */
   p->img=img; p->cr3=cr3;

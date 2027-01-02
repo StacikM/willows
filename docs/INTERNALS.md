@@ -245,7 +245,9 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
   so a window's DC follows the window's size. Most of the time goes into its generated code, which it spreads over all cores: on one core
   PhotoCraft falls behind the mouse and fast typing, on 8 it keeps up (in QEMU). Mesa's Lavapipe (`vulkan_lvp.dll`) is much faster: painting
   in PhotoCraft at 1280x720 with 8 cores, 34 frames a second instead of 10. It is only a driver, without a `vulkan-1.dll`; the small
-  `tools/dev/vulkan1.c` takes that place, for programs that look every Vulkan function up by name.
+  `tools/dev/vulkan1.c` takes that place, for programs that look every Vulkan function up by name. It calls Lavapipe an integrated graphics chip:
+  PhotoCraft warns about a CPU, and its "Keep Using CPU" makes it insist on Direct3D 12 from the next start on, so that it no longer started (the
+  way out was deleting `PhotoCraftData`). It also sets `PHOTOCRAFT_CPU_CANVAS`, without which PhotoCraft then paints half as fast (15 frames, not 35).
 - OpenGL (`src/opengl.inc`): the same way, with Mesa's `opengl32.dll` (llvmpipe, OpenGL 4.6 on the CPU; not part of Willows). It can lie next to
   the program, or serve all of them from `C:\Windows\System32` (64-bit) and `C:\Windows\SysWOW64` (32-bit). As on Windows, gdi32's `ChoosePixelFormat`,
   `SetPixelFormat`, `SwapBuffers` and so on only pass the call on to it. The window's format is remembered by Willows: Mesa asks for it itself while it
@@ -261,7 +263,9 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
   `BitBlt`, `AlphaBlend`, `TransparentBlt`, `GradientFill`, shapes (`Ellipse`, `RoundRect`, `Polygon`, `Arc`/`Pie`, Béziers),
   rectangle regions and clipping. Not done: paths, complex regions, viewport transforms, `MaskBlt`.
 - The common file dialogs exist both as `GetOpenFileName`/`GetSaveFileName` and as COM objects (`CoCreateInstance` of
-  `FileOpenDialog`/`FileSaveDialog`, with `IShellItem`), all drawn by Willows' own dialog.
+  `FileOpenDialog`/`FileSaveDialog`, with `IShellItem`), all drawn by Willows' own dialog (`src/boxes.inc`), with the usual folders and the USB
+  drives at its left. `SHBrowseForFolder` and `FOS_PICKFOLDERS` show the same window with folders only. Not done: file-type filters, several
+  files at once, and the 32-bit `OPENFILENAME`.
 - Text goes through one font API (`ui_text`, `ui_width`; `src/font.c`); `src/fontdata.c` holds Open Sans and Hack with three
   coverage values per pixel, one for each of its red, green and blue parts (`text_sharp`; Settings > Display > Soft averages them).
   `src/dwrite.c` serves DirectWrite to programs that use it. Regenerate the glyph bitmaps (needs FreeType) with
@@ -279,6 +283,10 @@ Windows x64 structured exception handling, in `src/seh.c` (entry points in `src/
   the Multiboot header).
 - The taskbar is a floating dock: Start button, the pinned programs, one button per window, programs' tray icons, network and clock.
   The Start menu lists the built-in programs, the installed ones, "Get LibreWolf" while it is not installed, and Restart / Shut down.
+- Starting a program file (`starts` in `src/launch.inc`): a click only puts it on a list, and its icon bounces in the dock until a window of it, or of
+  a program it started (`proc.launch`), is there. The main loop reads the file in small pieces (`fs_load_some`) and starts it, so that a program of
+  hundreds of megabytes does not hold up the desktop. Clicking the same thing again meanwhile only shows a message. Programs started by other
+  programs or in the Terminal do not go through this.
 - Programs get into them as on Windows (`src/launch.inc`, `src/notify.inc`, `src/shellapi.cpp`):
   - Start menu: the shortcuts (`.lnk`, `.url`) in `AppData\Roaming\Microsoft\Windows\Start Menu\Programs`, the same folder in `ProgramData`, and the
     folders in them, except `Startup`; also `C:\System\shortcuts.cfg` (`Name|C:\path\program.exe` per line, `getlibrewolf`). Installers save
@@ -387,7 +395,7 @@ ES modules, Web Workers, canvas, media, iframes.
 - **System queries** (`src/nt.c`): `NtQuerySystemInformation`, `NtQueryInformationProcess/Token`, `NtQueryObject`, version queries.
 
 ## Test programs
-`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 59
+`apitest`, `apitest2`, `apitest3` (Start → Demos & tests; `-v` lists every check) cover batches of the Win32 layer: 43, 33 and 60
 checks. `cxxtest` (built with MinGW-w64 when it is installed) checks C++ exceptions: 8 checks. `shelltest` (MinGW-w64 too) checks shortcuts, icons, the
 tray, the taskbar and what installers, git and Firefox Portable need: 40 checks; `shelltest gui` shows the first ones, to click on. `wowtest` (MinGW-w64 for i686) is a 32-bit program: 63 checks.
 `tlstest` (MinGW-w64) checks Windows' encryption, certificates, socket events and what git's helpers need, with github.com; `tlstest local` also with

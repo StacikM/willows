@@ -284,6 +284,25 @@ static void want_memory(u64 size){
   for(u32 t=ticks; mm_free()<need && (u32)(ticks-t)<60000;){ want_free=need; idle_wait(); }
   want_free=0;
 }
+/* The same for the desktop, which must not wait for anything: every call reads on for a few milliseconds. 1: f->data is there now, 0: not yet,
+   -1: it cannot be read. One file at a time; asking for another one drops the first. */
+int fs_load_some(struct ramfile *f, u32 ms){
+  static struct ramfile *lf; static u8 *lb; static u32 at, n, lba, vol, first, asked; static u64 size; static int s;
+  if(lf && (lf!=f || !NEEDED || f->disk!=lba || f->size!=size || f->vol!=vol || f->node.first!=first)){ preps[s].f=0; heap_free(lb); lf=0; }
+  if(!NEEDED){ asked=0; return fs_load(f)? 1 : -1; }
+  if(!lf){
+    u64 need=f->size+f->size/16+(64u<<20); if(!asked) asked=ticks|1;
+    if(f->size>=4u<<20 && need<=mm_total() && mm_free()<need && (u32)(ticks-asked)<60000){ want_free=need; return 0; }
+    want_free=0; s=-1; for(int i=0;i<8;i++) if(preps[i].f==f) return 0; else if(!preps[i].f) s=i;
+    if(s<0) return 0;
+    asked=0; n=data_sectors(f->size); if(!(lb=heap_alloc((u64)n*512))) return -1;
+    lf=f; at=0; lba=f->disk; vol=f->vol; first=f->node.first; size=f->size; preps[s].f=f; preps[s].buf=lb; preps[s].pid=0; }
+  for(u32 t=ticks; at<n && (u32)(ticks-t)<ms;){
+    if(!disk_ready(home(f))) return 0;
+    u32 k=n-at>512? 512 : n-at; if(get_part(f,at,k,lb+(u64)at*512)){ preps[s].f=0; heap_free(lb); lf=0; return -1; } at+=k; }
+  if(at<n) return 0;
+  preps[s].f=0; lf=0; got_data(f,lb); f->used_t=ticks; return 1;
+}
 /* a file bigger than half of the saved-data area stays in RAM only (it would otherwise make every save fail and so lose all the other saved files and settings) */
 static int is_temp(const struct ramfile *f){ const char *n=f->name; return (n[0]|32)=='t' && (n[1]|32)=='e' && (n[2]|32)=='m' && (n[3]|32)=='p' && (n[4]=='/' || n[4]==0); }   /* C:\Temp is never saved */
 static int fits_on_disk(const struct ramfile *f);

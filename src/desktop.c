@@ -90,7 +90,7 @@ void desktop_draw(void){
     ui_text(f,tx+1,ty+1,lab,n,0x0A1226); ui_text(f,tx,ty,lab,n,0xFFFFFF);
   }
 }
-static void open_icon(int i){ if(i>=0&&i<nic) shell_open(ic[i].path); }
+static void open_icon(int i){ if(i>=0&&i<nic) wm_open(ic[i].path); }
 static void unique_name(const char *base,const char *ext,char *out){
   for(int k=1;k<100;k++){ char t[100]; if(k==1) snprintf_(t,sizeof t,"/Desktop/%s%s",base,ext); else snprintf_(t,sizeof t,"/Desktop/%s (%d)%s",base,k,ext); if(!fs_find(t)){ unsigned j=0; for(;t[j]&&j<127;j++) out[j]=t[j]; out[j]=0; return; } }
   out[0]=0;

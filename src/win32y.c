@@ -195,13 +195,12 @@ static int WINAPI y_SHFileOperationA(u8 *o){
   for(;*f;f+=strlen(f)+1){ int r=file_op(op,f,t,(fl&1)!=0); if(r) return r; if((fl&1) && op!=3) t+=strlen(t)+1; }
   return 0;
 }
-/* SHBrowseForFolder: Willows' Save As window; the folder that is open in it when Save is pressed is the answer */
+/* SHBrowseForFolder: Willows' own window for choosing a folder */
 static void *browse_folder(u64 owner, const char *title){
-  char file[260]="this folder"; u8 ofn[152]; memset(ofn,0,sizeof ofn); *(u32*)ofn=152; *(u64*)(ofn+8)=owner; *(char**)(ofn+48)=file; *(u32*)(ofn+56)=260; *(const char**)(ofn+80)="C:\\"; *(const char**)(ofn+88)= title && *title? title : "Choose a folder";
-  i32 (WINAPI *f)(u8*)=win32_resolve("comdlg32","GetSaveFileNameA"); if(!f || !f(ofn)) return 0;
-  char full[260]; ((DWORD (WINAPI*)(const char*,DWORD,char*,char**))K32("GetFullPathNameA"))(file,260,full,0);
-  if(!fs_isdir(full)){ int cut=-1; for(int i=0;full[i];i++) if(full[i]=='\\') cut=i; if(cut>=0) full[cut<3? 3 : cut]=0; }
-  void *(WINAPI *il)(const char*)=win32_resolve("shell32","ILCreateFromPathA"); return il(full);
+  char file[260]=""; u8 ofn[152]; memset(ofn,0,sizeof ofn); *(u32*)ofn=152; *(u64*)(ofn+8)=owner; *(char**)(ofn+48)=file; *(u32*)(ofn+56)=260; *(const char**)(ofn+80)="C:\\"; *(const char**)(ofn+88)= title && *title? title : "Choose a folder";
+  *(u32*)(ofn+144)=OFN_FOLDER;
+  i32 (WINAPI *f)(u8*)=win32_resolve("comdlg32","GetOpenFileNameA"); if(!f || !f(ofn)) return 0;
+  void *(WINAPI *il)(const char*)=win32_resolve("shell32","ILCreateFromPathA"); return il(file);
 }
 static void *WINAPI y_SHBrowseForFolderW(u8 *b){ char t[128]=""; if(*(const u16**)(b+24)) w2a(*(const u16**)(b+24),t,128); return browse_folder(*(u64*)b,t); }      /* BROWSEINFO {owner, root, display name, title, flags, callback, its parameter, image} */
 static void *WINAPI y_SHBrowseForFolderA(u8 *b){ return browse_folder(*(u64*)b,*(const char**)(b+24)); }
@@ -573,6 +572,7 @@ static long WINAPI fd_Show(struct fdlg *d, HANDLE owner){
     if(d->save && y_SHGetKnownFolderPath(downloads,0,0,&p)==0 && p){ w2a(p,dir,260); y_CoTaskMemFree(p); } }
   u8 ofn[152]; memset(ofn,0,sizeof ofn); *(u32 *)ofn=152; *(u64 *)(ofn+8)=owner;
   *(char **)(ofn+48)=file; *(u32 *)(ofn+56)=260; *(char **)(ofn+80)= dir[0]? dir : 0; *(char **)(ofn+88)= title[0]? title : 0; *(char **)(ofn+104)= ext[0]? ext : 0;
+  if(!d->save && (d->options&0x20)) *(u32 *)(ofn+144)=OFN_FOLDER;                                /* FOS_PICKFOLDERS: "Open folder" */
   i32 (WINAPI *f)(u8 *)=win32_resolve("comdlg32", d->save? "GetSaveFileNameA" : "GetOpenFileNameA");
   if(!f || !f(ofn)) return (long)0x800704C7;                                                    /* HRESULT_FROM_WIN32(ERROR_CANCELLED) */
   int dot=0; for(const char *q=file;*q;q++){ if(*q=='.') dot=1; if(*q=='\\' || *q=='/') dot=0; }

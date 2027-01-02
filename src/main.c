@@ -114,6 +114,7 @@ void kmain(u32 magic, u32 mbi_addr){
     wifi_poll();                                                    /* the Wi-Fi card's messages, once it runs */
     klog_service();                                                /* the kernel log goes to C:\System\boot-log.txt */
     { extern void panic_service(void); panic_service(); }           /* a test panic asked for by WillowsTestPanic */
+    wm_starts_service();                                            /* programs on their way: read in, and started */
     wm_service();
     idle_wait();
   }

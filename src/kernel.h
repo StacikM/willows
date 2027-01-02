@@ -151,6 +151,7 @@ struct msg { u64 hwnd; u32 msg; u64 wp; i64 lp; u32 tid; u8 mods; };     /* tid:
 #define FS_PATH 257                                             /* a path below C:\ (as fs_canon gives it) and its NUL: 256 characters, so that "C:\..." is at most Windows' MAX_PATH (260) */
 struct proc {
   int used, pid; char name[32];
+  int launch;                                                     /* which start from the desktop it belongs to (launch.inc), inherited by the programs it starts; 0: none */
   u64 rsp; struct pe_image img;                                   /* saved kernel rsp, loaded image */
   u64 *teb, *peb; u64 imagebase; char cmdline[2048]; u16 cmdline_w[2048]; char argbuf[2048]; char *argvp[65]; int argc; char cwd[FS_PATH];   /* command line: 2047 characters, 64 arguments */
   u8 main_suspended;                                            /* CreateProcess with CREATE_SUSPENDED: the main thread waits for ResumeThread */
@@ -282,7 +283,9 @@ int shell_run(const char *target, const char *args, const char *dir); const void
 /* wm.c for shellapi.cpp (ITaskbarList) and the shell: 0 when hwnd is not a window */
 int wm_tab(u64 hwnd, int show); int wm_progress(u64 hwnd, int state, u64 done, u64 total); int wm_overlay(u64 hwnd, u64 icon); int wm_activate(u64 hwnd);
 int wm_to_desktop(const char *path); void wm_start_menu(void);             /* a shortcut to it on the desktop, and a message that says so; opens the Start menu */
-int wm_pin(const char *path, int on);                                    /* a program or shortcut stays in the dock (on=0: no longer) */
+int wm_open(const char *path); void wm_starts_service(void);              /* open a program, shortcut, file or folder; a program's icon bounces in the dock until its window is there (launch.inc) */
+int fs_load_some(struct ramfile *f, u32 ms);                             /* fs.c */
+int wm_pin(const char *path, int on);                                  /* a program or shortcut stays in the dock (on=0: no longer) */
 /* data is 0 while the contents are only on the disk (sector "disk", fs.c): never use it without fs_load, or fs_data for a pointer that is kept */
 int fs_load(struct ramfile *f); u8 *fs_data(struct ramfile *f); void fs_prepare(struct ramfile *f, int whole); void fs_hprepare(u64 h, int whole); const void *fs_owner(const void *data); void fs_proc_exit(int pid);   /* part, pshift, parts: which pieces of the copy on the disk are out of date (fs.c) */   /* mtime: FILETIME of the last change (0 = unchanged since boot) */
 u64 fs_mtime(const struct ramfile *f);           /* the time programs see as the file's creation/access/write time */   /* heapd: data came from heap_alloc (can be freed/replaced) */   /* name = full path below C:\ */
@@ -303,6 +306,7 @@ void ata_text(char *out, const u16 *w, int nw);
 /* ahci.c: SATA drives, and the IDE ones of ata.c */
 extern int disk_unusable; void ahci_init(void); void ahci_pump(void); void ahci_drain(void); void ahci_off(void); int ahci_disks(void); int ahci_ok(int i); u64 ahci_sectors(int i); const char *ahci_name(int i); const char *ahci_serial(int i);
 u32 ahci_queued(int i); int ahci_failed(int i); int ahci_read(int i, u32 lba, u32 n, void *buf); int ahci_write(int i, u32 lba, u32 n, const void *buf);
+#define OFN_FOLDER 0x444C4F46u                                 /* in OPENFILENAMEA's reserved field (byte 144): a folder is asked for (boxes.inc) */
 /* disk.c: IDE, SATA and USB disks under one numbering */
 int disk_exists(int d); int disk_next(int d); int disk_is_usb(int d); int disk_read(int d, u32 lba, u32 n, void *b); int disk_write(int d, u32 lba, u32 n, const void *b); u64 disk_sectors(int d);
 const char *disk_name(int d); const char *disk_serial(int d); u32 disk_queued(int d); int disk_busy(int d); int disk_ready(int d); int ahci_busy(int i); int ahci_ready(int i); int usb_write_busy(void); int usb_read_ready(void); int disk_write_failed(int d); void disk_pump(void); void disk_drain(void);

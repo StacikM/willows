@@ -155,8 +155,18 @@ static int put_long(const char *p, const char *text){
 static int has_text(const char *p, const char *text){
   char b[32] = ""; DWORD n = 0; HANDLE h = API(kernel32, CreateFileA)(p, 0x80000000u, 0, 0, 3, 0, 0); if(h == (HANDLE)~0ull) return 0;
   API(kernel32, ReadFile)(h, b, sizeof b - 1, &n, 0); API(kernel32, CloseHandle)(h); return n == strlen(text) && !strcmp(b, text); }
+IMP(kernel32, BOOL, SetFileInformationByHandle, (HANDLE, int, void*, DWORD))
+static void shorten_check(void){                                       /* as Rust's File::create does it: open what is there, allocation size 0, write */
+  const char *p = "C:\\Temp\\shorter.txt"; char got[40] = ""; DWORD n = 0; U64 zero = 0;
+  HANDLE h = API(kernel32, CreateFileA)(p, 0x40000000, 7, 0, 2, 0, 0); API(kernel32, WriteFile)(h, "a long first version", 20, &n, 0); API(kernel32, CloseHandle)(h);
+  h = API(kernel32, CreateFileA)(p, 0xC0000000, 7, 0, 4, 0, 0); int ok = API(kernel32, GetLastError)() == 183 && API(kernel32, SetFileInformationByHandle)(h, 5, &zero, 8);
+  API(kernel32, WriteFile)(h, "short", 5, &n, 0); API(kernel32, CloseHandle)(h);
+  h = API(kernel32, CreateFileA)(p, 0x80000000, 7, 0, 3, 0, 0); API(kernel32, ReadFile)(h, got, 39, &n, 0); API(kernel32, CloseHandle)(h);
+  check("SetFileInformationByHandle(FileAllocationInfo) empties a file", ok && n == 5 && !strcmp(got, "short"));
+}
 static void path_checks(void){
   char d[300] = "C:\\Temp", a[300], b[300], c[300]; API(kernel32, CreateDirectoryA)(d, 0); int made = 1;
+  shorten_check();
   static char part[81]; memset(part, 'p', 80);
   for(int i = 0; i < 2; i++){ strcat(d, "\\"); strcat(d, part); made &= API(kernel32, CreateDirectoryA)(d, 0) || API(kernel32, GetLastError)() == 183; }
   snprintf(a, sizeof a, "%s\\x.sqlite", d); snprintf(b, sizeof b, "%s\\x.sqlite-wal", d); snprintf(c, sizeof c, "%s\\x.sqlite-shm", d);

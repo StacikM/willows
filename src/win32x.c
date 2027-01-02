@@ -690,7 +690,18 @@ static BOOL WINAPI x_SetSecurityDescriptorDacl(void *sd, BOOL p, void *acl, BOOL
 static BOOL WINAPI x_SetSecurityDescriptorOwner(void *sd, void *o, BOOL d){ (void)sd;(void)o;(void)d; return 1; }
 static BOOL WINAPI x_ChooseColorA(void *c){ (void)c; return 0; }
 static BOOL WINAPI x_ChooseFontA(void *c){ (void)c; return 0; }
-static BOOL WINAPI x_GetFileNameW(void *c){ (void)c; return 0; }
+/* GetOpenFileNameW, GetSaveFileNameW: through the ...A ones, with the texts of OPENFILENAMEW that Willows' window uses (file, folder, title) */
+static BOOL file_name_w(const char *fn, u8 *w){
+  if(!w || *(u32*)w<136) return 0; u16 *out=*(u16**)(w+48); u32 max=*(u32*)(w+56); if(!out || !max) return 0;
+  char file[520], dir[520], title[128]; w2a(out,file,520); w2a(*(u16**)(w+80),dir,520); w2a(*(u16**)(w+88),title,128);
+  u8 a[152]; memset(a,0,sizeof a); *(u32*)a=152; *(u64*)(a+8)=*(u64*)(w+8); *(char**)(a+48)=file; *(u32*)(a+56)=520; *(char**)(a+80)= dir[0]? dir : 0; *(char**)(a+88)= title[0]? title : 0;
+  BOOL (WINAPI *f)(u8*)=win32_resolve("comdlg32",fn); if(!f || !f(a)) return 0;
+  u32 n=(u32)strlen(file), b=0, e=0; if(n+1>max) return 0; a2w(file,out,(int)max);
+  for(u32 i=0;i<n;i++){ if(file[i]=='\\'){ b=i+1; e=0; } else if(file[i]=='.') e=i+1; }
+  *(u16*)(w+100)=(u16)b; *(u16*)(w+102)=(u16)e; if(*(u16**)(w+64) && *(u32*)(w+72)) a2w(file+b,*(u16**)(w+64),(int)*(u32*)(w+72)); return 1;      /* where the name and its extension start; the name alone */
+}
+static BOOL WINAPI x_GetOpenFileNameW(u8 *w){ return file_name_w("GetOpenFileNameA",w); }
+static BOOL WINAPI x_GetSaveFileNameW(u8 *w){ return file_name_w("GetSaveFileNameA",w); }
 static HANDLE WINAPI x_imm0(void){ return 0; }
 
 const struct export x_exports[] = {
@@ -698,7 +709,7 @@ const struct export x_exports[] = {
   {"kernel32","GetCommState",x_fail0}, {"kernel32","SetCommState",x_fail0}, {"kernel32","SetCommBreak",x_fail0}, {"kernel32","ClearCommBreak",x_fail0}, {"kernel32","SetCommTimeouts",x_fail0},
 {"ole32","CoCreateInstance",x_CoCreateInstance},
   XD("advapi32",AllocateAndInitializeSid), XD("advapi32",EqualSid), XD("advapi32",GetLengthSid), XD("advapi32",CopySid), XD("advapi32",InitializeSecurityDescriptor), XD("advapi32",SetSecurityDescriptorDacl), XD("advapi32",SetSecurityDescriptorOwner),
-  XD("comdlg32",ChooseColorA), XD("comdlg32",ChooseFontA), {"comdlg32","GetOpenFileNameW",x_GetFileNameW}, {"comdlg32","GetSaveFileNameW",x_GetFileNameW},
+  XD("comdlg32",ChooseColorA), XD("comdlg32",ChooseFontA), XD("comdlg32",GetOpenFileNameW), XD("comdlg32",GetSaveFileNameW),
   {"imm32","ImmGetContext",x_imm0}, {"imm32","ImmReleaseContext",x_imm0}, {"imm32","ImmGetCompositionStringW",x_imm0}, {"imm32","ImmSetCompositionFontA",x_imm0}, {"imm32","ImmSetCompositionWindow",x_imm0},
 
   X(GetSystemDefaultLCID), X(GetSystemDefaultLangID), X(GetUserDefaultUILanguage), X(SetThreadUILanguage), {"kernel32","GetThreadUILanguage",x_GetUserDefaultUILanguage}, X(SetThreadLocale),

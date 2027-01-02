@@ -926,11 +926,13 @@ static void draw_taskbar(void){
   { int ls=t-18; smooth(sx+(t-ls)/2-5,by+(H-ls)/2-1,ls+10,ls,"",0x5EEAD4,0x4ADE80,0,logo4_draw); }
   if(n){
     gfx_rect_alpha(sx+t+4,by+14,1,H-28,0xFFFFFF,40);                              /* separator */
-    int x=sx+t+10, is=t-18; const char *tip=0; int tipx=0;
+    int x=sx+t+10, is=t-18; const char *tip=0; int tipx=0, tipy=by-8;
     for(int i=0;i<n;i++,x+=t){
       struct wnd *w=get(d_[i].win); int act=(w && d_[i].win==top_visible() && !w->minimized), hov=(hover_tb==i), ix=x+(t-is)/2, iy2=by+(H-is)/2-2; if(act) w->flash=0;
       if(w && w->flash) gfx_round_rect_alpha(x+1,iy,t-2,t-6,12,0xF59E0B,120);                     /* the program wants to be looked at (FlashWindow) */
       if(act) gfx_round_rect_alpha(x+1,iy,t-2,t-6,12,0xFFFFFF,36); else if(hov) gfx_round_rect_alpha(x+1,iy,t-2,t-6,12,0xFFFFFF,24);
+      if(!w && d_[i].st){ const struct start *s=&starts[d_[i].st-1]; link_icon(ix,iy2-start_hop(s,16),is,&s->l); pill(x+t/2-2,by+H-8,4,4,0x9CA3AF);      /* on its way */
+        static char st[96]; if(!tip || hov){ ksnprintf(st,sizeof st,"Starting %s...",s->l.name); tip=st; tipx=x+t/2; tipy=by-16; } continue; }
       if(!w){ const struct link *l=&pins[d_[i].pin]; link_icon(ix,iy2,is,l); if(hov){ tip=l->name; tipx=x+t/2; } continue; }      /* pinned, not running */
       const char *on=w->kind==K_CONSOLE? "Console" : owner_name(w); wnd_icon(w,ix,iy2,is,on);
       if(w->minimized) gfx_round_rect_alpha(ix,iy2,is,is,is/4,0x0C101C,90);   /* minimized: dimmed */
@@ -940,7 +942,7 @@ static void draw_taskbar(void){
       if(act) pill(x+t/2-8,by+H-7,16,3,ACCENT); else pill(x+t/2-2,by+H-8,4,4,0x9CA3AF);
       if(hov){ static char dn[48]; app_display(on,dn,sizeof dn); tip= w->text&&w->text[0]? w->text : dn; tipx=x+t/2; }
     }
-    if(tip && !desktop_ctx_open()) tooltip(tipx,by-8,tip);
+    if(tip && !desktop_ctx_open()) tooltip(tipx,tipy,tip);
   } else if(hover_tb==-2 && !start_open) tooltip(sx+t/2,by-8,"Start");
   /* the tray pill: network and volume (tray.inc), battery, clock and date */
   int tw=tray_w(), tx=(int)gfx_w-12-tw; draw_tray(by,H);
@@ -1402,7 +1404,7 @@ static void pump_input(void){
     else if(in_tray(mx,my)){ tray_toggle(); handled=1; }
     else if(my>=tb_y()){
       int bi=tb_button_at(mx,my);
-      if(bi>=0){ struct dk d[MAXDK]; int n=dock_items(d); if(bi<n){ u64 h=d[bi].win; struct wnd *tw=get(h); if(!tw) link_open(&pins[d[bi].pin]); else if(tw->minimized) restore_and_focus(h); else if(h==top_visible()) minimize(tw); else restore_and_focus(h); } }
+      if(bi>=0){ struct dk d[MAXDK]; int n=dock_items(d); if(bi<n){ u64 h=d[bi].win; struct wnd *tw=get(h); if(!tw) link_open(d[bi].st? &starts[d[bi].st-1].l : &pins[d[bi].pin]); else if(tw->minimized) restore_and_focus(h); else if(h==top_visible()){ if(!just_started(tw)) minimize(tw); } else restore_and_focus(h); } }
       handled=1;
     }
     if(!handled){

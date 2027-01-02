@@ -87,14 +87,24 @@ int wm_messagebox(u64 owner, const char *text, const char *caption, u32 type){
   int r = b->d.done ? (int)b->d.result : mb_has(b, 2) ? 2 : 0; heap_free(b); return r;
 }
 
-/* ---- Open / Save As: browses the folders of the filesystem ---- */
-#define FD_W 640
+/* ---- Open / Save As / choose a folder: places and USB drives on the left, the folders of the filesystem on the right ---- */
+#define FD_SB 170                                                 /* the sidebar; the right part's coordinates start behind it */
+#define FD_W 610
 #define FD_H 446
+#define FD_PH 32                                                  /* height of a place */
 #define FD_ROWS 10
 #define FD_RH 28
 #define FD_LIST 56                                                /* y of the first row */
-struct filedlg { struct dlgst d; int fresh, saving, nlen,           /* fresh: the suggested name is selected, typing replaces it */
- sel, scroll, ne, up, gen, lastsel; u32 lastclick; char dir[FS_PATH], name[64]; struct ramfile *ents[2000]; };
+struct filedlg { struct dlgst d; int fresh, saving, folder, nlen,   /* fresh: the suggested name is selected, typing replaces it; folder: a folder is asked for, not a file */
+ sel, scroll, ne, up, gen, lastsel; u32 lastclick; char dir[FS_PATH], name[256]; struct ramfile *ents[2000]; };
+static const char *const fd_place[4] = {"Desktop", "Documents", "Downloads", ""};
+/* what stands in the sidebar's row i: the folder (canonical), and its label; 0: no such row. USB drives can only be read: none when saving */
+static int fd_side(struct filedlg *d, int i, char *dir, char *label, int max){
+  if(i < 4){ cpy(dir, fd_place[i], FS_PATH); ksnprintf(label, (u64)max, "%s", i == 3 ? "This PC (C:)" : fd_place[i]); return 1; }
+  if(!d->saving) for(int l = 'D', k = 4; l <= 'Z'; l++){ const struct vol_drive *v = vol_drive(l); if(!v || k++ != i) continue;
+    dir[0] = (char)l; dir[1] = ':'; dir[2] = 0; ksnprintf(label, (u64)max, "%s (%c:)", v->label[0] ? v->label : "USB drive", l); return 2; }
+  return 0;
+}
 static int fd_cmp(struct ramfile *a, struct ramfile *b){ if(a->isdir != b->isdir) return b->isdir - a->isdir; return stricmp(fs_leaf(a), fs_leaf(b)); }
 static int fd_size(char *o, u64 v){ int kb = v >= 1024; if(kb) v /= 1024; char t[24]; int n = 0; do { t[n++] = (char)('0' + v % 10); v /= 10; } while(v); int k = 0; while(n) o[k++] = t[--n]; o[k++] = ' '; if(kb) o[k++] = 'K'; o[k++] = 'B'; o[k] = 0; return k; }
 static int fd_nrows(struct filedlg *d){ return d->ne + (d->up ? 1 : 0); }
@@ -106,31 +116,43 @@ static void fd_read(struct filedlg *d){
   struct ramfile *was = d->sel >= 0 ? fd_at(d, d->sel) : 0; int wasup = d->sel == 0 && d->up;
   if(d->dir[0]){ char t[FS_PATH + 1]; ksnprintf(t, sizeof t, "/%s", d->dir); if(!fs_isdir(t)) d->dir[0] = 0; }      /* the folder itself was deleted */
   char adir[FS_PATH + 1];ksnprintf(adir, sizeof adir, "/%s", d->dir);                                          /* dir is canonical: list it from the root, not the program's current folder */
-  int n = 0, max = (int)(sizeof d->ents / sizeof *d->ents);
-  if(!d->dir[0] && !d->saving) for(int l = 'D'; l <= 'Z'; l++){ char t[4] = {(char)l, ':', 0}; struct ramfile *v = vol_drive(l) ? fs_find(t) : 0; if(v) d->ents[n++] = v; }      /* USB drives, next to C:'s folders (they can only be read) */
-  n += fs_list(adir, d->ents + n, max - n); d->ne = n; d->up = d->dir[0] != 0; d->gen = fs_gen;
+  int n = fs_list(adir, d->ents, (int)(sizeof d->ents / sizeof *d->ents));
+  if(d->folder){ int k = 0; for(int i = 0; i < n; i++) if(d->ents[i]->isdir) d->ents[k++] = d->ents[i]; n = k; }
+  d->ne = n; d->up = d->dir[0] && !(d->dir[1] == ':' && !d->dir[2]); d->gen = fs_gen;                       /* (nothing is above C:\ and D:\) */
   for(int i = 1; i < n; i++){ int j = i; while(j > 0 && fd_cmp(d->ents[j - 1], d->ents[j]) > 0){ struct ramfile *t = d->ents[j]; d->ents[j] = d->ents[j - 1]; d->ents[j - 1] = t; j--; } }
   d->sel = wasup && d->up ? 0 : -1; if(was) for(int i = 0; i < d->ne; i++) if(d->ents[i] == was) d->sel = i + (d->up ? 1 : 0);
   if(d->scroll > fd_nrows(d) - FD_ROWS) d->scroll = fd_nrows(d) - FD_ROWS; if(d->scroll < 0) d->scroll = 0;
 }
+static void fd_fresh_dir(struct filedlg *d){ d->sel = -1; d->scroll = 0; d->lastsel = -2; d->gen = fs_gen - 1; fd_read(d); }
 static void fd_goto(struct filedlg *d, int row){                    /* into the folder of that row, or up */
   struct ramfile *f = fd_at(d, row);
   if(f) cpy(d->dir, f->name, FS_PATH); else { int n = (int)strlen(d->dir); while(n > 0 && d->dir[n - 1] != '/') n--; if(n > 0) n--; d->dir[n] = 0; }
-  d->sel = -1; d->scroll = 0; d->lastsel = -2; d->gen = fs_gen - 1; fd_read(d);
+  fd_fresh_dir(d);
 }
 static void fd_pick(struct filedlg *d, int row){
   d->sel = row; d->fresh = 0; if(row < d->scroll) d->scroll = row; if(row >= d->scroll + FD_ROWS) d->scroll = row - FD_ROWS + 1;
-  struct ramfile *f = fd_at(d, row); if(f && !f->isdir){ cpy(d->name, fs_leaf(f), 64); d->nlen = (int)strlen(d->name); }
+  struct ramfile *f = fd_at(d, row); if(f && !f->isdir){ cpy(d->name, fs_leaf(f), sizeof d->name); d->nlen = (int)strlen(d->name); }
 }
-static int fd_path(struct filedlg *d, char *out, int max){ int n = fs_winpath(d->dir, out, max); return n + ksnprintf(out + n, (u64)(max - n), "%s%s", n && out[n - 1] != '\\' ? "\\" : "", d->name); }
+static int fd_path(struct filedlg *d, char *out, int max){
+  if(d->folder){ struct ramfile *f = d->sel >= 0 ? fd_at(d, d->sel) : 0; return fs_winpath(f ? f->name : d->dir, out, max); }      /* the folder that is selected, else the one that is open */
+  int n = fs_winpath(d->dir, out, max); return n + ksnprintf(out + n, (u64)(max - n), "%s%s", n && out[n - 1] != '\\' ? "\\" : "", d->name); }
 static void fd_accept(struct filedlg *d){
-  if(!d->nlen) return; char full[340]; fd_path(d, full, sizeof full); struct ramfile *f = fs_find(full);
+  if(d->folder){ box_end((struct box *)d, 1); return; }
+  if(!d->nlen) return; char full[FS_PATH + 270]; fd_path(d, full, sizeof full); struct ramfile *f = fs_find(full);
   if(f ? !f->isdir : d->saving) box_end((struct box *)d, 1);
 }
 static void fd_draw(struct wnd *w, int x, int y){
   struct filedlg *d = (struct filedlg *)w->ext; fd_read(d); int rows = fd_nrows(d);
   const struct font *tf = ui(FS_REGULAR, 13), *nf = ui(FS_REGULAR, 14), *sf = ui(FS_REGULAR, 12), *bf = ui(FS_BOLD, 12);
-  char pth[FS_PATH + 3]; int pn = fs_winpath(d->dir, pth, sizeof pth);
+  char pth[FS_PATH + 3], pd[FS_PATH], lab[64]; int k;
+  for(int i = 0; FD_LIST + (i + 1) * FD_PH < FD_H && (k = fd_side(d, i, pd, lab, sizeof lab)); i++){ int py = y + 12 + i * FD_PH + (i > 2 ? 10 : 0), ic = py + 6;
+    int on = k == 2 ? d->dir[0] == pd[0] && d->dir[1] == ':' : !stricmp(d->dir, pd);
+    if(on) gfx_round_rect(x + 12, py, FD_SB - 14, FD_PH - 2, 6, 0xDDE8FB);
+    if(k == 2){ gfx_round_rect(x + 28, ic, 8, 7, 1, 0x9AA3B2); gfx_round_rect(x + 25, ic + 6, 14, 13, 3, ACCENT); }
+    else if(i == 3){ gfx_round_rect(x + 22, ic + 3, 20, 13, 3, 0x6B7280); gfx_round_rect(x + 36, ic + 11, 3, 3, 1, 0x4ADE80); }
+    else { gfx_round_rect(x + 22, ic + 2, 20, 13, 3, 0xE9A33A); gfx_round_rect(x + 22, ic + 5, 20, 12, 3, 0xFFC857); }
+    ui_text(tf, x + 50, py + (FD_PH - 2 - ui_lineh(tf)) / 2, lab, fit(tf, lab, (int)strlen(lab), FD_SB - 56), TXT_DARK); }
+  x += FD_SB; int pn = fs_winpath(d->dir, pth, sizeof pth);
   gfx_round_rect(x + 16, y + 12, FD_W - 32, 30, 6, 0xE9ECF0); ui_text(tf, x + 26, y + 18, pth, pn, TXT_DARK);
   gfx_round_rect(x + 16, y + FD_LIST - 4, FD_W - 32, FD_ROWS * FD_RH + 6, 6, 0xD8DCE2); gfx_round_rect(x + 17, y + FD_LIST - 3, FD_W - 34, FD_ROWS * FD_RH + 4, 5, 0xFFFFFF);
   for(int r = 0; r < FD_ROWS && r + d->scroll < rows; r++){
@@ -142,12 +164,14 @@ static void fd_draw(struct wnd *w, int x, int y){
     if(f && !f->isdir){ char sz[24]; int k = fd_size(sz, f->size); ui_text(sf, x + FD_W - 130, ry + (FD_RH - ui_lineh(sf)) / 2, sz, k, TXT_MUTED); }
   }
   if(rows > FD_ROWS) draw_scroll_thumb(x + FD_W - 28, y + FD_LIST, FD_ROWS * FD_RH, rows, FD_ROWS, d->scroll);
-  if(!rows) ui_text(nf, x + 36, y + FD_LIST + 8, "This folder is empty.", 21, 0x9CA3AF);
-  ui_text(tf, x + 16, y + FD_H - 88, "File name:", 10, TXT_DARK);
-  gfx_round_rect(x + 100, y + FD_H - 96 + 2, FD_W - 120, 30, 6, 0x9CA3AF); gfx_round_rect(x + 101, y + FD_H - 95 + 2, FD_W - 122, 28, 5, 0xFFFFFF);
-  if(d->fresh) gfx_rect(x + 109, y + FD_H - 88, ui_width(nf, d->name, d->nlen) + 2, 19, 0xBFD7FF);
-  ui_text(nf, x + 110, y + FD_H - 88, d->name, d->nlen, TXT_DARK); gfx_rect(x + 110 + ui_width(nf, d->name, d->nlen), y + FD_H - 88, 1, 18, ACCENT);
-  int by = y + FD_H - 48; const char *go = d->saving ? "Save" : "Open"; int gn = (int)strlen(go);
+  if(!rows){ const char *e = d->folder ? "There are no folders in here." : "This folder is empty."; ui_text(nf, x + 36, y + FD_LIST + 8, e, (int)strlen(e), 0x9CA3AF); }
+  char full[FS_PATH + 3]; const char *nm = d->name; int nn = d->nlen; if(d->folder){ nn = fd_path(d, full, sizeof full); nm = full; }
+  while(nn > 1 && ui_width(nf, nm, nn) > FD_W - 142){ nm++; nn--; }                                  /* a long name: its end */
+  ui_text(tf, x + 16, y + FD_H - 88, d->folder ? "Folder:" : "File name:", d->folder ? 7 : 10, TXT_DARK);
+  if(!d->folder){ gfx_round_rect(x + 100, y + FD_H - 96 + 2, FD_W - 120, 30, 6, 0x9CA3AF); gfx_round_rect(x + 101, y + FD_H - 95 + 2, FD_W - 122, 28, 5, 0xFFFFFF); }
+  if(d->fresh) gfx_rect(x + 109, y + FD_H - 88, ui_width(nf, nm, nn) + 2, 19, 0xBFD7FF);
+  ui_text(nf, x + 110, y + FD_H - 88, nm, nn, TXT_DARK); if(!d->folder) gfx_rect(x + 110 + ui_width(nf, nm, nn), y + FD_H - 88, 1, 18, ACCENT);
+  int by = y + FD_H - 48; const char *go = d->saving ? "Save" : d->folder ? "Choose" : "Open"; int gn = (int)strlen(go);
   gfx_round_rect(x + FD_W - 232, by, 100, 34, 7, ACCENT); ui_text(bf, x + FD_W - 182 - ui_width(bf, go, gn) / 2, by + 8, go, gn, 0xFFFFFF);
   gfx_round_rect(x + FD_W - 120, by, 100, 34, 7, 0xD1D5DB); ui_text(bf, x + FD_W - 70 - ui_width(bf, "Cancel", 6) / 2, by + 8, "Cancel", 6, TXT_DARK);
 }
@@ -164,12 +188,16 @@ static i64 fd_proc(u64 h, u32 m, u64 wp, i64 lp){
       else if(wp == 0x28 && rows) fd_pick(d, d->sel + 1 < rows ? d->sel + 1 : rows - 1);
       return 0;
     case WM_CHAR:
+      if(d->folder) return 0;
       if(d->fresh && (wp == 8 || (wp >= 32 && wp < 127))){ d->fresh = 0; d->nlen = 0; d->name[0] = 0; dirty = 1; }
       if(wp == 8){ if(d->nlen) d->name[--d->nlen] = 0; dirty = 1; }
-      else if(wp >= 32 && wp < 127 && d->nlen < 62){ d->name[d->nlen++] = (char)wp; d->name[d->nlen] = 0; d->sel = -1; dirty = 1; }
+      else if(wp >= 32 && wp < 127 && d->nlen < (int)sizeof d->name - 2){ d->name[d->nlen++] = (char)wp; d->name[d->nlen] = 0; d->sel = -1; dirty = 1; }
       return 0;
     case WM_LBUTTONUP: {
       int x = (short)(lp & 0xFFFF), y = (short)((lp >> 16) & 0xFFFF), by = FD_H - 48; dirty = 1;
+      if(x < FD_SB){ int i = y - 12 >= 3 * FD_PH + 10 ? (y - 22) / FD_PH : y >= 12 && y < 12 + 3 * FD_PH ? (y - 12) / FD_PH : -1; char pd[FS_PATH], lab[64];
+        if(i >= 0 && FD_LIST + (i + 1) * FD_PH < FD_H && fd_side(d, i, pd, lab, sizeof lab)){ cpy(d->dir, pd, FS_PATH); fd_fresh_dir(d); } return 0; }
+      x -= FD_SB;
       if(y >= by && y < by + 34){ if(x >= FD_W - 232 && x < FD_W - 132) fd_accept(d); else if(x >= FD_W - 120 && x < FD_W - 20) box_end((struct box *)d, 0); }
       else if(x >= 22 && x < FD_W - 22 && y >= FD_LIST && y < FD_LIST + FD_ROWS * FD_RH){
         int row = (y - FD_LIST) / FD_RH + d->scroll; if(row >= rows) return 0;
@@ -181,16 +209,16 @@ static i64 fd_proc(u64 h, u32 m, u64 wp, i64 lp){
   return def_proc(h, m, wp, lp);
 }
 static i32 file_dialog(u8 *ofn, int saving){
-  if(!gfx_ok) return 0;
+  if(!gfx_ok || *(u32 *)ofn < 136) return 0;                            /* (a 32-bit program's structure is smaller and laid out differently: not done yet) */
   char *out = *(char **)(ofn + 48); u32 maxn = *(u32 *)(ofn + 56); const char *title = *(const char **)(ofn + 88), *idir = *(const char **)(ofn + 80);
-  struct filedlg *d = heap_alloc_for(cur->pid, sizeof *d); if(!d) return 0; memset(d, 0, sizeof *d); d->saving = saving; d->sel = -1; d->lastsel = -2; d->gen = fs_gen - 1;
+  struct filedlg *d = heap_alloc_for(cur->pid, sizeof *d); if(!d) return 0; memset(d, 0, sizeof *d); d->saving = saving; d->folder = *(u32 *)(ofn + 144) == OFN_FOLDER; d->sel = -1; d->lastsel = -2; d->gen = fs_gen - 1;
   if(idir && idir[0] && fs_isdir(idir)) fs_canon(idir, d->dir, sizeof d->dir); else fs_canon(".", d->dir, sizeof d->dir);    /* lpstrInitialDir (e.g. Downloads for a download), else the current folder */
   if(!d->dir[0] && !(idir && idir[0])) cpy(d->dir, "Documents", 128);
-  if(out && out[0]){ const char *b = out; for(const char *q = out; *q; q++) if(*q == '\\' || *q == '/') b = q + 1; cpy(d->name, b, 64); d->nlen = (int)strlen(d->name); d->fresh = d->nlen > 0; }
-  u64 h = box_new(*(u64 *)(ofn + 8), title ? title : saving ? "Save As" : "Open", FD_W, FD_H, B_FILEDLG, d); if(!h){ heap_free(d); return 0; }
+  if(out && out[0]){ const char *b = out; for(const char *q = out; *q; q++) if(*q == '\\' || *q == '/') b = q + 1; cpy(d->name, b, sizeof d->name); d->nlen = (int)strlen(d->name); d->fresh = d->nlen > 0; }
+  u64 h = box_new(*(u64 *)(ofn + 8), title ? title : saving ? "Save As" : d->folder ? "Choose a folder" : "Open", FD_SB + FD_W, FD_H, B_FILEDLG, d); if(!h){ heap_free(d); return 0; }
   set_focus(h); box_run(h, (struct box *)d);
   int ok = d->d.done && d->d.result == 1;
-  if(ok){ char full[340]; int n = fd_path(d, full, sizeof full); if(out && maxn > (u32)n) memcpy(out, full, (u64)n + 1); else ok = 0; }
+  if(ok){ char full[FS_PATH + 270]; int n = fd_path(d, full, sizeof full); if(out && maxn > (u32)n) memcpy(out, full, (u64)n + 1); else ok = 0; }
   heap_free(d); return ok;
 }
 static i32 WINAPI cd_GetOpenFileNameA(u8 *ofn){ return file_dialog(ofn, 0); }

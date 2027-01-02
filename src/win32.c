@@ -291,7 +291,7 @@ static u64 WINAPI sh_ShellExecuteA(u64 hwnd, const char *verb, const char *file,
   if(verb && (!stricmp(verb,"taskbarpin")|| !stricmp(verb,"taskbarunpin"))) return wm_pin(file,!stricmp(verb,"taskbarpin"))? 33 : 5;       /* what installers used to pin themselves with */
   char cmd[600]; unsigned n=0; for(const char *p=file;*p&&n<290;) cmd[n++]=*p++;                    /* the command line is "file params" */
   if(params&&*params){ cmd[n++]=' '; for(const char *p=params;*p&&n<598;) cmd[n++]=*p++; } cmd[n]=0;
-  if(!(params&&*params) && shell_open(file)>=0) return 33;
+  if(!(params&&*params) && (cur->exe[0]? shell_open(file) : wm_open(file))>=0) return 33;      /* (Willows' own programs, such as Files, leave the rest to the desktop) */
   int pid=proc_spawn_cwd(file,cmd,dir&&*dir? dir : cur->cwd); if(pid<0 && shell_open(file)>=0) return 33; return pid>=0? 33 : 2;
 }
 static BOOL WINAPI u_ExitWindowsEx(DWORD flags, DWORD reason){ (void)reason; if(flags&2) power_restart(); power_off(); }

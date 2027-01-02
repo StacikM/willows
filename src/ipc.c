@@ -317,7 +317,9 @@ static BOOL WINAPI i_SetFileInformationByHandle(u64 h, int cls, void *info, DWOR
     case 4: if(n>=1 && in[0]) e=fs_handle_delete(h); break;                               /* FileDispositionInfo */
     case 21: if(n>=4 && (*(u32 *)in&1)) e=fs_handle_delete(h); break;                     /* FileDispositionInfoEx: FILE_DISPOSITION_FLAG_DELETE */
     case 6: if(n<8){ e=87; break; } e=fs_handle_setsize(h,*(u64 *)in); break;            /* FileEndOfFileInfo */
-    default: break;                                                                      /* basic info (times), allocation size, priority hints: accepted */
+    case 5: if(n<8){ e=87; break; } { struct ramfile *f=fs_handle_file(h); if(*(u64 *)in<f->size) e=fs_handle_setsize(h,*(u64 *)in); } break;      /* FileAllocationInfo: less than the
+                                                                                            file has cuts it off. Rust's File::create empties an existing file with 0; without this the end of the old contents stayed behind a shorter new one */
+    default: break;                                                                      /* basic info (times), priority hints: accepted */
   }
   if(e){ win32_set_last_error((u32)e); return 0; } return 1;
 }
